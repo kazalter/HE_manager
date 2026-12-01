@@ -14,6 +14,7 @@ import MangaReader from './media-detail/MangaReader.vue'
 import MetadataPanel from './media-detail/MetadataPanel.vue'
 import { desktopBridge } from '../desktop'
 import DesktopVideoPlayer from './media-detail/DesktopVideoPlayer.vue'
+import MobileVideoPlayer from './media-detail/MobileVideoPlayer.vue'
 import VideoPlayer from './media-detail/VideoPlayer.vue'
 import { UiButton, UiToast } from './ui'
 import { useMediaOverlayControls } from '../composables/useMediaOverlayControls'
@@ -45,10 +46,24 @@ const emit = defineEmits<{
 
 const desktopPlayer = ref<InstanceType<typeof DesktopVideoPlayer> | null>(null)
 const desktopControlsVisible = ref(true), desktopFullscreen = ref(false)
+const mobilePlayer = ref<InstanceType<typeof MobileVideoPlayer> | null>(null)
+const mobileVideoFullscreen = ref(false)
+const mobileMetadataOpen = ref(false)
+const isPhoneLikeViewport = () => {
+  const w = window.innerWidth
+  const h = window.innerHeight
+  const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+  return w < 900 || (coarse && Math.min(w, h) < 900) || (h < 520 && Math.min(w, h) < 520)
+}
+const mobileVideoViewport = ref(isPhoneLikeViewport())
+const updateMobileVideoViewport = () => {
+  mobileVideoViewport.value = mobileVideoFullscreen.value || isPhoneLikeViewport()
+}
 let closingViewer = false
 async function closeViewer() {
   if (closingViewer) return
   closingViewer = true
+  await mobilePlayer.value?.exitLandscapeFullscreen()
   await closeViewerAfterFullscreen(desktopBridge?.exitFullscreen, () => emit('close'))
 }
 const currentMedia = ref<Media>(props.initialMedia)
@@ -77,6 +92,10 @@ const isImage = computed(() => currentMedia.value.media_type === 'image')
 const isManga = computed(() => currentMedia.value.media_type === 'manga')
 const isVideo = computed(() => currentMedia.value.media_type === 'video')
 const isAudio = computed(() => currentMedia.value.media_type === 'audio')
+const useMobileVideo = computed(() => isVideo.value && !desktopBridge && mobileVideoViewport.value)
+watch([() => currentMedia.value.id, useMobileVideo], () => {
+  mobileMetadataOpen.value = false
+})
 watch(() => currentMedia.value, media => {
   if (media.media_type !== 'audio' || media.is_missing) return
   audioPlaybackStore.open(media)
@@ -93,7 +112,7 @@ const {
   toggleFullscreen,
 } = useMediaOverlayControls(isManga, isImage)
 
-const viewerFullscreen = computed(() => isFullscreen.value || (isVideo.value && desktopFullscreen.value))
+const viewerFullscreen = computed(() => isFullscreen.value || (isVideo.value && desktopFullscreen.value) || (useMobileVideo.value && mobileVideoFullscreen.value))
 const viewerControlsVisible = computed(() => isVideo.value && desktopBridge ? desktopControlsVisible.value : showControls.value)
 const overlayHeader = ref<HTMLElement | null>(null)
 const isHeaderPointerOver = ref(false)
@@ -420,7 +439,7 @@ const {
   resizeVideoPlayer,
 } = useVideoPlayback({
   media: currentMedia,
-  isVideo: computed(() => isVideo.value && !desktopBridge),
+  isVideo: computed(() => isVideo.value && !desktopBridge && !useMobileVideo.value),
   videoUrl,
   videoElement: progressVideoElement,
   bindVideo: bindVideoProgressEvents,
@@ -560,10 +579,16 @@ const onVisibilityChange = () => {
   isDocumentVisible.value = !document.hidden
 }
 
-onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange))
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('resize', updateMobileVideoViewport, { passive: true })
+  window.addEventListener('orientationchange', updateMobileVideoViewport, { passive: true })
+})
 onUnmounted(() => {
   clearAutoAdvanceTimer()
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  window.removeEventListener('resize', updateMobileVideoViewport)
+  window.removeEventListener('orientationchange', updateMobileVideoViewport)
 })
 
 const handleKeydown = (e: KeyboardEvent) => {
@@ -607,6 +632,18 @@ const handleKeydown = (e: KeyboardEvent) => {
       }).catch(() => emit('close'))
       return
     }
+    if (useMobileVideo.value && mobileMetadataOpen.value) {
+      mobileMetadataOpen.value = false
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
+    if (useMobileVideo.value && mobilePlayer.value?.isLandscapeFullscreen()) {
+      void mobilePlayer.value.exitLandscapeFullscreen()
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
     if (document.fullscreenElement || (isVideo.value && isArtFullscreen())) {
       if (isVideo.value) exitArtFullscreen()
       else void document.exitFullscreen()
@@ -642,6 +679,13 @@ const handleKeydown = (e: KeyboardEvent) => {
       desktopPlayer.value?.revealControls()
       void desktopBridge.controlVideo('pause').catch(() => {})
     }
+    return
+  }
+
+  if ((e.key === ' ' || e.key === 'k' || e.key === 'K') && useMobileVideo.value) {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    if (!e.repeat) mobilePlayer.value?.togglePlay()
     return
   }
 
@@ -743,9 +787,10 @@ useMediaKeyboard(handleKeydown, handleKeyup, handleWindowBlur)
     <div v-if="!isAudio || currentMedia.is_missing" role="dialog" aria-modal="true" :aria-label="currentMedia.title" class="he-media-overlay fixed inset-0 z-[200] flex items-center justify-center" :class="{ 'he-viewer-fullscreen': viewerFullscreen }">
       <div class="absolute inset-0 bg-black/80" @click="closeViewer"></div>
 
-      <div class="he-media-layout relative flex h-full w-full overflow-hidden bg-black" :class="{ 'is-video': isVideo, 'is-desktop-video': isVideo && !!desktopBridge, 'show-mobile-metadata': compact && showMetadataPanel }">
+      <div class="he-media-layout relative flex h-full w-full overflow-hidden bg-black" :class="{ 'is-video': isVideo, 'is-desktop-video': isVideo && !!desktopBridge, 'is-mobile-video': useMobileVideo && !currentMedia.is_missing, 'show-mobile-metadata': compact && showMetadataPanel }">
         <section class="relative flex min-w-0 flex-1 flex-col bg-black">
           <header
+            v-if="!(useMobileVideo && !currentMedia.is_missing)"
             ref="overlayHeader"
             @mouseenter="setHeaderPointerOver(true)"
             @mouseleave="setHeaderPointerOver(false)"
@@ -871,6 +916,28 @@ useMediaKeyboard(handleKeydown, handleKeyup, handleWindowBlur)
 
           <DesktopVideoPlayer ref="desktopPlayer" v-else-if="isVideo && desktopBridge" :url="videoUrl" :title="currentMedia.title" :start="currentMedia.progress || 0" :has-prev="hasPrevMedia" :has-next="hasNextMedia" @prev="prevMedia" @next="nextMedia" :play-mode="playMode" :header-active="isHeaderPointerOver || isHeaderFocusWithin" @cycle-mode="togglePlayMode" @chrome="desktopControlsVisible = $event" @fullscreen-change="desktopFullscreen = $event" @progress="desktopProgress" />
 
+          <MobileVideoPlayer
+            ref="mobilePlayer"
+            v-else-if="useMobileVideo"
+            :url="videoUrl"
+            :cover-url="coverUrl"
+            :media="currentMedia"
+            :play-mode="playMode"
+            :has-prev="hasPrevMedia"
+            :has-next="hasNextMedia"
+            :is-admin="!!authState.user?.is_admin"
+            :metadata-open="mobileMetadataOpen"
+            @video-ready="bindVideoProgressEvents"
+            @close="closeViewer"
+            @toggle-favorite="updateMedia({ favorite: !currentMedia.favorite })"
+            @open-details="mobileMetadataOpen = true"
+            @delete-media="removeMissingMedia"
+            @cycle-mode="togglePlayMode"
+            @prev="prevMedia"
+            @next="nextMedia"
+            @fullscreen-change="mobileVideoFullscreen = $event"
+          />
+
           <VideoPlayer v-else-if="isVideo" :cover-url="coverUrl" @ready="setArtContainer" />
 
           <MangaReader
@@ -898,23 +965,7 @@ useMediaKeyboard(handleKeydown, handleKeyup, handleWindowBlur)
             @controls-hover="setControlsHover"
           />
 
-          <MetadataPanel
-            v-if="isVideo && compact && !viewerFullscreen && !currentMedia.is_missing"
-            inline
-            :media="currentMedia"
-            :cover-url="coverUrl"
-            :media-type-label="mediaTypeLabel"
-            :video-progress-percent="videoProgressPercent"
-            :manga-progress-percent="mangaProgressPercent"
-            :manga-progress-text="mangaProgressText"
-            :manga-page-total="mangaPageTotal"
-            @toggle-favorite="updateMedia({ favorite: !currentMedia.favorite })"
-            @set-rating="setRating"
-            @add-tag="addTag"
-            @remove-tag="removeTag"
-          />
-
-          <div v-if="isVideo && !compact && !viewerFullscreen" class="video-summary min-[1100px]:hidden shrink-0 border-t border-line bg-background px-6 py-4">
+          <div v-if="isVideo && !compact && !useMobileVideo && !viewerFullscreen" class="video-summary min-[1100px]:hidden shrink-0 border-t border-line bg-background px-6 py-4">
             <h3 class="truncate text-heading font-semibold text-ink" :title="currentMedia.title">{{ currentMedia.title }}</h3>
             <p class="mt-1 flex flex-wrap items-center gap-x-2 text-meta text-subtle tabular-nums">
               <span>{{ mediaTypeLabel }}</span>
@@ -931,9 +982,27 @@ useMediaKeyboard(handleKeydown, handleKeyup, handleWindowBlur)
           </div>
         </section>
 
-        <button v-if="compact && showMetadataPanel && showControls" type="button" class="he-metadata-scrim" aria-label="关闭媒体信息背景" tabindex="-1" @click="toggleMetadataPanel"></button>
+        <button v-if="useMobileVideo && mobileMetadataOpen && !currentMedia.is_missing" type="button" class="he-metadata-scrim" aria-label="关闭媒体信息背景" tabindex="-1" @click="mobileMetadataOpen = false"></button>
         <MetadataPanel
-          v-if="!viewerFullscreen && showMetadataPanel && !(compact && isVideo) && (showControls || (!isManga && !isImage))"
+          v-if="useMobileVideo && mobileMetadataOpen && !currentMedia.is_missing"
+          sheet
+          :media="currentMedia"
+          :cover-url="coverUrl"
+          :media-type-label="mediaTypeLabel"
+          :video-progress-percent="videoProgressPercent"
+          :manga-progress-percent="mangaProgressPercent"
+          :manga-progress-text="mangaProgressText"
+          :manga-page-total="mangaPageTotal"
+          @close="mobileMetadataOpen = false"
+          @toggle-favorite="updateMedia({ favorite: !currentMedia.favorite })"
+          @set-rating="setRating"
+          @add-tag="addTag"
+          @remove-tag="removeTag"
+        />
+
+        <button v-if="compact && !useMobileVideo && showMetadataPanel && showControls" type="button" class="he-metadata-scrim" aria-label="关闭媒体信息背景" tabindex="-1" @click="toggleMetadataPanel"></button>
+        <MetadataPanel
+          v-if="!viewerFullscreen && showMetadataPanel && !useMobileVideo && (showControls || (!isManga && !isImage))"
           :media="currentMedia"
           :cover-url="coverUrl"
           :media-type-label="mediaTypeLabel"
@@ -992,4 +1061,6 @@ useMediaKeyboard(handleKeydown, handleKeyup, handleWindowBlur)
 }
 .he-media-layout.is-desktop-video .he-viewer-header { position: absolute; background: linear-gradient(rgb(0 0 0 / .75), transparent); }
 .he-media-layout.is-desktop-video :deep(.he-video-stage) { flex: 1 1 0; aspect-ratio: auto; }
+.he-media-layout.is-mobile-video > section { overflow: hidden; padding-bottom: 0; }
+.he-media-layout.is-mobile-video :deep(.he-video-stage) { flex: 1 1 0; aspect-ratio: auto; min-height: 0; width: 100%; height: 100%; }
 </style>

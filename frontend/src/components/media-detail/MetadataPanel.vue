@@ -11,6 +11,8 @@ const props = defineProps<{
   media: Media
   /** Render in page flow (phone video detail) instead of as a sidebar / bottom sheet. */
   inline?: boolean
+  /** Render as a bottom sheet overlay regardless of viewport width. */
+  sheet?: boolean
   coverUrl: string
   mediaTypeLabel: string
   videoProgressPercent: number
@@ -42,7 +44,7 @@ const fetchAllTags = async () => {
   }
 }
 
-onMounted(() => { void fetchAllTags(); if (window.innerWidth < 900) closeRef.value?.focus() })
+onMounted(() => { void fetchAllTags(); if (!props.inline && (props.sheet || window.innerWidth < 900)) closeRef.value?.focus() })
 
 const tagSuggestions = computed(() => {
   const query = tagInput.value.trim().toLowerCase()
@@ -114,10 +116,10 @@ const onTagInputBlur = () => {
   <aside
     :class="inline
       ? 'he-metadata-inline flex w-full flex-col gap-6 bg-background px-4 pt-5'
-      : 'he-metadata-panel custom-scrollbar hidden w-[360px] shrink-0 flex-col gap-6 overflow-y-auto border-l border-line bg-surface p-5 min-[1100px]:flex 2xl:w-[400px] 2xl:p-6'"
+      : ['he-metadata-panel custom-scrollbar hidden w-[360px] shrink-0 flex-col gap-6 overflow-y-auto border-l border-line bg-surface p-5 min-[1100px]:flex 2xl:w-[400px] 2xl:p-6', { 'he-metadata-sheet': sheet }]"
     :aria-label="inline ? '媒体信息' : undefined"
   >
-    <div v-if="!inline" class="flex items-center justify-between min-[900px]:hidden">
+    <div v-if="!inline" :class="sheet ? 'flex items-center justify-between' : 'flex items-center justify-between min-[900px]:hidden'">
       <h2 class="text-heading font-semibold text-ink">媒体信息</h2>
       <button ref="closeRef" type="button" :class="iconButtonClass('ghost', 'lg')" aria-label="关闭媒体信息" title="关闭媒体信息" @click="emit('close')">
         <X :size="20" aria-hidden="true" />
@@ -270,6 +272,21 @@ const onTagInputBlur = () => {
 
 .he-metadata-inline {
   padding-bottom: calc(24px + var(--he-safe-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+.he-metadata-panel.he-metadata-sheet {
+  display: flex;
+  position: absolute;
+  z-index: 60;
+  inset: auto 0 0;
+  width: 100%;
+  max-height: 75vh;
+  border-left: 0;
+  border-top: 1px solid rgb(var(--color-line-strong));
+  border-radius: 20px 20px 0 0;
+  background: rgb(var(--color-surface-3));
+  box-shadow: var(--shadow-modal);
+  padding: 16px 16px calc(24px + var(--he-safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 @media (max-width: 899px) {
