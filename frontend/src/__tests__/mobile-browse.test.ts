@@ -5,14 +5,24 @@ import axios from 'axios'
 import HomeView from '../views/HomeView.vue'
 import MobileNavigation from '../components/MobileNavigation.vue'
 import { authState } from '../auth'
+import { applyDensity, densityState } from '../density'
 
+const defaultInnerWidth = window.innerWidth
 const wrappers: ReturnType<typeof mount>[] = []
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear()
   authState.user = { id: 1, username: 'reader', is_admin: false, is_active: true, created_at: '' }
   vi.spyOn(axios, 'get').mockImplementation(async (url) => ({ data: String(url).endsWith('/tags') ? [] : [], headers: { 'x-total-count': '144' } }))
 })
-afterEach(() => { wrappers.forEach(wrapper => wrapper.unmount()); wrappers.length = 0; vi.restoreAllMocks() })
+afterEach(() => {
+  wrappers.forEach(wrapper => wrapper.unmount())
+  wrappers.length = 0
+  window.innerWidth = defaultInnerWidth
+  applyDensity('comfortable')
+  delete document.documentElement.dataset.density
+  document.documentElement.style.removeProperty('--density')
+  vi.restoreAllMocks()
+})
 const routerFor = () => createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }] })
 
 describe('mobile browsing continuity', () => {
@@ -83,6 +93,77 @@ describe('mobile browsing continuity', () => {
     await wrapper.findAll('a')[2]!.trigger('click', { button: 0, detail: 1 })
     await flushPromises()
     expect(router.currentRoute.value.query.favorite).toBe('true')
+  })
+
+  it('exposes a mobile view switcher popover between favorite and filter buttons and switches view & column count', async () => {
+    window.innerWidth = 390
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: HomeView },
+        { path: '/type/manga', component: HomeView, props: { mediaType: 'manga' } },
+        { path: '/type/video', component: HomeView, props: { mediaType: 'video' } },
+      ],
+    })
+    await router.push('/type/manga')
+    const wrapper = mount(HomeView, {
+      props: { mediaType: 'manga' },
+      global: { plugins: [router], stubs: { MediaDetail: true } },
+      attachTo: document.body,
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const searchRowButtons = wrapper.findAll('.he-home-search > button, .he-home-search > div > button')
+    const favIndex = searchRowButtons.findIndex(b => b.attributes('aria-label') === '只看收藏')
+    const viewIndex = searchRowButtons.findIndex(b => b.attributes('aria-controls') === 'he-mobile-view-menu')
+    const filterIndex = searchRowButtons.findIndex(b => b.attributes('aria-controls') === 'he-filter-drawer')
+    expect(favIndex).toBeGreaterThanOrEqual(0)
+    expect(viewIndex).toBe(favIndex + 1)
+    expect(filterIndex).toBe(viewIndex + 1)
+
+    const viewButton = searchRowButtons[viewIndex]!
+    await viewButton.trigger('click')
+    await flushPromises()
+
+    const menu = wrapper.get('#he-mobile-view-menu')
+    const menuItems = menu.findAll('button[role="menuitemradio"]').map(b => b.text().trim())
+    expect(menuItems).toEqual(['海报网格', '紧凑列表', '瀑布流'])
+    expect(menu.text()).toContain('每行列数')
+    expect(menu.findAll('[role="radio"]').map(b => b.text().trim())).toEqual(['2列', '3列', '4列'])
+
+    await menu.findAll('[role="radio"]').find(b => b.text().trim() === '4列')!.trigger('click')
+    await flushPromises()
+    expect(densityState.density).toBe('compact')
+    expect(document.documentElement.dataset.density).toBe('compact')
+
+    await menu.findAll('button[role="menuitemradio"]').find(b => b.text().includes('瀑布流'))!.trigger('click')
+    await flushPromises()
+    expect(localStorage.getItem('he_media_view_manga')).toBe('masonry')
+    expect(router.currentRoute.value.query.view).toBe('masonry')
+    expect(wrapper.find('#he-mobile-view-menu').exists()).toBe(false)
+
+    await viewButton.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('#he-mobile-view-menu').exists()).toBe(true)
+    await wrapper.get('#he-mobile-view-menu').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.find('#he-mobile-view-menu').exists()).toBe(false)
+
+    await viewButton.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('#he-mobile-view-menu').exists()).toBe(true)
+    document.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await flushPromises()
+    expect(wrapper.find('#he-mobile-view-menu').exists()).toBe(false)
+
+    await wrapper.setProps({ mediaType: 'video' })
+    await router.push('/type/video')
+    await flushPromises()
+    await wrapper.get('button[aria-controls="he-mobile-view-menu"]').trigger('click')
+    await flushPromises()
+    const videoMenuItems = wrapper.findAll('#he-mobile-view-menu button[role="menuitemradio"]').map(b => b.text().trim())
+    expect(videoMenuItems).toEqual(['海报网格', '紧凑列表', '宽幅卡片'])
   })
 
 })

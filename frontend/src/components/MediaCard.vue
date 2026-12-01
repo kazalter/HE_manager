@@ -129,10 +129,10 @@ const frameStyle = computed(() => {
     :class="{
       'virtual-card': virtualized,
     }"
-    class="he-media-card lazy-card tap-active group relative flex w-full flex-col rounded-2xl text-left focus:outline-none"
+    class="he-media-card lazy-card tap-active group relative flex w-full flex-col rounded-xl text-left focus:outline-none sm:rounded-2xl"
   >
     <div
-      class="he-media-card__frame relative w-full overflow-hidden rounded-2xl bg-surface-2 transition-transform duration-200 ease-out group-focus-visible:ring-2 group-focus-visible:ring-accent group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-background"
+      class="he-media-card__frame relative w-full overflow-hidden rounded-xl bg-surface-2 transition-transform duration-200 ease-out group-focus-visible:ring-2 group-focus-visible:ring-accent group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-background sm:rounded-2xl"
       :style="frameStyle"
     >
       <img
@@ -157,14 +157,14 @@ const frameStyle = computed(() => {
 
       <!-- Subtle bottom vignette keeps duration and progress legible without dulling artwork. -->
       <div class="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/62 via-black/14 to-transparent"></div>
-      <div class="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/12 transition-colors duration-200 group-hover:ring-accent/45"></div>
+      <div class="pointer-events-none absolute inset-0 rounded-xl ring-1 ring-inset ring-white/12 transition-colors duration-200 group-hover:ring-accent/45 sm:rounded-2xl"></div>
 
-      <div v-if="media.favorite" class="he-glass-pill absolute left-2 top-2 grid size-6 place-items-center rounded-full text-star shadow-[0_0_12px_rgb(var(--color-star)/0.38)]" title="已收藏">
+      <div v-if="media.favorite" class="he-glass-pill absolute left-1.5 top-1.5 grid size-5 place-items-center rounded-full text-star shadow-[0_0_12px_rgb(var(--color-star)/0.38)] sm:left-2 sm:top-2 sm:size-6" title="已收藏">
         <Star :size="12" fill="currentColor" aria-hidden="true" />
         <span class="sr-only">已收藏</span>
       </div>
 
-      <div v-if="showType" class="he-card-type-badge he-glass-pill absolute right-2 top-2 inline-flex min-h-6 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-white/92">
+      <div v-if="showType" class="he-card-type-badge he-glass-pill absolute right-1.5 top-1.5 inline-flex min-h-5 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium text-white/92 sm:right-2 sm:top-2 sm:min-h-6 sm:gap-1 sm:px-2 sm:text-[11px]">
         <Film v-if="media.media_type === 'video'" :size="11" aria-hidden="true" />
         <Book v-else-if="media.media_type === 'manga'" :size="11" aria-hidden="true" />
         <Headphones v-else-if="media.media_type === 'audio'" :size="11" aria-hidden="true" />
@@ -172,11 +172,11 @@ const frameStyle = computed(() => {
         <span>{{ typeLabel(media.media_type) }}</span>
       </div>
 
-      <div v-if="media.is_missing" class="he-badge-missing absolute bottom-2.5 left-2 inline-flex min-h-6 items-center rounded-full bg-danger/90 px-2 py-0.5 text-[11px] font-semibold text-black/90 shadow-sm">
+      <div v-if="media.is_missing" class="he-badge-missing absolute bottom-1.5 left-1.5 inline-flex min-h-5 items-center rounded-full bg-danger/90 px-1.5 py-0.5 text-[10px] font-semibold text-black/90 shadow-sm sm:bottom-2.5 sm:left-2 sm:min-h-6 sm:px-2 sm:text-[11px]">
         文件丢失
       </div>
 
-      <span v-if="showDuration" class="he-card-duration he-glass-pill absolute bottom-2.5 right-2 inline-flex min-h-5 items-center rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums text-white/95 transition-[bottom] duration-150">
+      <span v-if="showDuration" class="he-card-duration he-glass-pill absolute bottom-1.5 right-1.5 inline-flex min-h-4 items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white/95 transition-[bottom] duration-150 sm:bottom-2.5 sm:right-2 sm:min-h-5 sm:px-2 sm:text-[11px]">
         {{ formatDuration(media.duration!) }}
       </span>
 
@@ -185,12 +185,12 @@ const frameStyle = computed(() => {
       </div>
     </div>
 
-    <div class="he-media-card__body mt-2.5 w-full min-w-0 px-0.5">
-      <h3 class="line-clamp-2 min-h-[2.75em] wrap-anywhere text-meta font-medium leading-snug text-ink transition-colors duration-150 group-hover:text-accent-glow sm:text-body sm:leading-snug" :title="media.title">
+    <div class="he-media-card__body mt-1.5 w-full min-w-0 px-0.5 sm:mt-2.5">
+      <h3 class="line-clamp-2 min-h-[2.64em] wrap-anywhere text-[12px] font-medium leading-[1.32] text-ink transition-colors duration-150 group-hover:text-accent-glow sm:min-h-[2.75em] sm:text-body sm:leading-snug" :title="media.title">
         {{ media.title }}
       </h3>
-      <div class="mt-1 flex min-w-0 items-center gap-1.5 text-caption text-subtle tabular-nums">
-        <span class="shrink-0 rounded-md border border-line/55 bg-surface-2/70 px-1.5 py-px text-[10.5px] font-medium text-muted">{{ extension }}</span>
+      <div class="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-subtle tabular-nums sm:mt-1 sm:gap-1.5 sm:text-caption">
+        <span class="he-media-card__ext shrink-0 rounded-md border border-line/55 bg-surface-2/70 px-1 py-px text-[9.5px] font-medium text-muted sm:px-1.5 sm:text-[10.5px]">{{ extension }}</span>
         <span class="truncate">{{ formatMeta(media) }}</span>
 
         <span v-if="media.rating" class="ml-auto inline-flex shrink-0 items-center gap-0.5 font-medium text-star" :title="`评分: ${media.rating} 星`">

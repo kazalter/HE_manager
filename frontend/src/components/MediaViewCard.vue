@@ -117,20 +117,20 @@ const imageAspect = computed(() => {
   <button
     v-else-if="mode === 'masonry'"
     type="button"
-    class="tap-active group w-full overflow-hidden rounded-2xl bg-surface/65 text-left backdrop-blur-md ring-1 ring-inset ring-line/70 shadow-[var(--he-shadow-card)] transition-[transform,box-shadow] duration-200 ease-out hover:-translate-y-1 hover:ring-accent/40 hover:shadow-[var(--he-shadow-card-hover)] focus-ring"
+    class="tap-active group w-full overflow-hidden rounded-xl bg-surface/65 text-left backdrop-blur-md ring-1 ring-inset ring-line/70 shadow-[var(--he-shadow-card)] transition-[transform,box-shadow] duration-200 ease-out hover:-translate-y-1 hover:ring-accent/40 hover:shadow-[var(--he-shadow-card-hover)] focus-ring sm:rounded-2xl"
     :aria-label="media.title"
   >
     <div class="relative w-full overflow-hidden bg-surface-2">
       <img :src="coverUrl" alt="" loading="lazy" decoding="async" class="block h-auto w-full transition-transform duration-200 ease-out group-hover:scale-[1.035]" :style="imageAspect" @error="onImageError" />
-      <div class="he-card-type-badge he-glass-pill absolute right-2 top-2 inline-flex min-h-6 items-center rounded-full px-2 py-0.5 text-[11px] font-medium text-white/92">{{ typeLabel }}</div>
-      <span v-if="media.favorite" class="he-glass-pill absolute left-2 top-2 grid size-6 place-items-center rounded-full text-star shadow-[0_0_12px_rgb(var(--color-star)/0.38)]"><Star :size="12" fill="currentColor" aria-hidden="true" /></span>
+      <div class="he-card-type-badge he-glass-pill absolute right-1.5 top-1.5 inline-flex min-h-5 items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium text-white/92 sm:right-2 sm:top-2 sm:min-h-6 sm:px-2 sm:text-[11px]">{{ typeLabel }}</div>
+      <span v-if="media.favorite" class="he-glass-pill absolute left-1.5 top-1.5 grid size-5 place-items-center rounded-full text-star shadow-[0_0_12px_rgb(var(--color-star)/0.38)] sm:left-2 sm:top-2 sm:size-6"><Star :size="12" fill="currentColor" aria-hidden="true" /></span>
       <div v-if="progressPercent" class="absolute inset-x-0 bottom-0 h-[3px] bg-black/50">
         <div class="h-full bg-gradient-to-r from-accent to-accent-glow" :style="{ width: `${progressPercent}%` }"></div>
       </div>
     </div>
-    <div class="px-3 py-2.5">
-      <h3 class="line-clamp-2 text-meta font-medium leading-snug text-ink transition-colors group-hover:text-accent-glow" :title="media.title">{{ media.title }}</h3>
-      <div class="mt-1 flex items-center gap-2 text-caption text-subtle tabular-nums">
+    <div class="px-2 py-2 sm:px-3 sm:py-2.5">
+      <h3 class="line-clamp-2 text-[12px] font-medium leading-[1.32] text-ink transition-colors group-hover:text-accent-glow sm:text-meta sm:leading-snug" :title="media.title">{{ media.title }}</h3>
+      <div class="mt-1 flex items-center gap-2 text-[11px] text-subtle tabular-nums sm:text-caption">
         <span v-if="detailText">{{ detailText }}</span>
         <span v-if="media.rating" class="ml-auto inline-flex items-center gap-0.5 font-medium text-star"><Star :size="11" fill="currentColor" aria-hidden="true" />{{ media.rating }}</span>
         <span v-if="media.is_missing" class="ml-auto font-medium text-danger">文件丢失</span>

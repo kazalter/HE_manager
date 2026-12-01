@@ -174,6 +174,10 @@
   /* Visual comfort / density tokens (default: comfortable). */
   --density: comfortable;
   --he-grid-min-sm: 148px;
+  --he-grid-cols-sm: 3;
+  --he-grid-gap-x-sm: 10px;
+  --he-grid-gap-y-sm: 16px;
+  --he-masonry-cols-sm: 3;
   --he-grid-min: 174px;
   --he-grid-gap-x: 22px;
   --he-grid-gap-y: 30px;
@@ -346,11 +350,13 @@ dialog::backdrop {
 /* Poster wall: fills the row smoothly, scaling via density tokens. */
 @utility poster-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--he-grid-min-sm), 1fr));
-  column-gap: var(--he-grid-gap-x);
-  row-gap: var(--he-grid-gap-y);
+  grid-template-columns: repeat(var(--he-grid-cols-sm, 3), minmax(0, 1fr));
+  column-gap: var(--he-grid-gap-x-sm, 10px);
+  row-gap: var(--he-grid-gap-y-sm, 16px);
   @media (min-width: 640px) {
     grid-template-columns: repeat(auto-fill, minmax(var(--he-grid-min), 1fr));
+    column-gap: var(--he-grid-gap-x);
+    row-gap: var(--he-grid-gap-y);
   }
 }
 
@@ -831,14 +837,15 @@ dialog::backdrop {
 
 /* CSS Columns Masonry layout */
 .masonry-grid {
-  column-count: 2;
-  column-gap: var(--he-masonry-gap);
+  column-count: var(--he-masonry-cols-sm, 3);
+  column-gap: var(--he-grid-gap-x-sm, 10px);
   width: 100%;
 }
 
 @media (min-width: 640px) {
   .masonry-grid {
     column-count: 3;
+    column-gap: var(--he-masonry-gap);
   }
 }
 
@@ -862,14 +869,24 @@ dialog::backdrop {
 
 .masonry-grid-item {
   break-inside: avoid;
-  margin-bottom: var(--he-masonry-gap);
+  margin-bottom: var(--he-grid-gap-x-sm, 10px);
   display: inline-block;
   width: 100%;
+}
+
+@media (min-width: 640px) {
+  .masonry-grid-item {
+    margin-bottom: var(--he-masonry-gap);
+  }
 }
 
 /* ---------- Density Reactivity (:where() selector fallback + @container style() progressive enhancement) ---------- */
 :where([data-density="spacious"]) {
   --he-grid-min-sm: 170px;
+  --he-grid-cols-sm: 2;
+  --he-grid-gap-x-sm: 14px;
+  --he-grid-gap-y-sm: 22px;
+  --he-masonry-cols-sm: 2;
   --he-grid-min: 214px;
   --he-grid-gap-x: 28px;
   --he-grid-gap-y: 38px;
@@ -881,6 +898,10 @@ dialog::backdrop {
 
 :where([data-density="compact"]) {
   --he-grid-min-sm: 132px;
+  --he-grid-cols-sm: 4;
+  --he-grid-gap-x-sm: 8px;
+  --he-grid-gap-y-sm: 14px;
+  --he-masonry-cols-sm: 4;
   --he-grid-min: 146px;
   --he-grid-gap-x: 14px;
   --he-grid-gap-y: 22px;
@@ -893,6 +914,10 @@ dialog::backdrop {
 @container style(--density: spacious) {
   .he-density-scope {
     --he-grid-min-sm: 170px;
+    --he-grid-cols-sm: 2;
+    --he-grid-gap-x-sm: 14px;
+    --he-grid-gap-y-sm: 22px;
+    --he-masonry-cols-sm: 2;
     --he-grid-min: 214px;
     --he-grid-gap-x: 28px;
     --he-grid-gap-y: 38px;
@@ -906,6 +931,10 @@ dialog::backdrop {
 @container style(--density: compact) {
   .he-density-scope {
     --he-grid-min-sm: 132px;
+    --he-grid-cols-sm: 4;
+    --he-grid-gap-x-sm: 8px;
+    --he-grid-gap-y-sm: 14px;
+    --he-masonry-cols-sm: 4;
     --he-grid-min: 146px;
     --he-grid-gap-x: 14px;
     --he-grid-gap-y: 22px;
@@ -936,11 +965,18 @@ dialog::backdrop {
     display: grid;
     grid-template-rows: subgrid;
     align-content: start;
-    row-gap: 10px;
+    row-gap: 6px;
   }
 
   .poster-grid.he-subgrid-wall > .he-media-card {
-    row-gap: 10px;
+    row-gap: 6px;
+  }
+
+  @media (min-width: 640px) {
+    .poster-grid.he-subgrid-wall > .he-media-actions > .he-media-card,
+    .poster-grid.he-subgrid-wall > .he-media-card {
+      row-gap: 10px;
+    }
   }
 
   .poster-grid.he-subgrid-wall .he-media-card__body {
@@ -1183,8 +1219,27 @@ html.he-standalone.he-webtoon-document body,
   input, textarea, select { font-size: max(16px, 1em); }
   .he-ambient,
   .he-ambient-stage { display: none; }
+}
+
+@media (min-width: 640px) and (max-width: 899px) {
   .masonry-grid { column-gap: 12px; }
   .masonry-grid-item { margin-bottom: 12px; }
+}
+
+@media (max-width: 639px) {
+  @media (hover: none), (pointer: coarse) {
+    .he-media-actions:has(.he-card-quick-actions):not(:has(.he-badge-missing)) .he-card-type-badge {
+      left: 6px;
+      right: auto;
+      bottom: 6px;
+      top: auto;
+    }
+  }
+
+  :where([data-density="compact"]) .poster-grid .he-media-card__ext,
+  :where([data-density="compact"]) .poster-grid .he-card-type-badge span {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -119,8 +119,12 @@ const viewOptions = computed(() => {
 const viewStorageKey = () => `he_media_view_${props.mediaType || 'all'}`
 const isAvailableView = (value: unknown): value is MediaViewMode =>
   typeof value === 'string' && viewOptions.value.some(option => option.mode === value)
+const viewDropdownOpen = ref(false)
+const viewDropdownRef = ref<HTMLElement | null>(null)
+const viewButtonRef = ref<HTMLButtonElement | null>(null)
 
 watch([() => props.mediaType, () => route.query.view], () => {
+  viewDropdownOpen.value = false
   const queryView = Array.isArray(route.query.view) ? route.query.view[0] : route.query.view
   let savedView: string | null = null
   try {
@@ -541,11 +545,31 @@ const viewModeModel = computed<MediaViewMode>({
   get: () => viewMode.value,
   set: mode => selectViewMode(mode),
 })
+const currentViewOption = computed(() => viewOptions.value.find(option => option.mode === viewMode.value) ?? viewOptions.value[0]!)
+const mobileDensityOptions: SegmentedOption<VisualDensity>[] = [
+  { value: 'spacious', label: '2列' },
+  { value: 'comfortable', label: '3列' },
+  { value: 'compact', label: '4列' },
+]
+const showMobileColumnControl = computed(() =>
+  (viewMode.value === 'poster' || viewMode.value === 'masonry') && !(props.mediaType === 'video' && viewMode.value === 'poster'),
+)
+const closeViewDropdown = async () => {
+  viewDropdownOpen.value = false
+  await nextTick()
+  viewButtonRef.value?.focus()
+}
+const selectMobileViewMode = async (mode: MediaViewMode) => {
+  selectViewMode(mode)
+  viewDropdownOpen.value = false
+  await nextTick()
+  viewButtonRef.value?.focus()
+}
 
 // Single-type pages keep their natural covers, including wide video stills.
 const cardShape = computed(() => displayedType.value && displayedType.value !== 'image' ? 'natural' : 'poster')
 const posterGridClass = computed(() => displayedType.value === 'video' && cardShape.value === 'natural'
-  ? 'grid grid-cols-1 gap-x-5 gap-y-7 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4'
+  ? 'grid grid-cols-2 gap-x-2.5 gap-y-4 sm:grid-cols-2 sm:gap-x-5 sm:gap-y-7 lg:grid-cols-3 2xl:grid-cols-4'
   : 'poster-grid he-subgrid-wall')
 const skeletonAspect = computed(() => viewMode.value === 'wide' || (viewMode.value === 'poster' && props.mediaType === 'video')
   ? 'aspect-video'
@@ -643,6 +667,9 @@ const handleTagOutsidePointer = (event: PointerEvent) => {
   }
   if (sortDropdownOpen.value && !sortDropdownRef.value?.contains(event.target as Node)) {
     sortDropdownOpen.value = false
+  }
+  if (viewDropdownOpen.value && !viewDropdownRef.value?.contains(event.target as Node)) {
+    viewDropdownOpen.value = false
   }
 }
 
@@ -989,6 +1016,7 @@ watch(() => JSON.stringify([props.mediaType, route.query.search, route.query.tag
   void fetchMedia()
 })
 watch(filtersExpanded, async open => {
+  if (open) viewDropdownOpen.value = false
   await nextTick()
   if (open) filterPanelRef.value?.querySelector<HTMLElement>('button:not([disabled]), input:not([disabled])')?.focus()
   else filterTriggerRef.value?.focus()
@@ -1080,7 +1108,7 @@ onMounted(async () => {
 
 <template>
   <div class="relative z-10 min-h-full">
-    <PageHeader :title="pageTitle" :count="loading && !totalItems ? undefined : `${totalItems.toLocaleString()} 项`">
+    <PageHeader class="relative z-30" :title="pageTitle" :count="loading && !totalItems ? undefined : `${totalItems.toLocaleString()} 项`">
       <template #actions>
         <div role="status" class="min-h-5 w-28 text-right text-meta text-subtle"><span v-if="delayedLoading">正在加载媒体…</span></div>
       </template>
@@ -1090,7 +1118,7 @@ onMounted(async () => {
         <button type="button" class="ml-auto underline focus-ring" @click="discardNotice = ''">关闭提示</button>
       </p>
 
-      <div class="he-filter-bar he-glass-bar squircle flex flex-wrap items-center gap-2 rounded-2xl p-2">
+      <div class="he-filter-bar he-glass-bar squircle relative z-30 flex flex-wrap items-center gap-2 rounded-2xl p-2">
         <div class="he-home-search flex min-w-0 flex-1 items-center gap-2" :class="compact ? 'w-full' : 'sm:max-w-lg'">
           <UiInput
             ref="searchInputRef"
@@ -1117,6 +1145,58 @@ onMounted(async () => {
           >
             <Star :size="compact ? 18 : 16" :class="favoriteOnly ? 'text-star' : ''" :fill="favoriteOnly ? 'currentColor' : 'none'" aria-hidden="true" />
           </button>
+
+          <div
+            v-if="compact"
+            ref="viewDropdownRef"
+            class="relative shrink-0"
+            @keydown.esc.prevent.stop="closeViewDropdown"
+          >
+            <button
+              ref="viewButtonRef"
+              type="button"
+              :class="[
+                iconButtonClass('secondary', 'lg'),
+                viewDropdownOpen ? '!border-accent/50 !bg-accent/15 !text-accent-glow' : '',
+              ]"
+              aria-haspopup="menu"
+              :aria-expanded="viewDropdownOpen"
+              aria-controls="he-mobile-view-menu"
+              :title="`切换视图（当前：${currentViewOption.label}）`"
+              :aria-label="`切换视图，当前：${currentViewOption.label}`"
+              @click="viewDropdownOpen = !viewDropdownOpen"
+            >
+              <component :is="currentViewOption.icon" :size="18" aria-hidden="true" />
+            </button>
+            <Transition name="he-pop">
+              <div
+                v-if="viewDropdownOpen"
+                id="he-mobile-view-menu"
+                role="menu"
+                aria-label="切换显示视图"
+                :class="[popoverClass, 'absolute right-0 top-full z-50 mt-2 w-56']"
+              >
+                <p class="px-2.5 pb-1 pt-0.5 text-caption font-medium text-subtle">显示视图</p>
+                <button
+                  v-for="option in viewOptions"
+                  :key="option.mode"
+                  type="button"
+                  role="menuitemradio"
+                  :aria-checked="viewMode === option.mode"
+                  :class="[menuItemClass, viewMode === option.mode ? '!text-ink font-medium' : '']"
+                  @click="selectMobileViewMode(option.mode)"
+                >
+                  <component :is="option.icon" :size="15" :class="viewMode === option.mode ? 'text-accent-glow' : 'text-subtle'" aria-hidden="true" />
+                  <span>{{ option.label }}</span>
+                  <Check v-if="viewMode === option.mode" :size="15" class="ml-auto text-accent" aria-hidden="true" />
+                </button>
+                <div v-if="showMobileColumnControl" class="mt-1.5 border-t border-line/70 px-1.5 pb-1 pt-2">
+                  <p class="mb-1.5 px-1 text-caption font-medium text-subtle">每行列数</p>
+                  <UiSegmented v-model="densityModel" label="每行列数" :options="mobileDensityOptions" size="sm" block />
+                </div>
+              </div>
+            </Transition>
+          </div>
 
           <button
             v-if="compact"
@@ -1791,10 +1871,10 @@ onMounted(async () => {
               class="he-media-actions relative min-w-0"
             >
               <MediaCard :media="item" :index="index" :shape="cardShape" :show-type="!displayedType" @click="openMedia(item)" />
-              <div class="he-card-quick-actions he-glass-capsule absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-full p-0.5">
+              <div class="he-card-quick-actions he-glass-capsule absolute right-1.5 top-1.5 z-20 flex items-center gap-0.5 rounded-full p-0.5 sm:right-2 sm:top-2">
                 <button
                   type="button"
-                  class="grid size-7 pointer-coarse:size-9 place-items-center rounded-full transition-colors focus-ring"
+                  class="grid size-6 place-items-center rounded-full transition-colors focus-ring sm:size-7 sm:pointer-coarse:size-9"
                   :class="item.favorite ? 'text-star hover:bg-white/15' : 'text-white/90 hover:bg-white/15 hover:text-star'"
                   :aria-label="item.favorite ? `取消收藏 ${item.title}` : `收藏 ${item.title}`"
                   :title="item.favorite ? '取消收藏' : '收藏'"
@@ -1805,7 +1885,7 @@ onMounted(async () => {
                 <button
                   v-if="authState.user?.is_admin"
                   type="button"
-                  class="he-media-delete grid size-7 pointer-coarse:size-9 place-items-center rounded-full text-white/90 transition-colors hover:bg-danger hover:text-white focus-ring"
+                  class="he-media-delete grid size-6 place-items-center rounded-full text-white/90 transition-colors hover:bg-danger hover:text-white focus-ring sm:size-7 sm:pointer-coarse:size-9"
                   :aria-label="`删除并丢弃 ${item.title}`"
                   title="删除并丢弃"
                   @click.stop="discardTarget = { kind: 'media', target_id: item.id }"
@@ -1822,14 +1902,17 @@ onMounted(async () => {
                 class="flex shrink-0 items-center gap-0.5 rounded-full p-0.5"
                 :class="displayedView === 'list'
                   ? 'border border-line/70 bg-surface/65 backdrop-blur-md'
-                  : 'he-card-quick-actions he-glass-capsule absolute right-2 top-2 z-20'"
+                  : 'he-card-quick-actions he-glass-capsule absolute right-1.5 top-1.5 z-20 sm:right-2 sm:top-2'"
               >
                 <button
                   type="button"
-                  class="grid size-7 pointer-coarse:size-9 place-items-center rounded-full transition-colors focus-ring"
-                  :class="displayedView === 'list'
-                    ? (item.favorite ? 'text-star hover:bg-surface-2' : 'text-subtle hover:bg-surface-2 hover:text-star')
-                    : (item.favorite ? 'text-star hover:bg-white/15' : 'text-white/90 hover:bg-white/15 hover:text-star')"
+                  class="grid place-items-center rounded-full transition-colors focus-ring"
+                  :class="[
+                    displayedView === 'list' || displayedView === 'wide' ? 'size-7 pointer-coarse:size-9' : 'size-6 sm:size-7 sm:pointer-coarse:size-9',
+                    displayedView === 'list'
+                      ? (item.favorite ? 'text-star hover:bg-surface-2' : 'text-subtle hover:bg-surface-2 hover:text-star')
+                      : (item.favorite ? 'text-star hover:bg-white/15' : 'text-white/90 hover:bg-white/15 hover:text-star'),
+                  ]"
                   :aria-label="item.favorite ? `取消收藏 ${item.title}` : `收藏 ${item.title}`"
                   :title="item.favorite ? '取消收藏' : '收藏'"
                   @click.stop="quickToggleFavorite(item)"
@@ -1839,8 +1922,11 @@ onMounted(async () => {
                 <button
                   v-if="authState.user?.is_admin"
                   type="button"
-                  class="he-media-delete grid size-7 pointer-coarse:size-9 place-items-center rounded-full transition-colors hover:bg-danger hover:text-white focus-ring"
-                  :class="displayedView === 'list' ? 'text-subtle' : 'text-white/90'"
+                  class="he-media-delete grid place-items-center rounded-full transition-colors hover:bg-danger hover:text-white focus-ring"
+                  :class="[
+                    displayedView === 'list' || displayedView === 'wide' ? 'size-7 pointer-coarse:size-9' : 'size-6 sm:size-7 sm:pointer-coarse:size-9',
+                    displayedView === 'list' ? 'text-subtle' : 'text-white/90',
+                  ]"
                   :aria-label="`删除并丢弃 ${item.title}`"
                   title="删除并丢弃"
                   @click.stop="discardTarget = { kind: 'media', target_id: item.id }"
