@@ -589,7 +589,7 @@ const imageBuffer = useReaderImageBuffer(update => {
       preloadAdjacentPages()
     })
   } else void nextTick(() => preloadAdjacentPages())
-})
+}, { speculativeConcurrency: 5 })
 const pageDimensionsFor = (page: number): [number, number] => {
   const dimensions = props.pageDimensions[page]
   if (dimensions?.[0] && dimensions?.[1]) return dimensions
@@ -599,7 +599,11 @@ const pageDimensionsFor = (page: number): [number, number] => {
 const pageReady = (page: number) => readMode.value === 'webtoon'
   ? imageBuffer.states.get(pageUrlFor(page))?.status === 'ready'
   : imageBuffer.isDecoded(pageUrlFor(page))
-const pageResident = (page: number) => imageBuffer.isResident(pageUrlFor(page))
+const pageResident = (page: number) => {
+  const url = pageUrlFor(page)
+  if (readMode.value === 'webtoon' && imageBuffer.states.get(url)?.status === 'ready') return true
+  return imageBuffer.isResident(url)
+}
 const pageFailed = (page: number) => imageBuffer.states.get(pageUrlFor(page))?.status === 'error'
 const pageAtOffset = (offset: number) => {
   const children = webtoonContentRef.value!.children
@@ -625,12 +629,19 @@ const preloadAdjacentPages = (page = props.currentPage, fromViewport = false) =>
     const visibleLast = pageAtOffset(view.top + view.height - 1)
     if (fromViewport || (page >= visibleFirst && page <= visibleLast)) { first = visibleFirst; last = visibleLast }
   }
-  const planned = readerImageWindow(props.totalPages, first, last, scrollDirection, page => {
-    const size = props.pageDimensions[page]
-    if (size?.[0] && size?.[1]) return size
-    const state = imageBuffer.states.get(pageUrlFor(page))
-    return state?.width && state.height ? [state.width, state.height] : null
-  })
+  const planned = readerImageWindow(
+    props.totalPages,
+    first,
+    last,
+    scrollDirection,
+    page => {
+      const size = props.pageDimensions[page]
+      if (size?.[0] && size?.[1]) return size
+      const state = imageBuffer.states.get(pageUrlFor(page))
+      return state?.width && state.height ? [state.width, state.height] : null
+    },
+    readMode.value === 'webtoon' ? { ahead: 12, behind: 4, ignoreBudget: true } : undefined,
+  )
   imageBuffer.requestWindow(planned.indices.map(pageUrlFor), planned.visibleCount)
 }
 const onWebtoonImageLoad = async (event: Event) => {

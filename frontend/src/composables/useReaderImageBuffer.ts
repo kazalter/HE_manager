@@ -12,7 +12,7 @@ export interface ReaderImageState {
 /** Fetch and decode a small window before it reaches the reader viewport. */
 export function useReaderImageBuffer(
   onReady: (update: () => void) => void = update => update(),
-  limits: { maxBytes?: number; maxImages?: number } = {},
+  limits: { maxBytes?: number; maxImages?: number; speculativeConcurrency?: number } = {},
 ) {
   const states = reactive(new Map<string, ReaderImageState>())
   const decoded = shallowReactive(new Map<string, { image: HTMLImageElement; bytes: number }>())
@@ -20,6 +20,7 @@ export function useReaderImageBuffer(
   const inFlight = new Map<string, { image: HTMLImageElement; cancel: () => void }>()
   const maxBytes = limits.maxBytes ?? READER_DECODE_CACHE_BYTES
   const maxImages = limits.maxImages ?? READER_DECODE_CACHE_IMAGES
+  const speculativeConcurrency = limits.speculativeConcurrency ?? 3
   let decodedBytes = 0
   let windowKey = ''
   let queue: string[] = []
@@ -45,8 +46,10 @@ export function useReaderImageBuffer(
 
   const pump = () => {
     while (!disposed && queue.length) {
-      if (active >= 3) {
-        const visibleQueued = queue.some(url => visible.has(url) && needsLoad(url))
+      const visibleQueued = queue.some(url => visible.has(url) && needsLoad(url))
+      const visiblePending = visibleQueued || [...inFlight.keys()].some(url => visible.has(url))
+      const maxActive = visiblePending ? 3 : Math.max(3, speculativeConcurrency)
+      if (active >= maxActive) {
         if (!visibleQueued) break
         // A slow speculative image must never hold the visible page or its retry hostage.
         const speculative = [...inFlight.entries()].reverse().find(([url]) => !visible.has(url))

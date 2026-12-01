@@ -138,3 +138,48 @@ it('warms all viewport edges before offscreen pages even when several short imag
   expect(ControlledImage.instances.filter(image => image.src).map(image => image.src).slice(-3)).toEqual(['/stream/105', '/stream/106', '/stream/107'])
   expect(ControlledImage.instances.slice(-3).every(image => image.fetchPriority === 'high')).toBe(true)
 })
+
+it('plans a 12-page forward webtoon window ignoring byte budget and keeps loaded webtoon pages mounted when scrolling back', async () => {
+  const webtoonLarge = readerImageWindow(100, 20, 20, 1, () => [3000, 4000], {
+    ahead: 12,
+    behind: 4,
+    ignoreBudget: true,
+  })
+  expect(webtoonLarge.visibleCount).toBe(1)
+  expect(webtoonLarge.indices).toHaveLength(17)
+  expect(webtoonLarge.indices).toContain(32)
+  expect(webtoonLarge.indices).toContain(16)
+
+  vi.stubGlobal('Image', ControlledImage)
+  localStorage.setItem('he_image_read_mode', 'webtoon')
+  localStorage.setItem('he_image_read_mode_mobile', 'webtoon')
+  const pages = Array.from({ length: 30 }, (_, id) => ({ id: id + 100, title: `${id}`, media_type: 'image' })) as Media[]
+  wrapper = mount(MangaReader, {
+    props: {
+      media: pages[0]!,
+      imagePages: pages,
+      currentPage: 0,
+      totalPages: 30,
+      pageDimensions: pages.map((): [number, number] => [800, 1200]),
+      showControls: false,
+      clickOnlyControls: true,
+      progressText: '1 / 30',
+      progressPercent: 3,
+    },
+  })
+
+  for (let index = 0; index < 13; index++) await finish(index)
+  expect(ControlledImage.instances.map(img => img.src)).toContain('/stream/112')
+  const pageZeroImg = wrapper.get('#webtoon-page-0 img').element
+
+  // Jump past the 24-image decoded LRU budget so page 0 is evicted from decoded cache.
+  await wrapper.setProps({ currentPage: 25 })
+  for (let index = 13; index < ControlledImage.instances.length; index++) {
+    await finish(index)
+  }
+
+  expect(wrapper.get('#webtoon-page-0 img').element).toBe(pageZeroImg)
+  await wrapper.setProps({ currentPage: 0 })
+  expect(wrapper.get('#webtoon-page-0 img').element).toBe(pageZeroImg)
+  expect(ControlledImage.instances.filter(img => img.src.includes('/stream/100'))).toHaveLength(1)
+})

@@ -187,6 +187,41 @@ const filteredTags = computed(() => {
   })
 })
 
+const TAG_LIST_PAGE_SIZE = 80
+const tagRenderLimit = ref(TAG_LIST_PAGE_SIZE)
+const includedTagSet = computed(() => new Set(includedTags.value))
+const excludedTagSet = computed(() => new Set(excludedTags.value))
+const visibleTags = computed(() => {
+  const all = filteredTags.value
+  const limit = tagRenderLimit.value
+  if (all.length <= limit) return all
+  const active: Tag[] = []
+  const rest: Tag[] = []
+  for (const tag of all) {
+    if (includedTagSet.value.has(tag.name) || excludedTagSet.value.has(tag.name)) {
+      active.push(tag)
+    } else if (rest.length < limit) {
+      rest.push(tag)
+    }
+  }
+  const remaining = Math.max(0, limit - active.length)
+  return active.length >= limit ? active : [...active, ...rest.slice(0, remaining)]
+})
+const hasMoreFilteredTags = computed(() => filteredTags.value.length > visibleTags.value.length)
+const loadMoreTags = () => {
+  tagRenderLimit.value += TAG_LIST_PAGE_SIZE
+}
+const onTagListScroll = (event: Event) => {
+  const el = event.target as HTMLElement | null
+  if (!el || !hasMoreFilteredTags.value) return
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 80) {
+    loadMoreTags()
+  }
+}
+watch([tagSearchQuery, dropdownNamespace, selectedNamespace, filtersExpanded, tagDropdownOpen], () => {
+  tagRenderLimit.value = TAG_LIST_PAGE_SIZE
+})
+
 const hasTagFilter = computed(() =>
   includedTags.value.length > 0 || excludedTags.value.length > 0 || Boolean(selectedNamespace.value)
 )
@@ -1018,8 +1053,8 @@ watch(() => JSON.stringify([props.mediaType, route.query.search, route.query.tag
 watch(filtersExpanded, async open => {
   if (open) viewDropdownOpen.value = false
   await nextTick()
-  if (open) filterPanelRef.value?.querySelector<HTMLElement>('button:not([disabled]), input:not([disabled])')?.focus()
-  else filterTriggerRef.value?.focus()
+  if (open) filterPanelRef.value?.querySelector<HTMLElement>('button:not([disabled]), input:not([disabled])')?.focus({ preventScroll: true })
+  else filterTriggerRef.value?.focus({ preventScroll: true })
 })
 const filterKeydown = (event: KeyboardEvent) => {
   if (!filtersExpanded.value) return
@@ -1289,38 +1324,44 @@ onMounted(async () => {
                   </div>
                 </div>
               </div>
-              <div class="custom-scrollbar min-h-0 flex-1 space-y-0.5 overflow-y-auto">
+              <div class="custom-scrollbar min-h-0 flex-1 space-y-0.5 overflow-y-auto" @scroll.passive="onTagListScroll">
                 <button type="button" :class="[menuItemClass, !hasTagFilter ? '!text-ink font-medium' : '']" @click="clearTagFilters()">
                   <span class="truncate">全部标签</span>
                   <Check v-if="!hasTagFilter" :size="15" class="ml-auto shrink-0 text-accent" aria-hidden="true" />
                 </button>
                 <div
-                  v-for="tag in filteredTags"
+                  v-for="tag in visibleTags"
                   :key="tag.id"
                   class="flex items-center gap-1 pr-1"
                 >
                   <button
                     type="button"
-                    :class="[menuItemClass, 'min-w-0 flex-1', includedTags.includes(tag.name) ? '!text-ink font-medium' : excludedTags.includes(tag.name) ? 'text-danger line-through' : '']"
+                    :class="[menuItemClass, 'min-w-0 flex-1', includedTagSet.has(tag.name) ? '!text-ink font-medium' : excludedTagSet.has(tag.name) ? 'text-danger line-through' : '']"
                     @click="toggleIncludeTag(tag.name)"
                   >
                     <span class="truncate">{{ tag.name }}</span>
                     <span v-if="tag.namespace && tag.namespace !== 'general'" class="shrink-0 rounded bg-surface-3 px-1 text-[10px] text-subtle">{{ formatNamespaceLabel(tag.namespace) }}</span>
-                    <Check v-if="includedTags.includes(tag.name)" :size="15" class="ml-auto shrink-0 text-accent" aria-hidden="true" />
+                    <Check v-if="includedTagSet.has(tag.name)" :size="15" class="ml-auto shrink-0 text-accent" aria-hidden="true" />
                     <span v-else-if="tag.count" class="ml-auto shrink-0 text-caption text-subtle tabular-nums">{{ tag.count }}</span>
                   </button>
                   <button
                     type="button"
                     class="grid size-7 shrink-0 place-items-center rounded-lg transition-colors focus-ring"
-                    :class="excludedTags.includes(tag.name) ? 'bg-danger/20 text-danger' : 'text-subtle hover:bg-surface-3 hover:text-danger'"
+                    :class="excludedTagSet.has(tag.name) ? 'bg-danger/20 text-danger' : 'text-subtle hover:bg-surface-3 hover:text-danger'"
                     :title="`排除标签 ${tag.name}`"
                     :aria-label="`排除标签 ${tag.name}`"
-                    :aria-pressed="excludedTags.includes(tag.name)"
+                    :aria-pressed="excludedTagSet.has(tag.name)"
                     @click.stop="toggleExcludeTag(tag.name)"
                   >
                     <Ban :size="13" aria-hidden="true" />
                   </button>
                 </div>
+                <button
+                  v-if="hasMoreFilteredTags"
+                  type="button"
+                  class="mt-1 w-full rounded-xl bg-surface-2/80 py-1.5 text-center text-caption text-subtle transition-colors hover:bg-surface-3 hover:text-ink focus-ring"
+                  @click.stop="loadMoreTags"
+                >显示更多标签（已显示 {{ visibleTags.length }} / {{ filteredTags.length }}）</button>
                 <p v-if="filteredTags.length === 0" class="py-3 text-center text-meta text-subtle">无匹配标签</p>
               </div>
             </div>
@@ -1393,7 +1434,7 @@ onMounted(async () => {
         <Transition name="he-backdrop">
           <div
             v-if="filtersExpanded"
-            class="fixed inset-0 z-[110] bg-black/55 backdrop-blur-[2px]"
+            class="fixed inset-0 z-[110] bg-black/55 sm:backdrop-blur-[2px]"
             aria-hidden="true"
             @click="filtersExpanded = false"
           ></div>
@@ -1542,34 +1583,40 @@ onMounted(async () => {
                     </div>
                   </div>
                 </div>
-                <div class="custom-scrollbar max-h-60 space-y-0.5 overflow-y-auto pr-0.5">
+                <div class="custom-scrollbar max-h-60 space-y-0.5 overflow-y-auto pr-0.5" @scroll.passive="onTagListScroll">
                   <div
-                    v-for="tag in filteredTags"
+                    v-for="tag in visibleTags"
                     :key="tag.id"
                     class="flex items-center gap-1"
                   >
                     <button
                       type="button"
-                      :class="[menuItemClass, 'min-w-0 flex-1', includedTags.includes(tag.name) ? '!text-ink font-medium' : excludedTags.includes(tag.name) ? 'text-danger line-through' : '']"
+                      :class="[menuItemClass, 'min-w-0 flex-1', includedTagSet.has(tag.name) ? '!text-ink font-medium' : excludedTagSet.has(tag.name) ? 'text-danger line-through' : '']"
                       @click="toggleIncludeTag(tag.name)"
                     >
                       <span class="truncate">{{ tag.name }}</span>
                       <span v-if="tag.namespace && tag.namespace !== 'general'" class="shrink-0 rounded bg-surface-3 px-1 text-[10px] text-subtle">{{ formatNamespaceLabel(tag.namespace) }}</span>
-                      <Check v-if="includedTags.includes(tag.name)" :size="15" class="ml-auto shrink-0 text-accent" aria-hidden="true" />
+                      <Check v-if="includedTagSet.has(tag.name)" :size="15" class="ml-auto shrink-0 text-accent" aria-hidden="true" />
                       <span v-else-if="tag.count" class="ml-auto shrink-0 text-caption text-subtle tabular-nums">{{ tag.count }}</span>
                     </button>
                     <button
                       type="button"
                       class="grid size-7 shrink-0 place-items-center rounded-lg transition-colors focus-ring"
-                      :class="excludedTags.includes(tag.name) ? 'bg-danger/20 text-danger' : 'text-subtle hover:bg-surface-3 hover:text-danger'"
+                      :class="excludedTagSet.has(tag.name) ? 'bg-danger/20 text-danger' : 'text-subtle hover:bg-surface-3 hover:text-danger'"
                       :title="`排除标签 ${tag.name}`"
                       :aria-label="`排除标签 ${tag.name}`"
-                      :aria-pressed="excludedTags.includes(tag.name)"
+                      :aria-pressed="excludedTagSet.has(tag.name)"
                       @click="toggleExcludeTag(tag.name)"
                     >
                       <Ban :size="13" aria-hidden="true" />
                     </button>
                   </div>
+                  <button
+                    v-if="hasMoreFilteredTags"
+                    type="button"
+                    class="mt-1 w-full rounded-xl bg-surface-2/80 py-1.5 text-center text-caption text-subtle transition-colors hover:bg-surface-3 hover:text-ink focus-ring"
+                    @click.stop="loadMoreTags"
+                  >显示更多标签（已显示 {{ visibleTags.length }} / {{ filteredTags.length }}）</button>
                   <p v-if="filteredTags.length === 0" class="py-4 text-center text-meta text-subtle">无匹配标签</p>
                 </div>
               </div>

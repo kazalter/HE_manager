@@ -25,6 +25,7 @@ describe('HomeView multi-tag, exclude-tag, and namespace filters', () => {
   afterEach(() => {
     wrappers.forEach(w => w.unmount())
     wrappers.length = 0
+    document.body.innerHTML = ''
     vi.restoreAllMocks()
   })
 
@@ -82,5 +83,52 @@ describe('HomeView multi-tag, exclude-tag, and namespace filters', () => {
       exclude_tags: 'NTR',
       tag_namespace: 'artist',
     })
+  })
+
+  it('progressively renders large tag lists in the filter drawer and searches across all tags', async () => {
+    const manyTags: Tag[] = Array.from({ length: 2500 }, (_, i) => ({
+      id: i + 1,
+      name: `tag-${i + 1}`,
+      namespace: 'general',
+      count: 2500 - i,
+    }))
+    vi.spyOn(axios, 'get').mockImplementation(async (url) => ({
+      data: String(url).endsWith('/tags') ? manyTags : [],
+      headers: { 'x-total-count': '0' },
+    }))
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
+    })
+    await router.push('/')
+
+    const wrapper = mount(HomeView, {
+      global: { plugins: [router], stubs: { MediaDetail: true } },
+      attachTo: document.body,
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    await wrapper.get('button[aria-controls="he-filter-drawer"]').trigger('click')
+    await flushPromises()
+
+    const drawer = document.querySelector<HTMLElement>('#he-filter-drawer')!
+    expect(drawer).not.toBeNull()
+    expect(drawer.querySelectorAll('button[aria-label^="排除标签 "]').length).toBe(80)
+    const loadMoreBtn = Array.from(drawer.querySelectorAll('button')).find(b => b.textContent?.includes('显示更多标签'))!
+    expect(loadMoreBtn.textContent).toContain('已显示 80 / 2500')
+
+    loadMoreBtn.click()
+    await flushPromises()
+    expect(drawer.querySelectorAll('button[aria-label^="排除标签 "]').length).toBe(160)
+
+    const searchInput = drawer.querySelector<HTMLInputElement>('input[aria-label="搜索标签"]')!
+    searchInput.value = 'tag-2400'
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushPromises()
+
+    const filteredButtons = Array.from(drawer.querySelectorAll('button[aria-label^="排除标签 "]'))
+    expect(filteredButtons.length).toBe(1)
+    expect(filteredButtons[0]!.getAttribute('aria-label')).toBe('排除标签 tag-2400')
   })
 })

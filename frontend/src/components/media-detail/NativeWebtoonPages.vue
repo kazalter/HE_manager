@@ -5,15 +5,16 @@ export interface NativeWebtoonPage { url: string; width?: number; height?: numbe
 const props = defineProps<{ pages: NativeWebtoonPage[]; currentPage: number }>()
 const emit = defineEmits<{ content: [element: HTMLDivElement | null] }>()
 const root = ref<HTMLDivElement | null>(null)
-// WNACG's vertical reader: stable slots, two downloads, current/+20/-3 priority.
+// WNACG's vertical reader: stable slots, four downloads, current/+20/-6 priority.
 // The downloaded Image itself is displayed. Keep loaded nodes; let the browser
 // manage decoded surfaces rather than rebuilding images through a bitmap LRU.
-const AHEAD = 20, BEHIND = 3, TIMEOUT = 60_000, PLACEHOLDER_MIN = 300
+const AHEAD = 20, BEHIND = 6, MAX_INFLIGHT = 4, TIMEOUT = 60_000
 type Entry = { state: 'queued' | 'loading' | 'loaded' | 'failed'; since: number;
-  image?: HTMLImageElement; timer?: number; swapTimer?: number }
+  image?: HTMLImageElement; timer?: number }
 const entries = new Map<number, Entry>()
 const knownSizes = new Map<number, [number, number]>()
 let current = props.currentPage, inflight = 0, disposed = false, resizeTimer = 0
+let prevUrls = props.pages.map(page => page.url)
 const slotAt = (index: number) => root.value?.children[index] as HTMLElement | undefined
 function slotHeight(index: number) {
   const page = props.pages[index]!, size = knownSizes.get(index)
@@ -46,6 +47,7 @@ function paint(index: number, entry: Entry) {
 function start(index: number, entry: Entry) {
   entry.state = 'loading'; inflight++; paint(index, entry)
   const image = new Image()
+  image.decoding = 'async'
   entry.image = image
   let done = false
   const finish = () => {
@@ -64,10 +66,8 @@ function start(index: number, entry: Entry) {
     if (!finish()) return
     entry.state = 'loaded'
     if (image.naturalWidth && image.naturalHeight) knownSizes.set(index, [image.naturalWidth, image.naturalHeight])
-    const swap = () => {
-      if (disposed || entries.get(index) !== entry) return
-      const slot = slotAt(index)
-      if (!slot) return
+    const slot = slotAt(index)
+    if (slot && !disposed && entries.get(index) === entry) {
       const y = window.scrollY, above = slot.getBoundingClientRect().top < 0, oldHeight = slot.offsetHeight
       image.alt = props.pages[index]!.alt
       image.className = 'he-native-page-image'
@@ -76,9 +76,6 @@ function start(index: number, entry: Entry) {
       const delta = slot.offsetHeight - oldHeight
       if (above && Math.abs(delta) > 1) window.scrollTo(0, Math.max(0, y + delta))
     }
-    const wait = PLACEHOLDER_MIN - (Date.now() - entry.since)
-    if (wait > 0) entry.swapTimer = window.setTimeout(swap, wait)
-    else swap()
     pump()
   }
   image.src = props.pages[index]!.url
@@ -94,7 +91,7 @@ function order() {
 function pump() {
   if (disposed || !root.value) return
   for (const [index, entry] of entries) {
-    if (Math.abs(index - current) > AHEAD + 4 && entry.state !== 'loaded' && entry.state !== 'loading') {
+    if (Math.abs(index - current) > AHEAD + 6 && entry.state !== 'loaded' && entry.state !== 'loading') {
       slotAt(index)?.replaceChildren(); reserve(index); entries.delete(index)
     }
   }
@@ -104,7 +101,7 @@ function pump() {
     entries.set(index, entry); paint(index, entry)
   }
   for (const index of indices) {
-    if (inflight >= 2) break
+    if (inflight >= MAX_INFLIGHT) break
     const entry = entries.get(index)!
     if (entry.state === 'queued') start(index, entry)
   }
@@ -112,7 +109,7 @@ function pump() {
 function warm(page: number) { current = Math.max(0, Math.min(page, props.pages.length - 1)); pump() }
 function clear() {
   for (const entry of entries.values()) {
-    clearTimeout(entry.timer); clearTimeout(entry.swapTimer)
+    clearTimeout(entry.timer)
     if (entry.image) { entry.image.onload = entry.image.onerror = null; entry.image.removeAttribute('src') }
   }
   entries.clear(); knownSizes.clear(); inflight = 0
@@ -120,9 +117,13 @@ function clear() {
 function resizeSlots() { props.pages.forEach((_, index) => { if (entries.get(index)?.state !== 'loaded') reserve(index) }) }
 function onResize() { clearTimeout(resizeTimer); resizeTimer = window.setTimeout(() => { resizeSlots(); pump() }, 200) }
 watch(() => props.pages.map(page => page.url).join('\n'), async () => {
-  clear(); await nextTick()
+  const nextUrls = props.pages.map(page => page.url)
+  const appendedOnly = nextUrls.length >= prevUrls.length && prevUrls.every((url, index) => nextUrls[index] === url)
+  prevUrls = nextUrls
+  if (!appendedOnly) clear()
+  await nextTick()
   if (disposed) return
-  root.value?.querySelectorAll('.he-reader-page').forEach(slot => slot.replaceChildren())
+  if (!appendedOnly) root.value?.querySelectorAll('.he-reader-page').forEach(slot => slot.replaceChildren())
   resizeSlots(); warm(props.currentPage)
 })
 watch(() => props.pages.map(page => `${page.width}:${page.height}`).join(','), resizeSlots, { flush: 'post' })

@@ -641,10 +641,12 @@ dialog::backdrop {
 .he-backdrop-enter-from, .he-backdrop-leave-to { opacity: 0; }
 
 .he-drawer-enter-active {
-  transition: opacity 190ms var(--ease-out), translate 260ms var(--ease-snappy), filter 220ms var(--ease-out);
+  transition: opacity 150ms var(--ease-out), translate 200ms var(--ease-snappy);
+  will-change: translate, opacity;
 }
 .he-drawer-leave-active {
-  transition: opacity 150ms ease-in, translate 180ms ease-in;
+  transition: opacity 120ms ease-in, translate 160ms ease-in;
+  will-change: translate, opacity;
   pointer-events: none;
 }
 .he-drawer-enter-from, .he-drawer-leave-to { opacity: 0; }
@@ -652,8 +654,7 @@ dialog::backdrop {
   .he-drawer-enter-from, .he-drawer-leave-to { translate: 100% 0; }
 }
 @media (max-width: 899px) and (prefers-reduced-motion: no-preference) {
-  .he-drawer-enter-from { translate: 0 100%; filter: blur(4px); }
-  .he-drawer-leave-to { translate: 0 100%; }
+  .he-drawer-enter-from, .he-drawer-leave-to { translate: 0 100%; }
 }
 
 /* Filter chip group transitions */
