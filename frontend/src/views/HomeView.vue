@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
-import { ArrowUpDown, Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Columns3, Eye, Layers, LayoutGrid, List, Play, Rows3, Search, Shuffle, SlidersHorizontal, Star, Tag as TagIcon, TriangleAlert, Trash2, X } from 'lucide-vue-next'
+import { ArrowUpDown, Ban, Check, ChevronDown, ChevronLeft, ChevronRight, Eye, Layers, LayoutGrid, List, Play, Rows3, Search, Shuffle, SlidersHorizontal, Star, Tag as TagIcon, TriangleAlert, Trash2, X } from 'lucide-vue-next'
 import { API_BASE_URL, thumbnailUrl } from '../config'
 import { authHeaders, authIdentity, authState } from '../auth'
 import { desktopBridge } from '../desktop'
@@ -96,7 +96,7 @@ const continueScrollRef = ref<HTMLElement | null>(null)
 const continueCollapsed = ref(localStorage.getItem('he_continue_collapsed') === 'true')
 const hiddenContinueIds = ref<Set<number>>(new Set())
 
-type MediaViewMode = 'poster' | 'list' | 'masonry' | 'wide'
+type MediaViewMode = 'poster' | 'list' | 'wide'
 const viewMode = ref<MediaViewMode>('poster')
 // Keep the visible cards paired with the layout of the committed result.
 const displayedLayout = ref<{ type?: string; mode: MediaViewMode } | null>(null)
@@ -107,9 +107,6 @@ const viewOptions = computed(() => {
     { mode: 'poster', label: '海报网格', icon: LayoutGrid },
     { mode: 'list', label: '紧凑列表', icon: List },
   ]
-  if (props.mediaType === 'image' || props.mediaType === 'manga') {
-    options.push({ mode: 'masonry', label: '瀑布流', icon: Columns3 })
-  }
   if (props.mediaType === 'video') {
     options.push({ mode: 'wide', label: '宽幅卡片', icon: Rows3 })
   }
@@ -587,7 +584,7 @@ const mobileDensityOptions: SegmentedOption<VisualDensity>[] = [
   { value: 'compact', label: '4列' },
 ]
 const showMobileColumnControl = computed(() =>
-  (viewMode.value === 'poster' || viewMode.value === 'masonry') && !(props.mediaType === 'video' && viewMode.value === 'poster'),
+  viewMode.value === 'poster' && props.mediaType !== 'video',
 )
 const closeViewDropdown = async () => {
   viewDropdownOpen.value = false
@@ -1942,24 +1939,42 @@ onMounted(async () => {
               </div>
             </div>
           </div>
-          <div v-else data-media-grid :class="displayedView === 'masonry' ? 'masonry-grid' : displayedView === 'wide' ? 'he-wide-grid he-stagger-grid' : 'he-stagger-list flex flex-col gap-2.5'">
-            <div v-for="item in mediaList" :key="item.id" class="he-media-actions relative min-w-0" :class="displayedView === 'masonry' ? 'masonry-grid-item' : displayedView === 'list' ? 'flex items-center gap-2' : ''">
-              <MediaViewCard :media="item" :mode="displayedView" :class="displayedView === 'list' ? 'min-w-0 flex-1' : ''" @click="openMedia(item)" />
-              <div
-                class="flex shrink-0 items-center gap-0.5 rounded-full p-0.5"
-                :class="displayedView === 'list'
-                  ? 'border border-line/70 bg-surface/65 backdrop-blur-md'
-                  : 'he-card-quick-actions he-glass-capsule absolute right-1.5 top-1.5 z-20 sm:right-2 sm:top-2'"
-              >
+          <div v-else-if="displayedView === 'list'" data-media-grid class="he-stagger-list flex flex-col gap-2.5">
+            <div v-for="item in mediaList" :key="item.id" class="min-w-0">
+              <MediaViewCard :media="item" mode="list" @open="openMedia(item)">
+                <template #actions>
+                  <button
+                    type="button"
+                    class="grid size-7 pointer-coarse:size-8 place-items-center rounded-lg transition-colors focus-ring"
+                    :class="item.favorite ? 'bg-star/12 text-star hover:bg-star/20' : 'text-subtle hover:bg-surface-3/80 hover:text-star'"
+                    :aria-label="item.favorite ? `取消收藏 ${item.title}` : `收藏 ${item.title}`"
+                    :title="item.favorite ? '取消收藏' : '收藏'"
+                    @click.stop="quickToggleFavorite(item)"
+                  >
+                    <Star :size="14" :fill="item.favorite ? 'currentColor' : 'none'" aria-hidden="true" />
+                  </button>
+                  <button
+                    v-if="authState.user?.is_admin"
+                    type="button"
+                    class="grid size-7 pointer-coarse:size-8 place-items-center rounded-lg text-faint transition-colors hover:bg-danger/15 hover:text-danger focus-ring"
+                    :aria-label="`删除并丢弃 ${item.title}`"
+                    title="删除并丢弃"
+                    @click.stop="discardTarget = { kind: 'media', target_id: item.id }"
+                  >
+                    <Trash2 :size="14" aria-hidden="true" />
+                  </button>
+                </template>
+              </MediaViewCard>
+            </div>
+          </div>
+          <div v-else data-media-grid class="he-wide-grid he-stagger-grid">
+            <div v-for="item in mediaList" :key="item.id" class="he-media-actions relative min-w-0">
+              <MediaViewCard :media="item" mode="wide" @open="openMedia(item)" />
+              <div class="he-card-quick-actions he-glass-capsule absolute right-1.5 top-1.5 z-20 flex shrink-0 items-center gap-0.5 rounded-full p-0.5 sm:right-2 sm:top-2">
                 <button
                   type="button"
-                  class="grid place-items-center rounded-full transition-colors focus-ring"
-                  :class="[
-                    displayedView === 'list' || displayedView === 'wide' ? 'size-7 pointer-coarse:size-9' : 'size-6 sm:size-7 sm:pointer-coarse:size-9',
-                    displayedView === 'list'
-                      ? (item.favorite ? 'text-star hover:bg-surface-2' : 'text-subtle hover:bg-surface-2 hover:text-star')
-                      : (item.favorite ? 'text-star hover:bg-white/15' : 'text-white/90 hover:bg-white/15 hover:text-star'),
-                  ]"
+                  class="grid size-7 pointer-coarse:size-9 place-items-center rounded-full transition-colors focus-ring"
+                  :class="item.favorite ? 'text-star hover:bg-white/15' : 'text-white/90 hover:bg-white/15 hover:text-star'"
                   :aria-label="item.favorite ? `取消收藏 ${item.title}` : `收藏 ${item.title}`"
                   :title="item.favorite ? '取消收藏' : '收藏'"
                   @click.stop="quickToggleFavorite(item)"
@@ -1969,11 +1984,7 @@ onMounted(async () => {
                 <button
                   v-if="authState.user?.is_admin"
                   type="button"
-                  class="he-media-delete grid place-items-center rounded-full transition-colors hover:bg-danger hover:text-white focus-ring"
-                  :class="[
-                    displayedView === 'list' || displayedView === 'wide' ? 'size-7 pointer-coarse:size-9' : 'size-6 sm:size-7 sm:pointer-coarse:size-9',
-                    displayedView === 'list' ? 'text-subtle' : 'text-white/90',
-                  ]"
+                  class="he-media-delete grid size-7 pointer-coarse:size-9 place-items-center rounded-full text-white/90 transition-colors hover:bg-danger hover:text-white focus-ring"
                   :aria-label="`删除并丢弃 ${item.title}`"
                   title="删除并丢弃"
                   @click.stop="discardTarget = { kind: 'media', target_id: item.id }"

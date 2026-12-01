@@ -131,7 +131,7 @@ describe('mobile browsing continuity', () => {
 
     const menu = wrapper.get('#he-mobile-view-menu')
     const menuItems = menu.findAll('button[role="menuitemradio"]').map(b => b.text().trim())
-    expect(menuItems).toEqual(['海报网格', '紧凑列表', '瀑布流'])
+    expect(menuItems).toEqual(['海报网格', '紧凑列表'])
     expect(menu.text()).toContain('每行列数')
     expect(menu.findAll('[role="radio"]').map(b => b.text().trim())).toEqual(['2列', '3列', '4列'])
 
@@ -140,10 +140,10 @@ describe('mobile browsing continuity', () => {
     expect(densityState.density).toBe('compact')
     expect(document.documentElement.dataset.density).toBe('compact')
 
-    await menu.findAll('button[role="menuitemradio"]').find(b => b.text().includes('瀑布流'))!.trigger('click')
+    await menu.findAll('button[role="menuitemradio"]').find(b => b.text().includes('紧凑列表'))!.trigger('click')
     await flushPromises()
-    expect(localStorage.getItem('he_media_view_manga')).toBe('masonry')
-    expect(router.currentRoute.value.query.view).toBe('masonry')
+    expect(localStorage.getItem('he_media_view_manga')).toBe('list')
+    expect(router.currentRoute.value.query.view).toBe('list')
     expect(wrapper.find('#he-mobile-view-menu').exists()).toBe(false)
 
     await viewButton.trigger('click')
@@ -227,7 +227,7 @@ describe('mobile browsing continuity', () => {
     expect(cardTitle.classes()).not.toContain('min-h-[2.64em]')
     expect(cardTitle.classes()).toContain('sm:line-clamp-2')
 
-    for (const mode of ['list', 'masonry', 'wide'] as const) {
+    for (const mode of ['list', 'wide'] as const) {
       const viewCard = mount(MediaViewCard, { props: { media: sampleMedia, mode } })
       wrappers.push(viewCard)
       const title = viewCard.get('h3')
@@ -237,6 +237,36 @@ describe('mobile browsing continuity', () => {
       expect(title.classes()).not.toContain('line-clamp-2')
       expect(title.classes()).toContain('sm:line-clamp-2')
     }
+  })
+
+  it('embeds compact list actions inside the row without nested buttons and emits open independently', async () => {
+    const sampleMedia = {
+      id: 100,
+      title: '列表测试作品',
+      media_type: 'manga',
+      extension: '.cbz',
+      file_size: 2048,
+      cover_path: '/c100.jpg',
+      progress: 0,
+      tags: [],
+    } as unknown as Media
+    const onAction = vi.fn()
+    const viewCard = mount(MediaViewCard, {
+      props: { media: sampleMedia, mode: 'list' },
+      slots: {
+        actions: '<button type="button" class="inline-fav">收藏</button>',
+      },
+    })
+    wrappers.push(viewCard)
+
+    expect(viewCard.find('button button').exists()).toBe(false)
+    viewCard.get('.inline-fav').element.addEventListener('click', onAction)
+    await viewCard.get('.inline-fav').trigger('click')
+    expect(onAction).toHaveBeenCalledOnce()
+    expect(viewCard.emitted('open')).toBeUndefined()
+
+    await viewCard.get(`button[aria-label="${sampleMedia.title}"]`).trigger('click')
+    expect(viewCard.emitted('open')).toHaveLength(1)
   })
 
 })

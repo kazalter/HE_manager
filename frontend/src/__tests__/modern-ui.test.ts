@@ -38,6 +38,8 @@ describe('modern UI foundation & CSS guidance compliance', () => {
     expect(styleCss).not.toMatch(/\*\s*,\s*\*::before\s*,\s*\*::after\s*\{[^}]*animation-duration:\s*\.?01ms/)
     expect(styleCss).toContain('dialog:modal')
     expect(styleCss).toContain('dialog::backdrop')
+    expect(styleCss).toContain(':root[data-density="spacious"]')
+    expect(styleCss).toContain(':root[data-density="compact"]')
     expect(styleCss).toContain(':where([data-density="spacious"])')
     expect(styleCss).toContain('@container style(--density: spacious)')
     expect(styleCss).toContain('--he-grid-cols-sm: 3;')
