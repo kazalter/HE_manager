@@ -166,4 +166,40 @@ describe('mobile browsing continuity', () => {
     expect(videoMenuItems).toEqual(['海报网格', '紧凑列表', '宽幅卡片'])
   })
 
+  it('renders compact continue-watching spotlight and dock cards on portrait viewports', async () => {
+    window.innerWidth = 390
+    localStorage.setItem('he_continue_collapsed', 'true')
+    const continueItems = [
+      { id: 1, title: '继续漫画一', media_type: 'manga', cover_path: '/c1.jpg', progress: 4, page_count: 20, view_status: 'viewing', rating: 5, tags: [{ id: 1, name: '剧情' }] },
+      { id: 2, title: '继续漫画二', media_type: 'manga', cover_path: '/c2.jpg', progress: 2, page_count: 10, view_status: 'viewing', tags: [] },
+    ]
+    vi.spyOn(axios, 'get').mockImplementation(async (url, config) => {
+      if (String(url).endsWith('/tags')) return { data: [], headers: {} }
+      if (config?.params?.sort === 'opened') return { data: continueItems, headers: { 'x-total-count': '2' } }
+      return { data: [], headers: { 'x-total-count': '0' } }
+    })
+
+    const router = routerFor()
+    await router.push('/')
+    const wrapper = mount(HomeView, { global: { plugins: [router], stubs: { MediaDetail: true } } })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    const hero = wrapper.get('section[aria-label="今晚继续"]')
+    const actionButtons = hero.findAll('.he-hero-body button')
+    expect(actionButtons.length).toBe(2)
+    expect(actionButtons[0]!.classes()).toContain('min-h-8')
+    expect(actionButtons[1]!.classes()).toContain('min-h-8')
+    expect(actionButtons[1]!.text()).toContain('看看其他继续项')
+
+    const dock = wrapper.get('section[aria-label="继续观看"]')
+    expect(dock.get('button[title="展开继续观看"]').attributes('aria-expanded')).toBe('false')
+    const dockCard = dock.get('.he-dock-item')
+    expect(dockCard.classes()).toContain('w-48')
+
+    await actionButtons[1]!.trigger('click')
+    await flushPromises()
+    expect(dock.get('button[title="收起继续观看"]').attributes('aria-expanded')).toBe('true')
+  })
+
 })

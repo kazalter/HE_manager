@@ -324,7 +324,7 @@ const continueMeta = (media: Media) => {
 }
 
 const continueThumbClass = (media: Media) =>
-  media.media_type === 'video' ? 'w-24' : media.media_type === 'audio' ? 'w-16' : 'w-11'
+  media.media_type === 'video' ? 'w-20 sm:w-24' : media.media_type === 'audio' ? 'w-11 sm:w-16' : 'w-8 sm:w-11'
 
 const continueTitle = computed(() =>
   displayedType.value === 'manga' ? '继续阅读' : displayedType.value === 'audio' ? '继续收听' : displayedType.value === 'image' ? '最近浏览' : '继续观看')
@@ -1696,9 +1696,9 @@ onMounted(async () => {
       </TransitionGroup>
     </PageHeader>
 
-    <section v-if="showHeroSpotlight && featuredContinue" class="page-gutter mt-3" aria-label="今晚继续">
+    <section v-if="showHeroSpotlight && featuredContinue" class="page-gutter mt-2 sm:mt-3" aria-label="今晚继续">
       <div class="page-container">
-        <div class="he-hero-spotlight relative overflow-hidden rounded-3xl squircle border border-white/12 shadow-[0_24px_56px_-20px_rgb(0_0_0/0.72),inset_0_1px_0_rgb(255_255_255/0.14)]">
+        <div class="he-hero-spotlight relative overflow-hidden rounded-2xl squircle border border-white/12 shadow-[0_24px_56px_-20px_rgb(0_0_0/0.72),inset_0_1px_0_rgb(255_255_255/0.14)] sm:rounded-3xl">
           <img
             v-if="featuredContinue.cover_path"
             :src="thumbnailUrl(featuredContinue.cover_path)"
@@ -1709,10 +1709,10 @@ onMounted(async () => {
           <div class="he-hero-scrim pointer-events-none absolute inset-0"></div>
 
           <div class="he-hero-inner relative z-10 grid">
-            <div class="he-hero-media-wrap flex items-center justify-center p-4 sm:p-5">
+            <div class="he-hero-media-wrap flex items-center justify-center">
               <button
                 type="button"
-                class="he-hero-media group relative w-full overflow-hidden rounded-2xl bg-surface-2 text-left ring-1 ring-inset ring-white/18 shadow-[0_18px_42px_-12px_rgb(0_0_0/0.78)] transition-transform duration-200 hover:-translate-y-0.5 focus-ring"
+                class="he-hero-media group relative w-full overflow-hidden rounded-xl bg-surface-2 text-left ring-1 ring-inset ring-white/18 shadow-[0_18px_42px_-12px_rgb(0_0_0/0.78)] transition-transform duration-200 hover:-translate-y-0.5 focus-ring sm:rounded-2xl"
                 :aria-label="`打开媒体：${featuredContinue.title}`"
                 @click="openMedia(featuredContinue)"
               >
@@ -1724,28 +1724,28 @@ onMounted(async () => {
                   class="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                 />
                 <span class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent"></span>
-                <span class="he-glass-pill absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-caption font-medium text-white">
+                <span class="he-hero-play-pill he-glass-pill absolute bottom-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-caption font-medium text-white">
                   <Play :size="12" fill="currentColor" aria-hidden="true" />继续
                 </span>
               </button>
             </div>
-            <div class="he-hero-body flex min-w-0 flex-col justify-center gap-3">
-              <p class="inline-flex w-fit items-center gap-1.5 rounded-full border border-accent/35 bg-accent/18 px-3 py-0.5 text-[11px] font-medium tracking-wide text-accent-glow backdrop-blur-md">
+            <div class="he-hero-body flex min-w-0 flex-col justify-center">
+              <p class="inline-flex w-fit items-center gap-1.5 rounded-full border border-accent/35 bg-accent/18 px-2 py-0.5 text-[10px] font-medium tracking-wide text-accent-glow backdrop-blur-md sm:px-3 sm:text-[11px]">
                 今晚继续 · {{ continueTitle }}
               </p>
               <h2 class="he-hero-title line-clamp-2 font-semibold leading-tight text-ink">{{ featuredContinue.title }}</h2>
-              <p class="flex min-h-5 min-w-0 flex-wrap items-center gap-2 text-meta text-muted tabular-nums">
-                <span class="rounded-full border border-line/65 bg-surface/55 px-2.5 py-0.5 text-caption font-medium text-ink backdrop-blur-md">{{ typeLabel(featuredContinue.media_type) }}</span>
+              <p class="flex min-h-4 min-w-0 flex-wrap items-center gap-1.5 text-caption text-muted tabular-nums sm:min-h-5 sm:gap-2 sm:text-meta">
+                <span class="rounded-full border border-line/65 bg-surface/55 px-2 py-0.5 text-[10.5px] font-medium text-ink backdrop-blur-md sm:px-2.5 sm:text-caption">{{ typeLabel(featuredContinue.media_type) }}</span>
                 <span v-if="continueMeta(featuredContinue)">{{ continueMeta(featuredContinue) }}</span>
                 <span v-if="featuredContinue.rating" class="text-star">★ {{ featuredContinue.rating }}</span>
-                <span v-if="featuredContinue.tags?.length" class="truncate text-subtle">{{ featuredContinue.tags.slice(0, 3).map(tag => tag.name).join(' · ') }}</span>
+                <span v-if="featuredContinue.tags?.length" class="hidden truncate text-subtle sm:inline">{{ featuredContinue.tags.slice(0, 3).map(tag => tag.name).join(' · ') }}</span>
               </p>
-              <div :class="{ invisible: progressPercent(featuredContinue) === 0 }" :aria-hidden="progressPercent(featuredContinue) === 0" class="h-1.5 w-full max-w-md overflow-hidden rounded-full bg-white/12" role="progressbar" :aria-label="`${featuredContinue.title}观看进度`" :aria-valuenow="progressPercent(featuredContinue)" aria-valuemin="0" aria-valuemax="100">
+              <div :class="progressPercent(featuredContinue) === 0 ? 'hidden sm:block sm:invisible' : ''" :aria-hidden="progressPercent(featuredContinue) === 0" class="h-1.5 w-full max-w-md overflow-hidden rounded-full bg-white/12" role="progressbar" :aria-label="`${featuredContinue.title}观看进度`" :aria-valuenow="progressPercent(featuredContinue)" aria-valuemin="0" aria-valuemax="100">
                 <div class="h-full rounded-full bg-gradient-to-r from-accent to-accent-glow shadow-[0_0_12px_rgb(var(--color-accent)/0.85)]" :style="{ width: `${progressPercent(featuredContinue)}%` }"></div>
               </div>
-              <div class="flex flex-wrap items-center gap-2.5 pt-1">
-                <UiButton variant="primary" @click="openMedia(featuredContinue)"><template #icon><Play :size="15" fill="currentColor" aria-hidden="true" /></template>继续{{ featuredContinue.media_type === 'manga' ? '阅读' : featuredContinue.media_type === 'audio' ? '收听' : '观看' }}</UiButton>
-                <UiButton v-if="recentlyOpened.length > 1" variant="secondary" class="!border-line/70 !bg-surface/55 backdrop-blur-md hover:!bg-surface-2/80" @click="showOtherContinueItems">看看其他继续项</UiButton>
+              <div class="flex flex-wrap items-center gap-1.5 pt-0.5 sm:gap-2.5 sm:pt-1">
+                <UiButton variant="primary" :size="compact ? 'sm' : 'md'" @click="openMedia(featuredContinue)"><template #icon><Play :size="15" fill="currentColor" aria-hidden="true" /></template>继续{{ featuredContinue.media_type === 'manga' ? '阅读' : featuredContinue.media_type === 'audio' ? '收听' : '观看' }}</UiButton>
+                <UiButton v-if="recentlyOpened.length > 1" variant="secondary" :size="compact ? 'sm' : 'md'" class="!border-line/70 !bg-surface/55 backdrop-blur-md hover:!bg-surface-2/80" @click="showOtherContinueItems">看看其他继续项</UiButton>
               </div>
             </div>
           </div>
@@ -1754,7 +1754,7 @@ onMounted(async () => {
           <section
             v-if="otherContinueItems.length > 0"
             ref="continueSectionRef"
-            class="he-hero-dock relative z-10 select-none border-t border-white/10 px-4 py-3 sm:px-6"
+            class="he-hero-dock relative z-10 select-none border-t border-white/10 px-3 py-2 sm:px-6 sm:py-3"
             aria-label="继续观看"
           >
             <div class="flex items-center justify-between gap-3">
@@ -1777,7 +1777,7 @@ onMounted(async () => {
               <div class="he-continue-reveal-clip">
                 <div
                   ref="continueScrollRef"
-                  class="he-scroll-fade-x mt-2.5 flex gap-2.5 overflow-x-auto pb-0.5 scrollbar-none"
+                  class="he-scroll-fade-x mt-1.5 flex gap-2 overflow-x-auto pb-0.5 scrollbar-none sm:mt-2.5 sm:gap-2.5"
                   :class="continueDragging ? 'cursor-grabbing' : 'cursor-grab'"
                   @pointerdown="startContinueDrag"
                   @pointermove="moveContinueDrag"
@@ -1791,22 +1791,22 @@ onMounted(async () => {
                   <div
                     v-for="item in otherContinueItems"
                     :key="item.id"
-                    class="he-dock-item group relative flex w-64 shrink-0 items-center gap-2.5 rounded-2xl squircle border border-line/65 bg-surface/52 p-2 backdrop-blur-md transition-[background-color,border-color,translate] duration-150 ease-out hover:-translate-y-0.5 hover:border-accent/40 hover:bg-surface-2/75"
+                    class="he-dock-item group relative flex w-48 shrink-0 items-center gap-2 rounded-xl squircle border border-line/65 bg-surface/52 p-1.5 backdrop-blur-md transition-[background-color,border-color,translate] duration-150 ease-out hover:-translate-y-0.5 hover:border-accent/40 hover:bg-surface-2/75 sm:w-64 sm:gap-2.5 sm:rounded-2xl sm:p-2"
                     @mouseenter="hoveredAmbientCover = item.cover_path"
                   >
                     <button
                       type="button"
-                      class="absolute inset-0 z-10 rounded-2xl focus-ring"
+                      class="absolute inset-0 z-10 rounded-xl focus-ring sm:rounded-2xl"
                       :aria-label="`打开媒体：${item.title}`"
                       @click="openMedia(item)"
                       @focus="hoveredAmbientCover = item.cover_path"
                       @blur="hoveredAmbientCover = null"
                     ></button>
-                    <div class="relative h-14 shrink-0 overflow-hidden rounded-xl bg-surface-2 ring-1 ring-inset ring-white/10" :class="continueThumbClass(item)">
+                    <div class="relative h-11 shrink-0 overflow-hidden rounded-lg bg-surface-2 ring-1 ring-inset ring-white/10 sm:h-14 sm:rounded-xl" :class="continueThumbClass(item)">
                       <img :src="item.cover_path ? thumbnailUrl(item.cover_path) : mediaPlaceholderUrl" alt="" class="h-full w-full object-cover" />
                     </div>
                     <div class="min-w-0 flex-1">
-                      <h3 class="line-clamp-2 pr-6 text-caption font-medium leading-snug text-ink pointer-coarse:pr-8" :title="item.title">{{ item.title }}</h3>
+                      <h3 class="line-clamp-1 pr-6 text-[11.5px] font-medium leading-snug text-ink pointer-coarse:pr-7 sm:line-clamp-2 sm:text-caption sm:pointer-coarse:pr-8" :title="item.title">{{ item.title }}</h3>
                       <p class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-subtle tabular-nums">
                         <span class="shrink-0">{{ typeLabel(item.media_type) }}</span>
                         <template v-if="continueMeta(item)">
@@ -1816,7 +1816,7 @@ onMounted(async () => {
                       </p>
                       <div
                         v-if="progressPercent(item) > 0"
-                        class="mt-1.5 h-1 overflow-hidden rounded-full bg-surface-3/80"
+                        class="mt-1 h-1 overflow-hidden rounded-full bg-surface-3/80 sm:mt-1.5"
                         role="progressbar"
                         :aria-label="`${item.title}观看进度`"
                         :aria-valuenow="progressPercent(item)"
@@ -1828,7 +1828,7 @@ onMounted(async () => {
                     </div>
                     <button
                       type="button"
-                      class="he-continue-dismiss absolute right-1 top-1 z-20 grid size-6 place-items-center rounded-lg text-subtle transition-colors duration-150 hover:bg-surface-3 hover:text-ink focus-ring pointer-coarse:size-9"
+                      class="he-continue-dismiss absolute right-1 top-1 z-20 grid size-5 place-items-center rounded-lg text-subtle transition-colors duration-150 hover:bg-surface-3 hover:text-ink focus-ring pointer-coarse:size-7 sm:size-6 sm:pointer-coarse:size-9"
                       title="从列表中移除"
                       :aria-label="`从继续观看中移除：${item.title}`"
                       @click="dismissContinueItem(item.id, $event)"
@@ -1844,7 +1844,7 @@ onMounted(async () => {
       </div>
     </section>
 
-    <div ref="containerRef" class="page-gutter pb-12" :class="showHeroSpotlight ? 'mt-7' : 'mt-4'">
+    <div ref="containerRef" class="page-gutter pb-12" :class="showHeroSpotlight ? 'mt-4 sm:mt-7' : 'mt-3 sm:mt-4'">
       <div class="page-container">
         <div v-if="loading && !mediaList.length" data-media-grid :class="viewMode === 'list' ? 'flex flex-col gap-2' : viewMode === 'wide' ? 'grid grid-cols-1 gap-x-5 gap-y-7 md:grid-cols-2 xl:grid-cols-3' : viewMode === 'poster' ? posterGridClass : 'poster-grid'">
           <template v-if="viewMode === 'list'">
@@ -1986,40 +1986,66 @@ onMounted(async () => {
 }
 
 .he-hero-inner {
-  grid-template-columns: 1fr;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+}
+
+.he-hero-media-wrap {
+  padding: 0;
 }
 
 .he-hero-media {
-  aspect-ratio: 16 / 10;
-  min-height: 168px;
+  aspect-ratio: 3 / 4;
+  min-height: 0;
+}
+
+.he-hero-play-pill {
+  display: none;
 }
 
 .he-hero-body {
-  padding: 0 20px 20px;
+  gap: 6px;
+  padding: 0;
 }
 
 .he-hero-title {
-  font-size: clamp(1.15rem, 1rem + 1vw, 1.625rem);
-}
-
-@supports (font-size: 1cqi) {
-  .he-hero-title {
-    font-size: clamp(1.15rem, 0.92rem + 1.55cqi, 1.625rem);
-  }
+  font-size: 0.9375rem;
+  line-height: 1.28;
 }
 
 @container hero (min-width: 580px) {
   .he-hero-inner {
     grid-template-columns: clamp(220px, 26cqi, 300px) minmax(0, 1fr);
+    align-items: stretch;
+    gap: 0;
+    padding: 0;
     min-height: 204px;
+  }
+  .he-hero-media-wrap {
+    padding: 20px;
   }
   .he-hero-media {
     height: 100%;
     min-height: 184px;
     aspect-ratio: auto;
   }
+  .he-hero-play-pill {
+    display: inline-flex;
+  }
   .he-hero-body {
+    gap: 12px;
     padding: clamp(20px, 2.8cqi, 28px) clamp(20px, 3cqi, 32px) clamp(20px, 2.8cqi, 28px) 4px;
+  }
+  .he-hero-title {
+    font-size: clamp(1.15rem, 1rem + 1vw, 1.625rem);
+    line-height: 1.25;
+  }
+  @supports (font-size: 1cqi) {
+    .he-hero-title {
+      font-size: clamp(1.15rem, 0.92rem + 1.55cqi, 1.625rem);
+    }
   }
 }
 
