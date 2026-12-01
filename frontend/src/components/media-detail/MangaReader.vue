@@ -724,6 +724,7 @@ watch(() => props.totalPages, (total, previousTotal) => {
 })
 watch(() => props.media.id, () => {
   if (props.imagePages) return
+  webtoonZoom.reset()
   imageBuffer.clear()
   scrollDirection = 1; lastWebtoonScrollTop = 0
   preloadAdjacentPages()
@@ -802,10 +803,15 @@ function onReaderViewportResize() { preloadAdjacentPages() }
         <ChevronLeft :size="26" aria-hidden="true" />
       </button>
 
-      <!-- Mobile: the browser owns the document, pinch zoom and both pan axes. -->
-      <div v-if="nativeWebtoon" ref="webtoonContainerRef" class="he-webtoon-viewport">
+      <!-- Mobile: 1x native document scroll + unlocked 2D pan/zoom when zoomed. -->
+      <div
+        v-if="nativeWebtoon"
+        ref="webtoonContainerRef"
+        class="he-webtoon-viewport"
+        :style="{ touchAction: webtoonZoom.isZoomed.value ? 'none' : 'pan-y' }"
+      >
         <NativeWebtoonPages ref="nativePagesRef" :pages="nativePages" :current-page="currentPage"
-          @content="element => webtoonContentRef = element" />
+          :zoom="webtoonZoom.scale.value" @content="element => webtoonContentRef = element" />
       </div>
 
       <!-- Desktop column retains its keyboard/mouse zoom controls. -->

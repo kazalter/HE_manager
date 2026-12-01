@@ -1,24 +1,40 @@
 import { computed, watch, type Ref } from 'vue'
 import { useZoomScroller, type ZoomScrollerOptions } from './useZoomScroller'
 import { useWebtoonDocument } from './useWebtoonDocument'
+import { useNativeWebtoonZoom } from './useNativeWebtoonZoom'
 
-/** Mobile uses the browser's reader document; desktop keeps mouse/keyboard zoom. */
+/** Mobile uses native-1x vertical scroll with unlocked 2D zoom/pan; desktop keeps mouse/keyboard zoom. */
 export function useWebtoonScroller(options: Omit<ZoomScrollerOptions, 'centered' | 'boundedPinch'> & { native: Ref<boolean>; onScroll: () => void }) {
   const zoom = useZoomScroller({ ...options, boundedPinch: true, keyboard: () => !options.native.value && (options.keyboard?.() ?? true) })
-  let lastScale = 1, active = false, scrolled = false, startX = 0, startY = 0
+  let active = false, scrolled = false, startX = 0, startY = 0
   const moved = (touch?: Touch) => !!touch && Math.hypot(touch.clientX - startX, touch.clientY - startY) > 8
   const onScroll = () => {
     if (active) scrolled = true
-    const scale = window.visualViewport?.scale ?? 1
-    if (options.native.value && scale > 1.01 && lastScale <= 1.01) options.onPinchStart?.()
-    lastScale = scale
     options.onScroll()
   }
-  watch(options.native, enabled => { lastScale = 1; active = false; scrolled = false; if (enabled) zoom.reset() }, { flush: 'sync' })
+  const nativeZoom = useNativeWebtoonZoom({
+    active: options.native,
+    scroller: options.scroller,
+    content: options.content,
+    maxScale: options.maxScale,
+    doubleTapScale: options.doubleTapScale,
+    onScroll,
+    onPinchStart: options.onPinchStart,
+    onDoubleTap: options.onDoubleTap,
+  })
+  watch(options.native, enabled => { active = false; scrolled = false; if (enabled) zoom.reset() }, { flush: 'sync' })
   useWebtoonDocument(options.native, onScroll)
   return {
     ...zoom,
-    isGesturing: computed(() => !options.native.value && zoom.isGesturing.value),
+    scale: computed(() => options.native.value ? nativeZoom.scale.value : zoom.scale.value),
+    isZoomed: computed(() => options.native.value ? nativeZoom.isZoomed.value : zoom.isZoomed.value),
+    zoomPercent: computed(() => options.native.value ? nativeZoom.zoomPercent.value : zoom.zoomPercent.value),
+    isGesturing: computed(() => options.native.value ? nativeZoom.isGesturing.value : zoom.isGesturing.value),
+    zoomTo: (desired: number, clientX?: number, clientY?: number, animated = true) =>
+      options.native.value ? nativeZoom.zoomTo(desired, clientX, clientY, animated) : zoom.zoomTo(desired, clientX, clientY, animated),
+    zoomIn: (step?: number) => options.native.value ? nativeZoom.zoomIn(step) : zoom.zoomIn(step),
+    zoomOut: (step?: number) => options.native.value ? nativeZoom.zoomOut(step) : zoom.zoomOut(step),
+    reset: (animated = false) => options.native.value ? nativeZoom.reset(animated) : zoom.reset(animated),
     onScroll,
     onTouchStart(event: TouchEvent) {
       if (options.native.value) return
@@ -40,9 +56,9 @@ export function useWebtoonScroller(options: Omit<ZoomScrollerOptions, 'centered'
     },
     onGesture(event: Event) { if (!options.native.value) zoom.onGesture(event) },
     onMouseDown(event: MouseEvent) { if (!options.native.value) zoom.onMouseDown(event) },
-    wasDoubleTap: () => !options.native.value && zoom.wasDoubleTap(),
+    wasDoubleTap: () => options.native.value ? nativeZoom.wasDoubleTap() : zoom.wasDoubleTap(),
     wasGesture() {
-      if (options.native.value) return false
+      if (options.native.value) return nativeZoom.wasGesture()
       const suppress = zoom.wasGesture() || scrolled; scrolled = false; return suppress
     },
   }

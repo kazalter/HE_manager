@@ -76,7 +76,15 @@ export function useZoomScroller(options: ZoomScrollerOptions) {
   let animationEnd: { k: number; tx: number; ty: number } | null = null
   let renderFrame: number | null = null
   let wheelTimer: number | undefined
+  let inertiaFrame = 0
   let blockTarget: HTMLElement | null = null
+
+  const cancelInertia = () => {
+    if (inertiaFrame) {
+      cancelAnimationFrame(inertiaFrame)
+      inertiaFrame = 0
+    }
+  }
 
   const setOverflow = (element: HTMLElement, frozen: boolean) => {
     // At 1x the template's own overflow applies; a zoomed layout pans on both axes.
@@ -98,6 +106,7 @@ export function useZoomScroller(options: ZoomScrollerOptions) {
   const cancelAnimation = () => { stopAnimation?.(); stopAnimation = null; animationEnd = null }
 
   const begin = (frozen: boolean) => {
+    cancelInertia()
     const element = scroller.value, target = content.value
     if (!element || !target) return null
     if (session) {
@@ -143,6 +152,7 @@ export function useZoomScroller(options: ZoomScrollerOptions) {
 
   const commit = () => {
     const state = session
+    cancelInertia()
     cancelAnimation()
     session = null
     pinch = null
@@ -223,6 +233,7 @@ export function useZoomScroller(options: ZoomScrollerOptions) {
   const zoomIn = (step = zoomStep) => zoomTo(scale.value + step)
   const zoomOut = (step = zoomStep) => zoomTo(scale.value - step)
   const reset = (animated = false) => {
+    cancelInertia()
     if (!session && !isZoomed.value) return
     zoomTo(1, undefined, undefined, animated)
   }
@@ -261,8 +272,17 @@ export function useZoomScroller(options: ZoomScrollerOptions) {
   let suppressClick = false
   let doubleTapAt = 0
 
-  // Block only a pinch and its remaining finger; fresh one-finger scrolling stays native.
-  let touchPan: { x: number; y: number; left: number; top: number } | null = null
+  // Intercept 1-finger touch pan while zoomed so browser rail-locking never disables X/Y diagonal freedom.
+  let touchPan: {
+    startX: number
+    startY: number
+    x: number
+    y: number
+    left: number
+    top: number
+    moved: boolean
+    samples: Array<{ t: number; dx: number; dy: number }>
+  } | null = null
   const blockMove = (event: TouchEvent) => { if ((pinch || touchPan) && event.cancelable) event.preventDefault() }
   const startBlockingMoves = () => {
     if (!blockTarget && scroller.value) {
@@ -273,6 +293,43 @@ export function useZoomScroller(options: ZoomScrollerOptions) {
   function stopBlockingMoves() {
     blockTarget?.removeEventListener('touchmove', blockMove)
     blockTarget = null
+  }
+  const startInertia = (element: HTMLElement, samples: Array<{ t: number; dx: number; dy: number }>) => {
+    cancelInertia()
+    const now = performance.now()
+    const recent = samples.filter(sample => now - sample.t <= 80)
+    if (recent.length < 2) return
+    const totalDx = recent.reduce((sum, sample) => sum + sample.dx, 0)
+    const totalDy = recent.reduce((sum, sample) => sum + sample.dy, 0)
+    const dt = Math.max(8, now - recent[0]!.t)
+    let vx = -totalDx / dt
+    let vy = -totalDy / dt
+    if (Math.hypot(vx, vy) < 0.08) return
+
+    let lastTime = now
+    const step = (frameNow: number) => {
+      if (!element.isConnected) { inertiaFrame = 0; return }
+      const elapsed = Math.min(32, Math.max(1, frameNow - lastTime))
+      lastTime = frameNow
+      const decay = Math.pow(0.95, elapsed / 16)
+      vx *= decay
+      vy *= decay
+
+      const prevLeft = element.scrollLeft
+      element.scrollLeft = prevLeft + vx * elapsed
+      if (Math.abs(element.scrollLeft - prevLeft) < 0.1) vx = 0
+
+      const prevTop = element.scrollTop
+      element.scrollTop = prevTop + vy * elapsed
+      if (Math.abs(element.scrollTop - prevTop) < 0.1) vy = 0
+
+      if (Math.hypot(vx, vy) < 0.04) {
+        inertiaFrame = 0
+        return
+      }
+      inertiaFrame = requestAnimationFrame(step)
+    }
+    inertiaFrame = requestAnimationFrame(step)
   }
   const midpoint = (touches: TouchList, state: Session) => ({
     x: (touches[0]!.clientX + touches[1]!.clientX) / 2 - state.originX,
@@ -292,6 +349,7 @@ export function useZoomScroller(options: ZoomScrollerOptions) {
   }
 
   const onTouchStart = (event: TouchEvent) => {
+    cancelInertia()
     if (event.touches.length >= 2) {
       const pinching = !!pinch
       tap = null; lastTap = null; suppressClick = true
@@ -299,7 +357,7 @@ export function useZoomScroller(options: ZoomScrollerOptions) {
       if (!pinching) options.onPinchStart?.()
       return
     }
-    // A settling zoom finishes at once, so this finger can scroll natively.
+    // A settling zoom finishes at once, so this finger can pan or scroll immediately.
     if (!pinch) finishNow()
     touchPan = null
     stopBlockingMoves()
@@ -307,6 +365,19 @@ export function useZoomScroller(options: ZoomScrollerOptions) {
     if (!pinch && event.touches.length === 1) suppressClick = false
     const touch = event.touches[0]
     tap = touch ? { x: touch.clientX, y: touch.clientY, time: performance.now(), moved: false } : null
+    if (!pinch && event.touches.length === 1 && touch && isZoomed.value && scroller.value) {
+      touchPan = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        x: touch.clientX,
+        y: touch.clientY,
+        left: scroller.value.scrollLeft,
+        top: scroller.value.scrollTop,
+        moved: false,
+        samples: [{ t: performance.now(), dx: 0, dy: 0 }],
+      }
+      startBlockingMoves()
+    }
   }
   const onTouchMove = (event: TouchEvent) => {
     const state = session
@@ -331,9 +402,20 @@ export function useZoomScroller(options: ZoomScrollerOptions) {
     }
     const touch = event.touches[0]
     if (touchPan && touch && scroller.value) {
-      scroller.value.scrollLeft = touchPan.left + touchPan.x - touch.clientX
-      scroller.value.scrollTop = touchPan.top + touchPan.y - touch.clientY
-      touchPan = { x: touch.clientX, y: touch.clientY, left: scroller.value.scrollLeft, top: scroller.value.scrollTop }
+      const dx = touch.clientX - touchPan.x
+      const dy = touch.clientY - touchPan.y
+      if (!touchPan.moved && Math.hypot(touch.clientX - touchPan.startX, touch.clientY - touchPan.startY) > TAP_SLOP) {
+        touchPan.moved = true
+      }
+      const now = performance.now()
+      touchPan.samples.push({ t: now, dx, dy })
+      while (touchPan.samples.length && now - touchPan.samples[0]!.t > 100) touchPan.samples.shift()
+      scroller.value.scrollLeft = touchPan.left - dx
+      scroller.value.scrollTop = touchPan.top - dy
+      touchPan.x = touch.clientX
+      touchPan.y = touch.clientY
+      touchPan.left = scroller.value.scrollLeft
+      touchPan.top = scroller.value.scrollTop
       return
     }
     if (tap && touch && Math.hypot(touch.clientX - tap.x, touch.clientY - tap.y) > TAP_SLOP) tap.moved = true
@@ -349,7 +431,16 @@ export function useZoomScroller(options: ZoomScrollerOptions) {
         commit()
         const touch = event.touches[0], element = scroller.value
         if (event.type !== 'touchcancel' && touch && element) {
-          touchPan = { x: touch.clientX, y: touch.clientY, left: element.scrollLeft, top: element.scrollTop }
+          touchPan = {
+            startX: touch.clientX,
+            startY: touch.clientY,
+            x: touch.clientX,
+            y: touch.clientY,
+            left: element.scrollLeft,
+            top: element.scrollTop,
+            moved: true,
+            samples: [{ t: performance.now(), dx: 0, dy: 0 }],
+          }
           startBlockingMoves()
         }
       } else settle(lastMidX, lastMidY)
@@ -357,8 +448,28 @@ export function useZoomScroller(options: ZoomScrollerOptions) {
       return
     }
     if (touchPan) {
-      if (!event.touches.length || event.type === 'touchcancel') { touchPan = null; stopBlockingMoves() }
+      if (event.type !== 'touchcancel' && event.touches.length > 0) {
+        const nextTouch = event.touches[0]!
+        touchPan.x = nextTouch.clientX
+        touchPan.y = nextTouch.clientY
+        return
+      }
+      const finishedPan = touchPan
+      const start = tap
+      touchPan = null
       tap = null
+      stopBlockingMoves()
+      if (finishedPan.moved) {
+        suppressClick = true
+        if (event.type !== 'touchcancel' && scroller.value) {
+          startInertia(scroller.value, finishedPan.samples)
+        }
+        return
+      }
+      const touch = event.changedTouches[0]
+      if (event.type !== 'touchcancel' && !event.touches.length && start && touch && performance.now() - start.time < TAP_MS) {
+        handleTap(touch.clientX, touch.clientY)
+      }
       return
     }
     const start = tap
@@ -456,6 +567,7 @@ export function useZoomScroller(options: ZoomScrollerOptions) {
 
   onMounted(() => window.addEventListener('keydown', onKeydown))
   onBeforeUnmount(() => {
+    cancelInertia()
     cancelAnimation()
     stopBlockingMoves()
     if (renderFrame !== null) cancelAnimationFrame(renderFrame)

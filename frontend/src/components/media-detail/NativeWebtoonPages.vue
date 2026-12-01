@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 export interface NativeWebtoonPage { url: string; width?: number; height?: number; alt: string }
-const props = defineProps<{ pages: NativeWebtoonPage[]; currentPage: number }>()
+const props = withDefaults(defineProps<{ pages: NativeWebtoonPage[]; currentPage: number; zoom?: number }>(), { zoom: 1 })
 const emit = defineEmits<{ content: [element: HTMLDivElement | null] }>()
 const root = ref<HTMLDivElement | null>(null)
 // WNACG's vertical reader: stable slots, four downloads, current/+20/-6 priority.
@@ -16,13 +16,17 @@ const knownSizes = new Map<number, [number, number]>()
 let current = props.currentPage, inflight = 0, disposed = false, resizeTimer = 0
 let prevUrls = props.pages.map(page => page.url)
 const slotAt = (index: number) => root.value?.children[index] as HTMLElement | undefined
+const baseColumnWidth = () => window.innerWidth || root.value?.clientWidth || 390
 function slotHeight(index: number) {
   const page = props.pages[index]!, size = knownSizes.get(index)
   const width = size?.[0] || page.width, height = size?.[1] || page.height
-  const column = root.value?.clientWidth || window.innerWidth
+  const column = baseColumnWidth()
   return width && height ? Math.max(50, Math.round(Math.min(width, column) * height / width)) : Math.round(column * 1.4)
 }
-function reserve(index: number) { const slot = slotAt(index); if (slot) slot.style.minHeight = `${slotHeight(index)}px` }
+function reserve(index: number) {
+  const slot = slotAt(index)
+  if (slot) slot.style.minHeight = `${Math.round(slotHeight(index) * props.zoom)}px`
+}
 function paint(index: number, entry: Entry) {
   const slot = slotAt(index)
   if (!slot) return
@@ -71,6 +75,12 @@ function start(index: number, entry: Entry) {
       const y = window.scrollY, above = slot.getBoundingClientRect().top < 0, oldHeight = slot.offsetHeight
       image.alt = props.pages[index]!.alt
       image.className = 'he-native-page-image'
+      const naturalW = image.naturalWidth || props.pages[index]!.width
+      if (naturalW && naturalW < baseColumnWidth()) {
+        image.style.width = `calc(${naturalW}px * var(--he-zoom, 1))`
+      } else {
+        image.style.width = '100%'
+      }
       slot.replaceChildren(image); slot.style.minHeight = '0px'
       slot.dataset.state = 'loaded'; slot.setAttribute('aria-busy', 'false')
       const delta = slot.offsetHeight - oldHeight
@@ -127,6 +137,7 @@ watch(() => props.pages.map(page => page.url).join('\n'), async () => {
   resizeSlots(); warm(props.currentPage)
 })
 watch(() => props.pages.map(page => `${page.width}:${page.height}`).join(','), resizeSlots, { flush: 'post' })
+watch(() => props.zoom, resizeSlots, { flush: 'post' })
 watch(() => props.currentPage, warm)
 onMounted(() => { emit('content', root.value); resizeSlots(); warm(props.currentPage); window.addEventListener('resize', onResize, { passive: true }) })
 onBeforeUnmount(() => { disposed = true; clear(); clearTimeout(resizeTimer); window.removeEventListener('resize', onResize); emit('content', null) })
@@ -142,10 +153,10 @@ defineExpose({ warm })
 </template>
 
 <style>
-.he-native-pages { display: flex; flex-direction: column; align-items: center; width: 100%; min-height: 100vh; padding-bottom: var(--he-safe-bottom, env(safe-area-inset-bottom, 0px)); }
+.he-native-pages { display: flex; flex-direction: column; align-items: center; width: calc(100% * var(--he-zoom, 1)); transform-origin: 0 0; min-height: 100vh; padding-bottom: var(--he-safe-bottom, env(safe-area-inset-bottom, 0px)); }
 html.he-standalone .he-native-pages { min-height: 0; }
 .he-native-page { display: flex; justify-content: center; position: relative; width: 100%; overflow-anchor: none; }
-.he-native-page-image { display: block; width: auto; height: auto; max-width: 100%; align-self: flex-start; pointer-events: auto; }
+.he-native-page-image { display: block; width: 100%; height: auto; align-self: flex-start; pointer-events: auto; }
 .he-native-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #18181b; color: #a1a1aa; font-size: 14px; }
 .he-native-placeholder button { min-height: 44px; padding: 8px 20px; border-radius: 999px; background: #3f3f46; color: white; }
 </style>

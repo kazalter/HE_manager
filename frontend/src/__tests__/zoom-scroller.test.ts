@@ -240,9 +240,19 @@ describe('bounded continuous columns', () => {
     expect(zoom.wasGesture()).toBe(true)
     zoom.onTouchStart(touchEvent([[200, 400]], [], 'touchstart'))
     zoom.onTouchMove(touchEvent([[200, 300]]))
-    // Fresh one-finger gestures are native; no scripted scroll writes.
-    expect(scroller.scrollTop).toBeCloseTo(top + 100)
+    // Zoomed fresh one-finger gestures pan both axes without browser rail-locking.
+    expect(scroller.scrollTop).toBeCloseTo(top + 200)
+    zoom.onTouchMove(touchEvent([[150, 300]]))
+    expect(scroller.scrollLeft).toBeCloseTo(left + 100)
+    release(zoom, [[150, 300]])
     expect(scroller.style.overflowY).toBe('auto')
+
+    // When back at 1x fit, fresh one-finger gestures are completely native with no scripted writes.
+    zoom.zoomTo(1, undefined, undefined, false)
+    const fitTop = scroller.scrollTop
+    zoom.onTouchStart(touchEvent([[200, 400]], [], 'touchstart'))
+    zoom.onTouchMove(touchEvent([[200, 300]]))
+    expect(scroller.scrollTop).toBeCloseTo(fitTop)
   })
 
   it('releases move blocking on cancellation', () => {

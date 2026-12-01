@@ -120,19 +120,24 @@ describe('TopBar /downloads navigation entrance', () => {
 })
 
 describe('MangaReader mobile webtoon mode and controls', () => {
-  it('registers no touch or Safari gesture listeners on the mobile reading document', () => {
+  it('keeps 1x single-finger vertical touch native with pan-y touchAction on the mobile reading document', async () => {
     window.innerWidth = 390
     localStorage.setItem('he_manga_read_mode_mobile', 'webtoon')
-    const listeners = vi.spyOn(HTMLElement.prototype, 'addEventListener')
     const wrapper = mount(MangaReader, { props: {
       media: sampleMangaMedia, currentPage: 0, totalPages: 3, pageDimensions: [],
       showControls: false, clickOnlyControls: true, progressText: '', progressPercent: 0,
     } })
     wrappers.push(wrapper)
-    const viewport = wrapper.get('.he-webtoon-viewport').element
-    const touches = listeners.mock.calls.filter(([type], index) =>
-      listeners.mock.contexts[index] === viewport && /^(touch|gesture|pointer)/.test(type))
-    expect(touches).toEqual([])
+    await nextTick()
+    const viewport = wrapper.get('.he-webtoon-viewport').element as HTMLElement
+    expect(viewport.style.touchAction).toBe('pan-y')
+    const touchStart = new Event('touchstart', { cancelable: true })
+    Object.defineProperty(touchStart, 'touches', { value: [{ clientX: 200, clientY: 400 }] })
+    viewport.dispatchEvent(touchStart)
+    const touchMove = new Event('touchmove', { cancelable: true })
+    Object.defineProperty(touchMove, 'touches', { value: [{ clientX: 200, clientY: 300 }] })
+    viewport.dispatchEvent(touchMove)
+    expect(touchMove.defaultPrevented).toBe(false)
   })
 
   it('correctly reports final page completion when scrolling to bottom on mobile web', async () => {
@@ -275,7 +280,7 @@ describe('MangaReader mobile webtoon mode and controls', () => {
     expect((wrapper.get('.he-pager').element as HTMLElement).style.overflowX).toBe('hidden')
   })
 
-  it('leaves mobile webtoon pinch to the browser without transforming or re-rendering every page', async () => {
+  it('pinches mobile webtoon via live GPU transform without re-rendering every page and switches touchAction on commit', async () => {
     const flushFrames = animationFrames()
     window.innerWidth = 390
     localStorage.setItem('he_manga_read_mode_mobile', 'webtoon')
@@ -287,13 +292,16 @@ describe('MangaReader mobile webtoon mode and controls', () => {
     await nextTick()
     const viewport = wrapper.get('.he-webtoon-viewport')
     const content = wrapper.get('.he-webtoon-content').element as HTMLElement
+    expect((viewport.element as HTMLElement).style.touchAction).toBe('pan-y')
     await viewport.trigger('touchstart', fingers([100, 100], [200, 100]))
     const tree = renderedTree(wrapper)
     for (const spread of [60, 80, 100]) { await viewport.trigger('touchmove', fingers([150 - spread, 100], [150 + spread, 100])); flushFrames() }
-    expect(content.style.transform).toBe('')
-    expect(content.style.getPropertyValue('--he-zoom')).toBe('1')
-    expect((viewport.element as HTMLElement).style.touchAction).toBe('')
+    expect(scaleOf(content)).toBeCloseTo(2)
     expect(renderedTree(wrapper)).toBe(tree)
+    await viewport.trigger('touchend', lifted([50, 100], [250, 100]))
+    await nextTick()
+    expect(content.style.getPropertyValue('--he-zoom')).toBe('2')
+    expect((viewport.element as HTMLElement).style.touchAction).toBe('none')
   })
 
   it.each(['single', 'webtoon'])('handles touch double-tap in %s reading and keeps a mouse double-click for fullscreen', async mode => {
@@ -309,16 +317,15 @@ describe('MangaReader mobile webtoon mode and controls', () => {
       await surface.trigger('touchend', lifted([195, 300]))
     }
     flushFrames()
-    expect(content.style.getPropertyValue('--he-zoom')).toBe(mode === 'webtoon' ? '1' : '2.5')
-    if (mode === 'webtoon') {
-      expect(wrapper.emitted('hideControls')).toBeUndefined()
-      await surface.trigger('dblclick'); await surface.trigger('dblclick')
-      expect(wrapper.emitted('viewerDoubleClick')).toBeUndefined()
-      return
-    }
+    expect(content.style.getPropertyValue('--he-zoom')).toBe(mode === 'webtoon' ? '2' : '2.5')
     expect(wrapper.emitted('hideControls')).toEqual([[]])
     await surface.trigger('dblclick')
     expect(wrapper.emitted('viewerDoubleClick')).toBeUndefined()
+    if (mode === 'webtoon') {
+      await surface.trigger('dblclick')
+      expect(wrapper.emitted('viewerDoubleClick')).toBeUndefined()
+      return
+    }
     await surface.trigger('dblclick')
     expect(wrapper.emitted('viewerDoubleClick')).toEqual([[]])
   })
