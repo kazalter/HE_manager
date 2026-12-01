@@ -96,7 +96,7 @@ const imageAspect = computed(() => {
       </div>
     </div>
     <div class="min-w-0 flex-1">
-      <h3 class="line-clamp-2 break-words text-body font-medium leading-snug text-ink transition-colors group-hover:text-accent-glow">{{ media.title }}</h3>
+      <h3 class="overflow-hidden whitespace-nowrap text-clip text-meta font-medium leading-snug text-ink transition-colors group-hover:text-accent-glow sm:line-clamp-2 sm:whitespace-normal sm:break-words sm:text-ellipsis sm:text-body">{{ media.title }}</h3>
       <div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-subtle tabular-nums">
         <span class="rounded-md border border-line/55 bg-surface-2/75 px-1.5 py-px font-medium text-muted">{{ typeLabel }}</span>
         <span>{{ media.extension.replace('.', '').toUpperCase() || 'DIR' }}</span>
@@ -129,7 +129,7 @@ const imageAspect = computed(() => {
       </div>
     </div>
     <div class="px-2 py-2 sm:px-3 sm:py-2.5">
-      <h3 class="line-clamp-2 text-[12px] font-medium leading-[1.32] text-ink transition-colors group-hover:text-accent-glow sm:text-meta sm:leading-snug" :title="media.title">{{ media.title }}</h3>
+      <h3 class="overflow-hidden whitespace-nowrap text-clip text-[12px] font-medium leading-[1.32] text-ink transition-colors group-hover:text-accent-glow sm:line-clamp-2 sm:whitespace-normal sm:text-ellipsis sm:text-meta sm:leading-snug" :title="media.title">{{ media.title }}</h3>
       <div class="mt-1 flex items-center gap-2 text-[11px] text-subtle tabular-nums sm:text-caption">
         <span v-if="detailText">{{ detailText }}</span>
         <span v-if="media.rating" class="ml-auto inline-flex items-center gap-0.5 font-medium text-star"><Star :size="11" fill="currentColor" aria-hidden="true" />{{ media.rating }}</span>
@@ -158,7 +158,7 @@ const imageAspect = computed(() => {
       </div>
     </div>
     <div class="mt-2.5 px-0.5">
-      <h3 class="line-clamp-2 min-h-[2.75em] text-body font-medium leading-snug text-ink transition-colors group-hover:text-accent-glow" :title="media.title">{{ media.title }}</h3>
+      <h3 class="overflow-hidden whitespace-nowrap text-clip text-meta font-medium leading-snug text-ink transition-colors group-hover:text-accent-glow sm:line-clamp-2 sm:min-h-[2.75em] sm:whitespace-normal sm:text-ellipsis sm:text-body" :title="media.title">{{ media.title }}</h3>
       <div class="mt-1 flex items-center gap-1.5 text-caption text-subtle tabular-nums">
         <Film v-if="media.media_type === 'video'" :size="12" aria-hidden="true" />
         <Book v-else-if="media.media_type === 'manga'" :size="12" aria-hidden="true" />

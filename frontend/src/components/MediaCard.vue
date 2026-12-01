@@ -186,7 +186,7 @@ const frameStyle = computed(() => {
     </div>
 
     <div class="he-media-card__body mt-1.5 w-full min-w-0 px-0.5 sm:mt-2.5">
-      <h3 class="line-clamp-2 min-h-[2.64em] wrap-anywhere text-[12px] font-medium leading-[1.32] text-ink transition-colors duration-150 group-hover:text-accent-glow sm:min-h-[2.75em] sm:text-body sm:leading-snug" :title="media.title">
+      <h3 class="overflow-hidden whitespace-nowrap text-clip text-[12px] font-medium leading-[1.32] text-ink transition-colors duration-150 group-hover:text-accent-glow sm:line-clamp-2 sm:min-h-[2.75em] sm:whitespace-normal sm:wrap-anywhere sm:text-ellipsis sm:text-body sm:leading-snug" :title="media.title">
         {{ media.title }}
       </h3>
       <div class="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-subtle tabular-nums sm:mt-1 sm:gap-1.5 sm:text-caption">

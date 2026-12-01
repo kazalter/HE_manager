@@ -3,9 +3,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import axios from 'axios'
 import HomeView from '../views/HomeView.vue'
+import MediaCard from '../components/MediaCard.vue'
+import MediaViewCard from '../components/MediaViewCard.vue'
 import MobileNavigation from '../components/MobileNavigation.vue'
 import { authState } from '../auth'
 import { applyDensity, densityState } from '../density'
+import type { Media } from '../types'
 
 const defaultInnerWidth = window.innerWidth
 const wrappers: ReturnType<typeof mount>[] = []
@@ -200,6 +203,40 @@ describe('mobile browsing continuity', () => {
     await actionButtons[1]!.trigger('click')
     await flushPromises()
     expect(dock.get('button[title="收起继续观看"]').attributes('aria-expanded')).toBe('true')
+  })
+
+  it('clips portrait media card titles to a single line without ellipsis across card modes', () => {
+    const sampleMedia = {
+      id: 99,
+      title: '这是一个非常长的竖版媒体标题用来验证单行截断效果',
+      media_type: 'manga',
+      extension: '.cbz',
+      file_size: 1024,
+      cover_path: '/c99.jpg',
+      progress: 0,
+      tags: [],
+    } as unknown as Media
+
+    const card = mount(MediaCard, { props: { media: sampleMedia } })
+    wrappers.push(card)
+    const cardTitle = card.get('h3')
+    expect(cardTitle.classes()).toContain('overflow-hidden')
+    expect(cardTitle.classes()).toContain('whitespace-nowrap')
+    expect(cardTitle.classes()).toContain('text-clip')
+    expect(cardTitle.classes()).not.toContain('line-clamp-2')
+    expect(cardTitle.classes()).not.toContain('min-h-[2.64em]')
+    expect(cardTitle.classes()).toContain('sm:line-clamp-2')
+
+    for (const mode of ['list', 'masonry', 'wide'] as const) {
+      const viewCard = mount(MediaViewCard, { props: { media: sampleMedia, mode } })
+      wrappers.push(viewCard)
+      const title = viewCard.get('h3')
+      expect(title.classes()).toContain('overflow-hidden')
+      expect(title.classes()).toContain('whitespace-nowrap')
+      expect(title.classes()).toContain('text-clip')
+      expect(title.classes()).not.toContain('line-clamp-2')
+      expect(title.classes()).toContain('sm:line-clamp-2')
+    }
   })
 
 })

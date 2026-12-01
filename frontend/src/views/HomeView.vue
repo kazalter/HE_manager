@@ -1733,7 +1733,7 @@ onMounted(async () => {
               <p class="inline-flex w-fit items-center gap-1.5 rounded-full border border-accent/35 bg-accent/18 px-2 py-0.5 text-[10px] font-medium tracking-wide text-accent-glow backdrop-blur-md sm:px-3 sm:text-[11px]">
                 今晚继续 · {{ continueTitle }}
               </p>
-              <h2 class="he-hero-title line-clamp-2 font-semibold leading-tight text-ink">{{ featuredContinue.title }}</h2>
+              <h2 class="he-hero-title overflow-hidden whitespace-nowrap text-clip font-semibold leading-tight text-ink sm:line-clamp-2 sm:whitespace-normal sm:text-ellipsis">{{ featuredContinue.title }}</h2>
               <p class="flex min-h-4 min-w-0 flex-wrap items-center gap-1.5 text-caption text-muted tabular-nums sm:min-h-5 sm:gap-2 sm:text-meta">
                 <span class="rounded-full border border-line/65 bg-surface/55 px-2 py-0.5 text-[10.5px] font-medium text-ink backdrop-blur-md sm:px-2.5 sm:text-caption">{{ typeLabel(featuredContinue.media_type) }}</span>
                 <span v-if="continueMeta(featuredContinue)">{{ continueMeta(featuredContinue) }}</span>
@@ -1806,7 +1806,7 @@ onMounted(async () => {
                       <img :src="item.cover_path ? thumbnailUrl(item.cover_path) : mediaPlaceholderUrl" alt="" class="h-full w-full object-cover" />
                     </div>
                     <div class="min-w-0 flex-1">
-                      <h3 class="line-clamp-1 pr-6 text-[11.5px] font-medium leading-snug text-ink pointer-coarse:pr-7 sm:line-clamp-2 sm:text-caption sm:pointer-coarse:pr-8" :title="item.title">{{ item.title }}</h3>
+                      <h3 class="overflow-hidden whitespace-nowrap text-clip pr-6 text-[11.5px] font-medium leading-snug text-ink pointer-coarse:pr-7 sm:line-clamp-2 sm:whitespace-normal sm:text-ellipsis sm:text-caption sm:pointer-coarse:pr-8" :title="item.title">{{ item.title }}</h3>
                       <p class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-subtle tabular-nums">
                         <span class="shrink-0">{{ typeLabel(item.media_type) }}</span>
                         <template v-if="continueMeta(item)">
