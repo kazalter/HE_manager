@@ -2,7 +2,7 @@ import type { SpinePlayer as Player41, SpinePlayerConfig, Vector3 } from '@esote
 import { API_BASE_URL } from '../config'
 import type { SpineSource } from './catalog'
 import type { GuestPoint } from './guestScene'
-import { guestCamera, measureGuestFrame } from './guestFraming'
+import { guestCamera, guestFillCamera, measureGuestFrame } from './guestFraming'
 
 type Runtime41 = typeof import('@esotericsoftware/spine-player')
 type Runtime42 = typeof import('@esotericsoftware/spine-player-42')
@@ -26,7 +26,8 @@ export interface Stage {
   world(clientX: number, clientY: number): Point
   screen(point: Point, origin: DOMRect): Point
   hit(point: Point): boolean
-  frameGuest(animation: string, hotspots: Point[], points?: GuestPoint[]): void
+  frameGuest(animation: string, points: GuestPoint[]): void
+  guestFillView(): ReturnType<typeof guestFillCamera> | undefined
   updateWorld(): void
   dispose(): void
 }
@@ -105,11 +106,17 @@ export async function mountSpine(
       },
       success: (ready: Player) => {
         if (closed) return
-        stage = createStage(ready, runtime, layer, dispose, (name, hotspots, points) => {
-          if ('Physics' in runtime) {
-            const skeleton = ready.skeleton as unknown as InstanceType<Runtime42['Skeleton']>
-            guestFrame = measureGuestFrame(runtime, skeleton, name, hotspots, points)
-          }
+        stage = createStage(ready, runtime, layer, dispose, {
+          frameGuest(name, points) {
+            if ('Physics' in runtime) {
+              const skeleton = ready.skeleton as unknown as InstanceType<Runtime42['Skeleton']>
+              guestFrame = measureGuestFrame(runtime, skeleton, name, points)
+            }
+          },
+          guestFillView() {
+            const { width, height } = ready.canvas
+            if (guestFrame && width && height) return guestFillCamera(guestFrame, width, height)
+          },
         })
         resolve(stage)
       },
@@ -149,13 +156,13 @@ export async function mountSpine(
   })
 }
 
-function createStage(player: Player, runtime: Runtime, layer: HTMLElement, dispose: () => void, frameGuest: (animation: string, hotspots: Point[], points?: GuestPoint[]) => void): Stage {
+function createStage(player: Player, runtime: Runtime, layer: HTMLElement, dispose: () => void, framing: Pick<Stage, 'frameGuest' | 'guestFillView'>): Stage {
   const vertices: number[] = []
   const quad = [0, 1, 2, 2, 3, 0]
   const vector = (x: number, y: number) => new runtime.Vector3(x, y, 0) as Vector3
   return {
     player,
-    frameGuest,
+    ...framing,
     show() { layer.style.visibility = '' },
     world(clientX, clientY) {
       const rect = player.canvas.getBoundingClientRect()

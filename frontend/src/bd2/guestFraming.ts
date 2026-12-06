@@ -102,19 +102,23 @@ export function chooseGuestFrame(artwork: Artwork[], hotspots: Point[] = [], tar
         < Math.hypot(centerX(best) - anchor.x, centerY(best) - anchor.y) ? box : best)
     core.push(nearest)
   }
-  const focus = union(core)
+  const subject = union(core)
   const nearby = artwork.filter(box =>
-    box.background && centerX(focus) >= box.left && centerX(focus) <= box.right
-    && centerY(focus) >= box.bottom && centerY(focus) <= box.top
-    && extent(box) <= extent(focus) * 3,
+    box.background && centerX(subject) >= box.left && centerX(subject) <= box.right
+    && centerY(subject) >= box.bottom && centerY(subject) <= box.top
+    && extent(box) <= extent(subject) * 3,
   ).sort((a, b) => area(b) - area(a))
-  const background = nearby[0]
-  const frame = background ? union([background, focus]) : focus
-  const reachable = union([focus, ...targets.map(p => ({ left: p.x, right: p.x, top: p.y, bottom: p.y }))])
-  return { frame: union([frame, reachable]), focus: reachable }
+  // Inactive handles can still have active bones parked far beyond the stage.
+  const reach = extent(subject) * 0.65
+  const reachable = [...hotspots, ...targets].filter(point =>
+    point.x >= subject.left - reach && point.x <= subject.right + reach
+    && point.y >= subject.bottom - reach && point.y <= subject.top + reach,
+  )
+  const focus = union([subject, ...reachable.map(p => ({ left: p.x, right: p.x, top: p.y, bottom: p.y }))])
+  return { frame: nearby[0] ? union([nearby[0], focus]) : focus, focus, subject }
 }
 
-export function measureGuestFrame(spine: Spine42, live: Skeleton42, animation: string, hotspots: Point[] = [], points: GuestPoint[] = []) {
+export function measureGuestFrame(spine: Spine42, live: Skeleton42, animation: string, points: GuestPoint[] = []) {
   const idle = live.data.findAnimation(animation)
   if (!idle) return undefined
   // Sample a separate skeleton so reframing never changes the current reaction.
@@ -126,6 +130,7 @@ export function measureGuestFrame(spine: Spine42, live: Skeleton42, animation: s
   sample.updateWorldTransform(spine.Physics.reset)
   // Keep the nearest reachable edge in view, including a little room for the
   // dragged collider to enter it. Some destinations are larger than the art.
+  const hotspots: Point[] = []
   const targets: Point[] = []
   for (const point of points) {
     const bone = sample.findBone(point.bone)
@@ -133,7 +138,7 @@ export function measureGuestFrame(spine: Spine42, live: Skeleton42, animation: s
     const middle = point.corners.reduce((sum, [x, y]) =>
       ({ x: sum.x + x / point.corners.length, y: sum.y + y / point.corners.length }), { x: 0, y: 0 })
     const handle = bone.localToWorld(new spine.Vector2(middle.x, middle.y))
-    targets.push(handle)
+    hotspots.push(handle)
     if (!point.drag) continue
     const start = { x: bone.worldX, y: bone.worldY }
     for (const region of point.destinations ?? []) {
@@ -158,15 +163,11 @@ export function measureGuestFrame(spine: Spine42, live: Skeleton42, animation: s
   return chooseGuestFrame(measure(sample, spine), hotspots, targets)
 }
 
-export function guestCamera(framing: NonNullable<ReturnType<typeof chooseGuestFrame>>, w: number, h: number) {
-  const { frame, focus } = framing
-  // Cover where the canvas ratio permits it. For extreme aspect ratios,
-  // retain the interaction area. A small bleed trims authored frame edges.
-  const zoom = Math.max(
-    Math.min(width(frame) / w, height(frame) / h) * 0.95,
-    width(focus) * 1.07 / w,
-    height(focus) * 1.07 / h,
-  )
+type GuestFrame = NonNullable<ReturnType<typeof chooseGuestFrame>>
+
+export function guestCamera(framing: GuestFrame, w: number, h: number) {
+  const { frame, focus, subject } = framing
+  const zoom = Math.max(width(focus) / w, height(focus) / h) * 1.07
   const halfW = w * zoom / 2
   const halfH = h * zoom / 2
   const place = (center: number, min: number, max: number, half: number) =>
@@ -175,7 +176,17 @@ export function guestCamera(framing: NonNullable<ReturnType<typeof chooseGuestFr
   const padY = height(focus) * 0.032
   return {
     zoom,
-    x: clamp(place(centerX(focus), frame.left, frame.right, halfW), focus.right + padX - halfW, focus.left - padX + halfW),
-    y: clamp(place(centerY(focus), frame.bottom, frame.top, halfH), focus.top + padY - halfH, focus.bottom - padY + halfH),
+    x: clamp(place(centerX(subject), frame.left, frame.right, halfW), focus.right + padX - halfW, focus.left - padX + halfW),
+    y: clamp(place(centerY(subject), frame.bottom, frame.top, halfH), focus.top + padY - halfH, focus.bottom - padY + halfH),
+  }
+}
+
+export function guestFillCamera(framing: GuestFrame, w: number, h: number) {
+  const fit = guestCamera(framing, w, h)
+  const { subject } = framing
+  return {
+    zoom: fit.zoom / Math.min(width(subject) / w, height(subject) / h),
+    x: centerX(subject) - fit.x,
+    y: centerY(subject) - fit.y,
   }
 }

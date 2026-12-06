@@ -584,13 +584,6 @@ export function guestInteractions(
     })
   }
 
-  function framingPoints() {
-    return currentPoints().flatMap(point => {
-      const bone = targetBone(point)
-      return bone ? [bone.localToWorld(center(point))] : []
-    })
-  }
-
   function activate(key: string) {
     const point = currentPoints().find(point => point.key === key)
     if (!point || gesture) return
@@ -606,7 +599,7 @@ export function guestInteractions(
     }
   }
 
-  return { group, tool, score, gauge, markers, setGroup, setTool, clear, begin, move, release, cancel, tick, draw, framingPoints, currentPoints, activate }
+  return { group, tool, score, gauge, markers, setGroup, setTool, clear, begin, move, release, cancel, tick, draw, currentPoints, activate }
 }
 
 function inRange(value: number, range: Range | undefined) {

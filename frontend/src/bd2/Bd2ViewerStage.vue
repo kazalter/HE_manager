@@ -74,6 +74,8 @@ const currentTool = computed(() => guestController.value?.tool.value ?? 0)
 const gauge = computed(() => guestController.value?.gauge.value ?? null)
 const score = computed(() => Math.round(guestController.value?.score.value ?? 0))
 const cameraControlsVisible = computed(() => props.mode !== 'guest' || adjustingView.value)
+const minZoom = computed(() => props.mode === 'guest' ? 0.35 : 0.75)
+const maxZoom = computed(() => props.mode === 'guest' ? 10 : 3)
 const markers = computed(() => showMarks.value && !adjustingView.value && !switching.value ? guestController.value?.markers.value ?? [] : [])
 const skillTime = computed(() => !manualClip.value && props.mode === 'cutscene' && (timeline.value?.duration ?? 0) > 0)
 const interactionAvailable = computed(() => props.mode === 'standing' && clips.value.includes('motion') && clips.value.includes('idle'))
@@ -110,9 +112,21 @@ function resetView() {
   zoom.value = 1
 }
 
+function setZoom(value: number) {
+  camera.zoom = Math.max(minZoom.value, Math.min(maxZoom.value, value))
+  zoom.value = camera.zoom
+}
+
 function adjustZoom(factor: number) {
-  zoom.value = Math.max(0.75, Math.min(3, camera.zoom * factor))
-  camera.zoom = zoom.value
+  setZoom(camera.zoom * factor)
+}
+
+function fillGuestView() {
+  const view = stage?.guestFillView()
+  if (!view) return
+  camera.x = view.x
+  camera.y = view.y
+  setZoom(view.zoom)
 }
 
 function reloadPoseContent(next: Stage) {
@@ -227,8 +241,12 @@ async function changePose(next: GuestGroup, motion?: string, reset = false, inte
     startGuestPose(upcoming.player, next, !reset && Boolean(previous))
     if (replacement) useStage(replacement, model)
     controller.setGroup(next, reset)
-    upcoming.frameGuest(next.animation, controller.framingPoints(), controller.currentPoints())
-    resetView()
+    upcoming.frameGuest(next.animation, controller.currentPoints())
+    if (reset) resetView()
+    else {
+      camera.x = 0
+      camera.y = 0
+    }
   } catch (reason) {
     if (replacement && replacement !== stage) replacement.dispose()
     if (request.signal.aborted) return
@@ -385,7 +403,6 @@ function syncFullscreen() {
   const active = viewportOnly.value || (panel.value !== null && document.fullscreenElement === panel.value)
   if (fullView.value === active) return
   clearPointer()
-  if (props.mode === 'guest') resetView()
   fullView.value = active
   window.clearTimeout(controlsTimer)
   controlsTimer = undefined
@@ -588,7 +605,7 @@ function chooseTool(id: number) {
   const controller = guestController.value
   if (!controller || !group.value) return
   controller.setTool(id)
-  stage?.frameGuest(group.value.animation, controller.framingPoints(), controller.currentPoints())
+  stage?.frameGuest(group.value.animation, controller.currentPoints())
 }
 
 function chooseGroup(id: number) {
@@ -640,9 +657,10 @@ function chooseGroup(id: number) {
             调整画面
           </button>
           <template v-if="cameraControlsVisible">
-            <button type="button" title="缩小" aria-label="缩小" :disabled="zoom <= 0.75" @click="adjustZoom(1 / 1.2)"><Minus :size="16" /></button>
+            <button v-if="mode === 'guest'" type="button" class="bd2-fill-view" title="铺满画面" :disabled="switching" @click="fillGuestView">铺满</button>
+            <button type="button" title="缩小" aria-label="缩小" :disabled="zoom <= minZoom" @click="adjustZoom(1 / 1.2)"><Minus :size="16" /></button>
             <button type="button" title="还原视角" aria-label="还原视角" @click="resetView"><Focus :size="16" /></button>
-            <button type="button" title="放大" aria-label="放大" :disabled="zoom >= 3" @click="adjustZoom(1.2)"><Plus :size="16" /></button>
+            <button type="button" title="放大" aria-label="放大" :disabled="zoom >= maxZoom" @click="adjustZoom(1.2)"><Plus :size="16" /></button>
           </template>
           <button type="button" :title="fullView ? '退出全屏' : '全屏'" :aria-label="fullView ? '退出全屏' : '全屏'" @click="toggleFullscreen"><Minimize v-if="fullView" :size="16" /><Maximize v-else :size="16" /></button>
         </div>
@@ -814,7 +832,7 @@ function chooseGroup(id: number) {
   place-items: center;
   border-radius: 7px;
 }
-.bd2-camera-controls .bd2-adjust-view {
+.bd2-camera-controls :is(.bd2-adjust-view, .bd2-fill-view) {
   display: flex;
   width: auto;
   align-items: center;

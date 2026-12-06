@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseGuestFrame, guestCamera } from '../bd2/guestFraming'
+import { chooseGuestFrame, guestCamera, guestFillCamera } from '../bd2/guestFraming'
 
 describe('BD2 guest framing', () => {
   const artwork = [
@@ -33,12 +33,32 @@ describe('BD2 guest framing', () => {
     }
   })
 
-  it('covers the camera frame and respects the subject on a narrow display', () => {
+  it('ignores parked handles and faraway drag targets when setting the viewport', () => {
+    const nearby = { x: -930, y: -1700 }
+    const frame = chooseGuestFrame(artwork, [{ x: 50_000, y: -50_000 }], [
+      nearby, { x: 96_000_000, y: 1_000_000_000 }, { x: NaN, y: 50 },
+    ])!
+    expect(frame.focus).toEqual({ left: -930, right: 600, bottom: -1700, top: 900 })
+    const fit = guestCamera(frame, 1000, 640)
+    expect(fit.zoom).toBeCloseTo(2600 * 1.07 / 640)
+  })
+
+  it('fits the subject without zooming out to cover an oversized backdrop', () => {
     const framing = chooseGuestFrame(artwork)!
     const desktop = guestCamera(framing, 900, 560)
-    expect(desktop.zoom * 900).toBeCloseTo(3600 * 0.95)
+    expect(desktop.zoom * 560).toBeCloseTo(1610 * 1.07)
     const phone = guestCamera(framing, 240, 700)
     expect(phone.x - phone.zoom * 120).toBeLessThan(framing.focus.left)
     expect(phone.x + phone.zoom * 120).toBeGreaterThan(framing.focus.right)
+  })
+
+  it('centers the subject and covers the canvas on request', () => {
+    const framing = chooseGuestFrame(artwork, [], [{ x: -930, y: -1700 }])!
+    const fit = guestCamera(framing, 900, 560)
+    const fill = guestFillCamera(framing, 900, 560)
+    expect(fit.zoom * 900 / fill.zoom).toBeCloseTo(1250)
+    expect(fit.zoom * 560 / fill.zoom).toBeLessThan(1610)
+    expect(fit.x + fill.x).toBeCloseTo(-25)
+    expect(fit.y + fill.y).toBeCloseTo(95)
   })
 })
