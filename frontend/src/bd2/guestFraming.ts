@@ -165,6 +165,11 @@ export function measureGuestFrame(spine: Spine42, live: Skeleton42, animation: s
 
 type GuestFrame = NonNullable<ReturnType<typeof chooseGuestFrame>>
 
+export interface GuestView extends Point {
+  // World units along the shorter canvas edge, independent of pixel density.
+  span: number
+}
+
 export function guestCamera(framing: GuestFrame, w: number, h: number) {
   const { frame, focus, subject } = framing
   const zoom = Math.max(width(focus) / w, height(focus) / h) * 1.07
@@ -181,12 +186,33 @@ export function guestCamera(framing: GuestFrame, w: number, h: number) {
   }
 }
 
-export function guestFillCamera(framing: GuestFrame, w: number, h: number) {
-  const fit = guestCamera(framing, w, h)
+export function followGuestView(view: GuestView, framing: GuestFrame, w: number, h: number): GuestView {
+  const { focus, subject } = framing
+  const zoom = view.span / Math.min(w, h)
+  const keepVisible = (position: number, half: number, min: number, max: number) => {
+    if (max - min <= 2 * half) {
+      const margin = Math.min(half * 0.04, half - (max - min) / 2)
+      return clamp(position, max - half + margin, min + half - margin)
+    }
+    const center = (min + max) / 2
+    return clamp(position, Math.max(min + half, center - half / 2), Math.min(max - half, center + half / 2))
+  }
+  // Pan just enough to bring nearby controls into view. If the focus is too
+  // large at the current scale, prioritize the artwork on that axis.
+  const horizontal = width(focus) <= w * zoom ? focus : subject
+  const vertical = height(focus) <= h * zoom ? focus : subject
+  return {
+    ...view,
+    x: keepVisible(view.x, w * zoom / 2, horizontal.left, horizontal.right),
+    y: keepVisible(view.y, h * zoom / 2, vertical.bottom, vertical.top),
+  }
+}
+
+export function guestFillCamera(framing: GuestFrame, w: number, h: number, view: GuestView) {
   const { subject } = framing
   return {
-    zoom: fit.zoom / Math.min(width(subject) / w, height(subject) / h),
-    x: centerX(subject) - fit.x,
-    y: centerY(subject) - fit.y,
+    zoom: (view.span / Math.min(w, h)) / Math.min(width(subject) / w, height(subject) / h),
+    x: centerX(subject) - view.x,
+    y: centerY(subject) - view.y,
   }
 }

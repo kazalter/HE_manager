@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseGuestFrame, guestCamera, guestFillCamera } from '../bd2/guestFraming'
+import { chooseGuestFrame, followGuestView, guestCamera, guestFillCamera } from '../bd2/guestFraming'
 
 describe('BD2 guest framing', () => {
   const artwork = [
@@ -54,11 +54,29 @@ describe('BD2 guest framing', () => {
 
   it('centers the subject and covers the canvas on request', () => {
     const framing = chooseGuestFrame(artwork, [], [{ x: -930, y: -1700 }])!
-    const fit = guestCamera(framing, 900, 560)
-    const fill = guestFillCamera(framing, 900, 560)
-    expect(fit.zoom * 900 / fill.zoom).toBeCloseTo(1250)
-    expect(fit.zoom * 560 / fill.zoom).toBeLessThan(1610)
-    expect(fit.x + fill.x).toBeCloseTo(-25)
-    expect(fit.y + fill.y).toBeCloseTo(95)
+    const carried = { x: 50, y: 200, span: 1680 }
+    const fill = guestFillCamera(framing, 900, 560, carried)
+    expect(carried.span * 900 / 560 / fill.zoom).toBeCloseTo(1250)
+    expect(carried.span / fill.zoom).toBeLessThan(1610)
+    expect(carried.x + fill.x).toBeCloseTo(-25)
+    expect(carried.y + fill.y).toBeCloseTo(95)
+  })
+
+  it('keeps the camera steady when the next pose and its controls fit', () => {
+    const view = { x: 0, y: 0, span: 100 }
+    const next = chooseGuestFrame([{ left: -30, right: 40, bottom: -20, top: 45, background: false }],
+      [{ x: 55, y: 0 }])!
+    expect(followGuestView(view, next, 200, 100)).toEqual(view)
+    expect(followGuestView(view, next, 400, 200)).toEqual(view)
+    expect(followGuestView(view, next, 100, 100)).toEqual({ ...view, x: 7 })
+  })
+
+  it('follows a displaced subject at the same scale when its bounds exceed the canvas', () => {
+    const view = { x: 0, y: 0, span: 100 }
+    const next = chooseGuestFrame([{ left: 200, right: 330, bottom: -40, top: 30, background: false }],
+      [{ x: 210, y: 90 }])!
+    expect(followGuestView(view, next, 100, 100)).toEqual({ ...view, x: 250 })
+    const wide = chooseGuestFrame([{ left: 200, right: 600, bottom: -40, top: 30, background: false }])!
+    expect(followGuestView(view, wide, 100, 100)).toEqual({ ...view, x: 375 })
   })
 })

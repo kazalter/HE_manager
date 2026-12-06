@@ -110,6 +110,7 @@ function toggleViewAdjustment() {
 function resetView() {
   Object.assign(camera, { zoom: 1, x: 0, y: 0 })
   zoom.value = 1
+  stage?.resetGuestView()
 }
 
 function setZoom(value: number) {
@@ -127,6 +128,11 @@ function fillGuestView() {
   camera.x = view.x
   camera.y = view.y
   setZoom(view.zoom)
+}
+
+function guestViewAnchor(current: Stage | null) {
+  const view = current?.viewGuest()
+  if (view) return { view, keepCenter: camera.zoom !== 1 || camera.x !== 0 || camera.y !== 0 }
 }
 
 function reloadPoseContent(next: Stage) {
@@ -238,15 +244,12 @@ async function changePose(next: GuestGroup, motion?: string, reset = false, inte
     if (model !== pose || !previous) replacement = await mount(model, request.signal, next.animation)
     const upcoming = replacement ?? previous
     if (!upcoming) throw new Error('姿势素材未能加载')
+    const anchor = reset ? undefined : guestViewAnchor(previous)
     startGuestPose(upcoming.player, next, !reset && Boolean(previous))
     if (replacement) useStage(replacement, model)
     controller.setGroup(next, reset)
-    upcoming.frameGuest(next.animation, controller.currentPoints())
+    upcoming.frameGuest(next.animation, controller.currentPoints(), anchor)
     if (reset) resetView()
-    else {
-      camera.x = 0
-      camera.y = 0
-    }
   } catch (reason) {
     if (replacement && replacement !== stage) replacement.dispose()
     if (request.signal.aborted) return
@@ -605,7 +608,7 @@ function chooseTool(id: number) {
   const controller = guestController.value
   if (!controller || !group.value) return
   controller.setTool(id)
-  stage?.frameGuest(group.value.animation, controller.currentPoints())
+  stage?.frameGuest(group.value.animation, controller.currentPoints(), guestViewAnchor(stage))
 }
 
 function chooseGroup(id: number) {
