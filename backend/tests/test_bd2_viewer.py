@@ -44,6 +44,8 @@ class Bd2CatalogTests(TestCase):
         self.assertEqual(preview_file(str(self.root), "cutscene/000201.json"), file)
         self.assertIsNone(preview_file(str(self.root), "guest/../cutscene/000201.json"))
         self.assertIsNone(preview_file(str(self.root), "index.json"))
+        self.assertIsNone(preview_file(str(self.root), "release/catalog.json"))
+
     def test_preview_path_rejects_a_link_outside_the_library(self):
         external_file = self.root.parent / "external.json"
         external_file.write_text("{}", encoding="utf-8")
@@ -86,3 +88,35 @@ class Bd2CatalogTests(TestCase):
         self.assertEqual(character["id"], "0002")
         self.assertEqual(character["costumes"][0]["id"], "000201")
         self.assertEqual(character["costumes"][0]["standing"]["id"], "char:char001001")
+
+
+    def test_imported_models_replace_legacy_only_after_the_atlas_is_complete(self):
+        self.write_fixture("preview/index.json", json.dumps({
+            "0650": {"chineseName": "角色", "costumeIdAliases": {"103501": "065001"}},
+        }))
+        self.write_fixture("preview/release/catalog.json", json.dumps({
+            "schemaVersion": 1, "models": {
+                "103501": {"standing": {
+                    "revision": "1234567890abcdef", "runtime": "4.2", "label": "Example: Costume",
+                    "category": "character", "skeleton": "char.skel", "atlas": "char.atlas",
+                }},
+            },
+        }))
+        legacy = [{
+            "id": "char:char065001", "asset_id": "char065001", "kind": "char", "title": "Legacy",
+            "skeleton_url": "/old.skel", "atlas_url": "/old.atlas",
+        }]
+        directory = "preview/release/standing/103501/1234567890abcdef"
+        self.write_fixture(f"{directory}/char.skel", "skeleton")
+        self.write_fixture(f"{directory}/char.atlas", "one.png\nsize:64,64\nregion\nbounds:0,0,16,16\n")
+        [character] = character_catalog(str(self.root), legacy)
+        self.assertEqual(character["costumes"][0]["standing"]["runtime"], "4.1")
+
+        self.write_fixture(f"{directory}/one.png", "image")
+        [character] = character_catalog(str(self.root), legacy)
+        self.assertEqual(character["id"], "0650")
+        [costume] = character["costumes"]
+        self.assertEqual(costume["id"], "065001")
+        self.assertEqual(costume["name"], "Costume")
+        self.assertEqual(costume["standing"]["runtime"], "4.2")
+        self.assertTrue(costume["standing"]["skeleton_url"].endswith("/1234567890abcdef/char.skel"))

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { Eye, EyeOff, Focus, Loader2, Maximize, Minimize, Minus, MousePointer2, Pause, Play, Plus, RotateCcw } from 'lucide-vue-next'
+import { Eye, EyeOff, Focus, Loader2, Maximize, Minimize, Minus, MousePointer2, Move, Pause, Play, Plus, RotateCcw } from 'lucide-vue-next'
 import { UiButton, controlClass } from '../components/ui'
 import '@esotericsoftware/spine-player/dist/spine-player.css'
 import type { Bd2Mode, GuestSource, SpineSource } from './catalog'
@@ -28,6 +28,7 @@ const fullView = ref(false)
 const viewportOnly = ref(false)
 const hideEffects = ref(false)
 const zoom = ref(1)
+const adjustingView = ref(false)
 const clips = ref<string[]>([])
 const skins = ref<string[]>([])
 const selectedSkin = ref('')
@@ -50,7 +51,8 @@ const group = computed(() => guestController.value?.group.value ?? null)
 const currentTool = computed(() => guestController.value?.tool.value ?? 0)
 const gauge = computed(() => guestController.value?.gauge.value ?? null)
 const score = computed(() => Math.round(guestController.value?.score.value ?? 0))
-const markers = computed(() => showMarks.value && !switching.value ? guestController.value?.markers.value ?? [] : [])
+const cameraControlsVisible = computed(() => props.mode !== 'guest' || adjustingView.value)
+const markers = computed(() => showMarks.value && !adjustingView.value && !switching.value ? guestController.value?.markers.value ?? [] : [])
 const skillTime = computed(() => !manualClip.value && props.mode === 'cutscene' && (timeline.value?.duration ?? 0) > 0)
 const interactionAvailable = computed(() => props.mode === 'standing' && clips.value.includes('motion') && clips.value.includes('idle'))
 const effectPattern = /(lighting|effect|glow|shine|spark|particle|flash|aura|blur|_light\b|\blight_)/i
@@ -70,6 +72,11 @@ function clearPointer() {
   pointer = undefined
   guestController.value?.cancel()
   if (active && shell.value?.hasPointerCapture(active.id)) shell.value.releasePointerCapture(active.id)
+}
+
+function toggleViewAdjustment() {
+  clearPointer()
+  adjustingView.value = !adjustingView.value
 }
 
 function resetView() {
@@ -126,7 +133,7 @@ function mount(source: SpineSource, signal: AbortSignal, animation?: string) {
     draw(current) {
       if (stage !== current) return
       displayedAnimation.value = current.player.animationState.getCurrent(0)?.animation?.name ?? ''
-      if (shell.value && showMarks.value && !switching.value) {
+      if (shell.value && showMarks.value && !adjustingView.value && !switching.value) {
         guestController.value?.draw(shell.value.getBoundingClientRect(), performance.now())
       }
     },
@@ -229,6 +236,7 @@ watch([() => props.mode, () => props.model, () => props.guest, host, revision], 
   const request = new AbortController()
   cleanup(() => { request.abort(); teardown() })
   teardown()
+  adjustingView.value = false
   resetView()
   error.value = ''
   controlsError.value = ''
@@ -389,9 +397,13 @@ function pointerDown(event: PointerEvent) {
   if (target?.closest('button, input, select') && !marker) return
   if (![0, 1, 2].includes(event.button)) return
   const position = { x: event.clientX, y: event.clientY }
-  const claimed = event.button === 0 && playing.value && props.mode === 'guest'
-    && guestController.value?.begin(event.pointerId, position, marker?.dataset.guestPoint)
-  const kind = claimed ? 'guest' : event.button !== 0 || props.mode === 'guest' ? 'pan' : 'tap'
+  let kind: 'guest' | 'pan' | 'tap'
+  if (props.mode === 'guest' && !adjustingView.value) {
+    if (event.button !== 0 || !playing.value || !guestController.value?.begin(event.pointerId, position, marker?.dataset.guestPoint)) return
+    kind = 'guest'
+  } else {
+    kind = adjustingView.value || event.button !== 0 ? 'pan' : 'tap'
+  }
   pointer = { id: event.pointerId, origin: position, last: position, kind, moved: false }
   shell.value.setPointerCapture(event.pointerId)
   if (event.pointerType === 'mouse' && !marker) event.preventDefault()
@@ -430,7 +442,8 @@ function pointerEnd(event: PointerEvent, cancelled = false) {
 }
 
 function wheel(event: WheelEvent) {
-  if (!ready.value || !(event.ctrlKey || event.metaKey)) return
+  if (!ready.value || !cameraControlsVisible.value) return
+  if (props.mode !== 'guest' && !(event.ctrlKey || event.metaKey)) return
   event.preventDefault()
   adjustZoom(Math.exp(-event.deltaY * 0.003))
 }
@@ -476,7 +489,7 @@ function chooseGroup(id: number) {
       <div
         ref="shell"
         class="bd2-stage"
-        :class="{ 'bd2-stage-interactive': mode === 'guest', 'bd2-stage-standing': mode === 'standing' }"
+        :class="{ 'bd2-stage-interactive': mode === 'guest', 'bd2-stage-standing': mode === 'standing', 'bd2-stage-adjusting': adjustingView }"
         :aria-label="title"
         :data-animation="displayedAnimation"
         :aria-busy="loading || switching"
@@ -490,9 +503,22 @@ function chooseGroup(id: number) {
       >
         <div ref="host" class="bd2-stage-host absolute inset-0" aria-hidden="true"></div>
         <div v-if="ready" class="bd2-camera-controls" role="group" aria-label="预览视角">
-          <button type="button" title="缩小" aria-label="缩小" :disabled="zoom <= 0.75" @click="adjustZoom(1 / 1.2)"><Minus :size="16" /></button>
-          <button type="button" title="还原视角" aria-label="还原视角" @click="resetView"><Focus :size="16" /></button>
-          <button type="button" title="放大" aria-label="放大" :disabled="zoom >= 3" @click="adjustZoom(1.2)"><Plus :size="16" /></button>
+          <button
+            v-if="mode === 'guest'"
+            type="button"
+            class="bd2-adjust-view"
+            :aria-pressed="adjustingView"
+            :disabled="switching"
+            @click="toggleViewAdjustment"
+          >
+            <Move :size="16" aria-hidden="true" />
+            调整画面
+          </button>
+          <template v-if="cameraControlsVisible">
+            <button type="button" title="缩小" aria-label="缩小" :disabled="zoom <= 0.75" @click="adjustZoom(1 / 1.2)"><Minus :size="16" /></button>
+            <button type="button" title="还原视角" aria-label="还原视角" @click="resetView"><Focus :size="16" /></button>
+            <button type="button" title="放大" aria-label="放大" :disabled="zoom >= 3" @click="adjustZoom(1.2)"><Plus :size="16" /></button>
+          </template>
           <button type="button" :title="fullView ? '退出全屏' : '全屏'" :aria-label="fullView ? '退出全屏' : '全屏'" @click="toggleFullscreen"><Minimize v-if="fullView" :size="16" /><Maximize v-else :size="16" /></button>
         </div>
         <button
@@ -508,7 +534,7 @@ function chooseGroup(id: number) {
           :data-guest-point="mark.key"
           :aria-label="mark.action + '触点'"
           :style="{ left: mark.x + 'px', top: mark.y + 'px', '--hold-opacity': 0.68 + mark.progress * 0.18 }"
-          @click="event => { if (event.detail === 0 && playing) guestController?.activate(mark.key) }"
+          @click="event => { if (event.detail === 0 && playing && !adjustingView) guestController?.activate(mark.key) }"
         >
           <span class="bd2-guest-dot"></span>
         </button>
@@ -603,6 +629,8 @@ function chooseGroup(id: number) {
 }
 .bd2-stage-interactive { touch-action: none; }
 .bd2-stage-standing { cursor: pointer; }
+.bd2-stage-adjusting { cursor: grab; }
+.bd2-stage-adjusting:active { cursor: grabbing; }
 .bd2-stage-panel.bd2-stage-full { display: flex; flex-direction: column; width: 100%; height: 100%; }
 .bd2-stage-panel.bd2-stage-full .bd2-stage { height: auto; flex: 1; }
 .bd2-stage-panel.bd2-viewport-only { position: fixed; inset: 0; z-index: 1000; }
@@ -619,6 +647,7 @@ function chooseGroup(id: number) {
 .bd2-stage-host :deep(.spine-player),
 .bd2-stage-host :deep(canvas) { position: absolute; inset: 0; width: 100%; height: 100%; }
 .bd2-stage-host :deep(.spine-player) { background: transparent; }
+.bd2-stage-adjusting .bd2-stage-host :deep(canvas) { cursor: inherit; }
 .bd2-stage-host :deep(.spine-player-error) { display: none; }
 .bd2-camera-controls {
   position: absolute;
@@ -640,6 +669,16 @@ function chooseGroup(id: number) {
   place-items: center;
   border-radius: 7px;
 }
+.bd2-camera-controls .bd2-adjust-view {
+  display: flex;
+  width: auto;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px;
+  font-size: .8rem;
+  white-space: nowrap;
+}
+.bd2-camera-controls .bd2-adjust-view[aria-pressed='true'] { background: rgb(112 125 243 / 38%); }
 .bd2-camera-controls button:disabled { opacity: .45; }
 .bd2-camera-controls button:not(:disabled):hover { background: rgb(255 255 255 / 14%); }
 .bd2-camera-controls button:focus-visible, .bd2-guest-mark:focus-visible { outline: 2px solid #c4e4ff; outline-offset: 2px; }
