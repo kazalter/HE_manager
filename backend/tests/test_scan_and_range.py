@@ -1,13 +1,15 @@
 import asyncio
 import os
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 from fastapi import BackgroundTasks, HTTPException
+from fastapi.testclient import TestClient
 from starlette.requests import Request
 
-from app import scanner
+from app import auth, database, main, scanner
 from app.routers import media as media_routes
 from app.services.range_response import get_ranged_file_response
 
@@ -67,6 +69,51 @@ class RangeResponseTest(unittest.TestCase):
                 self.assertEqual(response.headers["content-range"], "bytes */10")
                 self.assertEqual(response.headers["content-length"], "0")
                 self.assertEqual(asyncio.run(response_body(response)), b"")
+
+    def test_video_routes_support_authenticated_probes_and_resuming(self):
+        media = SimpleNamespace(absolute_path=self.file_path, media_type="video", is_missing=False)
+        db = mock.Mock()
+        client = TestClient(main.app)
+        token = {"token": "video-stream-test"}
+        with (
+            mock.patch.dict(main.app.dependency_overrides, {database.get_db: lambda: db}),
+            mock.patch.object(media_routes, "get_media_or_404", return_value=media),
+            mock.patch.object(auth, "get_cached_request_user", return_value=SimpleNamespace(is_admin=False)),
+        ):
+            for path in ("/stream/1", "/mobile/stream/1"):
+                with self.subTest(path=path):
+                    self.assertEqual(client.head(path).status_code, 401)
+                    head = client.head(path, params=token)
+                    self.assertEqual(head.status_code, 200)
+                    self.assertEqual(head.headers["accept-ranges"], "bytes")
+                    self.assertEqual(head.headers["content-length"], "10")
+                    self.assertEqual(head.content, b"")
+
+                    resumed = client.get(path, params=token, headers={
+                        "Range": "bytes=4-",
+                        "If-Range": head.headers["etag"],
+                    })
+                    self.assertEqual(resumed.status_code, 206)
+                    self.assertEqual(resumed.headers["content-range"], "bytes 4-9/10")
+                    self.assertEqual(resumed.content, b"456789")
+
+                    changed = client.get(path, params=token, headers={
+                        "Range": "bytes=4-",
+                        "If-Range": '"stale"',
+                    })
+                    self.assertEqual(changed.status_code, 200)
+                    self.assertEqual(changed.content, b"0123456789")
+
+                    multipart = client.get(path, params=token, headers={"Range": "bytes=0-1,8-9"})
+                    self.assertEqual(multipart.status_code, 206)
+                    self.assertTrue(multipart.headers["content-type"].startswith("multipart/byteranges;"))
+                    self.assertEqual(int(multipart.headers["content-length"]), len(multipart.content))
+                    self.assertIn(b"Content-Range: bytes 0-1/10\r\n\r\n01\r\n", multipart.content)
+                    self.assertIn(b"Content-Range: bytes 8-9/10\r\n\r\n89\r\n", multipart.content)
+
+                    unsatisfiable = client.get(path, params=token, headers={"Range": "bytes=10-"})
+                    self.assertEqual(unsatisfiable.status_code, 416)
+                    self.assertEqual(unsatisfiable.headers["content-range"], "bytes */10")
 
 
 class ScanConcurrencyTest(unittest.TestCase):

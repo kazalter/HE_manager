@@ -765,11 +765,12 @@ def remove_media_tag(media_id: int, tag_id: int, db: Session = Depends(get_db)):
     return media
 
 
-def _resolve_stream_media_path(media_id: int, db: Session) -> str:
+def _stream_media_file(request: Request, media_id: int, db: Session):
     media = get_media_or_404(media_id, db)
     media_path = media.absolute_path
+    is_video = media.media_type == "video"
 
-    if not os.path.exists(media_path):
+    if not os.path.isfile(media_path):
         if not media.is_missing:
             media.is_missing = True
             media.missing_since = datetime.utcnow()
@@ -782,16 +783,24 @@ def _resolve_stream_media_path(media_id: int, db: Session) -> str:
 
     # Release the DB session before streaming large files so long transfers do not hold a pool slot.
     db.rollback()
-    return media_path
+    if not is_video and request.method != "HEAD":
+        return get_ranged_file_response(request, media_path)
+
+    # FileResponse handles If-Range and multipart reads and closes the file on
+    # disconnect when the player cancels a read to seek to another offset.
+    cache_control = "private, no-cache" if is_video else "private, max-age=86400"
+    return FileResponse(media_path, headers={"Cache-Control": cache_control})
 
 
 @router.get("/stream/{media_id}")
+@router.head("/stream/{media_id}", include_in_schema=False)
 @__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
 def stream_media(request: Request, media_id: int, db: Session = Depends(get_db)):
-    return get_ranged_file_response(request, _resolve_stream_media_path(media_id, db))
+    return _stream_media_file(request, media_id, db)
 
 
 @router.get("/mobile/stream/{media_id}")
+@router.head("/mobile/stream/{media_id}", include_in_schema=False)
 @__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
 def stream_mobile_media(
     request: Request,
@@ -799,7 +808,7 @@ def stream_mobile_media(
     _: models.User = Depends(auth.get_current_user),
     db: Session = Depends(get_db),
 ):
-    return get_ranged_file_response(request, _resolve_stream_media_path(media_id, db))
+    return _stream_media_file(request, media_id, db)
 
 
 @router.get("/manga/{media_id}/pages")

@@ -118,14 +118,19 @@ def parse_basic_authorization(authorization: str | None) -> tuple[str, str] | No
 
 
 def query_token_allowed(method: str, path: str) -> bool:
-    """Limit URL tokens to binary GETs that cannot reliably set headers."""
-    if method.upper() != "GET":
-        return False
+    """Limit URL tokens to binary reads that cannot reliably set headers."""
     norm = path[4:] if path.startswith("/api/") else path
     parts = [part for part in norm.split("/") if part]
-    if len(parts) == 2 and parts[0] in {"thumbnails", "stream"}:
+    method = method.upper()
+    if (len(parts) == 2 and parts[0] == "stream") or (
+        len(parts) == 3 and parts[:2] == ["mobile", "stream"]
+    ):
+        return method in {"GET", "HEAD"}
+    if method != "GET":
+        return False
+    if len(parts) == 2 and parts[0] == "thumbnails":
         return True
-    if len(parts) == 3 and parts[:2] in (["mobile", "thumbnails"], ["mobile", "stream"]):
+    if len(parts) == 3 and parts[:2] == ["mobile", "thumbnails"]:
         return True
     if len(parts) == 4 and parts[0] == "manga" and parts[2] == "page":
         return True
