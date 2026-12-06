@@ -5,6 +5,7 @@ import { UiButton, controlClass } from '../components/ui'
 import '@esotericsoftware/spine-player/dist/spine-player.css'
 import type { Bd2Mode, GuestSource, SpineSource } from './catalog'
 import { guestInteractions, readGuestScene, startGuestPose, type GuestGroup, type GuestScene } from './guestScene'
+import { guestAudio, type VoiceLanguage } from './guestAudio'
 import { sampleSkill, skillTimeline, type SkillTimeline } from './skillTimeline'
 import { bd2Url, mountSpine, type Point, type Stage } from './spineStage'
 
@@ -40,6 +41,25 @@ const timeline = shallowRef<SkillTimeline | null>(null)
 const scene = shallowRef<GuestScene | null>(null)
 const guestController = shallowRef<ReturnType<typeof guestInteractions> | null>(null)
 const ready = ref(false)
+const language = ref<VoiceLanguage>(localStorage.getItem('bd2-guest-language') === 'ko-KR' ? 'ko-KR' : 'ja-JP')
+const soundEnabled = ref(localStorage.getItem('bd2-guest-sound') !== 'off')
+const captionsEnabled = ref(localStorage.getItem('bd2-guest-captions') === 'on')
+const captions = shallowRef<Record<string, string>>({})
+const audio = shallowRef<ReturnType<typeof guestAudio> | null>(null)
+
+function configureAudio() {
+  audio.value?.close()
+  const data = scene.value?.audio
+  audio.value = data?.events && data.points && soundEnabled.value ? guestAudio(data, language.value, captions.value) : null
+  if (audio.value && group.value && scene.value) audio.value.prepare(group.value, scene.value.points)
+}
+watch([language, soundEnabled], () => {
+  localStorage.setItem('bd2-guest-language', language.value)
+  localStorage.setItem('bd2-guest-sound', soundEnabled.value ? 'on' : 'off')
+  configureAudio()
+  audio.value?.unlock()
+})
+watch(captionsEnabled, value => localStorage.setItem('bd2-guest-captions', value ? 'on' : 'off'))
 const camera = { zoom: 1, x: 0, y: 0 }
 let stage: Stage | null = null
 let pose: SpineSource | null = null
@@ -175,7 +195,7 @@ function waitForMotion(name: string, current: Stage, signal: AbortSignal) {
   })
 }
 
-async function changePose(next: GuestGroup, motion?: string, reset = false) {
+async function changePose(next: GuestGroup, motion?: string, reset = false, interaction = false) {
   const item = props.guest
   const config = scene.value
   const controller = guestController.value
@@ -189,6 +209,8 @@ async function changePose(next: GuestGroup, motion?: string, reset = false) {
   controlsError.value = ''
   clearPointer()
   controller.clear()
+  if (!interaction) audio.value?.stop()
+  audio.value?.prepare(next, config.points)
   setPlaying(true)
   let replacement: Stage | undefined
   const previous = stage
@@ -201,7 +223,7 @@ async function changePose(next: GuestGroup, motion?: string, reset = false) {
     startGuestPose(upcoming.player, next, !reset && Boolean(previous))
     if (replacement) useStage(replacement, model)
     controller.setGroup(next, reset)
-    upcoming.frameGuest(next.animation, controller.framingPoints())
+    upcoming.frameGuest(next.animation, controller.framingPoints(), controller.currentPoints())
     resetView()
   } catch (reason) {
     if (replacement && replacement !== stage) replacement.dispose()
@@ -223,6 +245,9 @@ function teardown() {
   clearPointer()
   guestController.value?.clear()
   guestController.value = null
+  audio.value?.close()
+  audio.value = null
+  captions.value = {}
   poseRequest?.abort()
   poseRequest = undefined
   stage?.dispose()
@@ -257,9 +282,21 @@ watch([() => props.mode, () => props.model, () => props.guest, host, revision], 
       const item = props.guest
       const config = readGuestScene(await requestJson(item.config_url, request.signal), item.id, Object.keys(item.poses))
       request.signal.throwIfAborted()
+      if (item.subtitles_url) {
+        const lines = await requestJson(item.subtitles_url, request.signal).catch(() => null)
+        request.signal.throwIfAborted()
+        if (lines && typeof lines === 'object') captions.value = Object.fromEntries(
+          Object.entries(lines).filter(([hash, line]) => /^[a-f0-9]{64}$/.test(hash) && typeof line === 'string' && line.trim()),
+        )
+      }
       scene.value = config
+      configureAudio()
       guestController.value = guestInteractions(config, () => stage, (next, motion) => {
-        void changePose(next, motion).catch(reason => { controlsError.value = explain(reason, '姿势素材未能加载') })
+        void changePose(next, motion, false, true).catch(reason => { controlsError.value = explain(reason, '姿势素材未能加载') })
+      }, {
+        point: (point, phase, index) => audio.value?.point(point, phase, index),
+        gauge: (voice, fx) => audio.value?.gauge(voice, fx),
+        endLoop: () => audio.value?.endLoop(),
       })
       await changePose(config.groups[0]!, undefined, true)
     } else if (props.model) {
@@ -286,7 +323,10 @@ watch([() => props.mode, () => props.model, () => props.guest, host, revision], 
 }, { immediate: true, flush: 'post' })
 
 function cancelHiddenGesture() {
-  if (document.hidden) clearPointer()
+  if (document.hidden) {
+    clearPointer()
+    audio.value?.stop()
+  }
 }
 
 function showFullControls() {
@@ -378,6 +418,7 @@ function setPlaying(value: boolean) {
   if (value) stage?.player.play()
   else {
     clearPointer()
+    audio.value?.stop()
     stage?.player.pause()
   }
 }
@@ -457,7 +498,8 @@ function pointerDown(event: PointerEvent) {
   const position = { x: event.clientX, y: event.clientY }
   let kind: 'guest' | 'pan' | 'tap'
   if (props.mode === 'guest' && !adjustingView.value) {
-    if (event.button !== 0 || !playing.value || !guestController.value?.begin(event.pointerId, position, marker?.dataset.guestPoint)) return
+    audio.value?.unlock()
+    if (event.button !== 0 || !playing.value || !guestController.value?.begin(event.pointerId, position, marker?.dataset.guestPoint, event.pointerType)) return
     kind = 'guest'
   } else {
     kind = adjustingView.value || event.button !== 0 ? 'pan' : 'tap'
@@ -490,7 +532,11 @@ function pointerEnd(event: PointerEvent, cancelled = false) {
   if (!current || current.id !== event.pointerId) return
   pointer = undefined
   if (cancelled) guestController.value?.cancel()
-  else if (current.kind === 'guest') guestController.value?.release(event.pointerId)
+  else if (current.kind === 'guest') {
+    audio.value?.unlock()
+    guestController.value?.move(event.pointerId, { x: event.clientX, y: event.clientY })
+    guestController.value?.release(event.pointerId)
+  }
   else if (current.kind === 'tap' && !current.moved && stage && props.mode === 'standing' && interactionAvailable.value) {
     const atStart = stage.world(current.origin.x, current.origin.y)
     const atEnd = stage.world(event.clientX, event.clientY)
@@ -523,6 +569,15 @@ async function toggleFullscreen() {
       syncFullscreen()
     }
   }
+}
+
+function chooseTool(id: number) {
+  clearPointer()
+  audio.value?.stop()
+  const controller = guestController.value
+  if (!controller || !group.value) return
+  controller.setTool(id)
+  stage?.frameGuest(group.value.animation, controller.framingPoints(), controller.currentPoints())
 }
 
 function chooseGroup(id: number) {
@@ -593,10 +648,11 @@ function chooseGroup(id: number) {
           :data-guest-point="mark.key"
           :aria-label="mark.action + '触点'"
           :style="{ left: mark.x + 'px', top: mark.y + 'px', '--hold-opacity': 0.68 + mark.progress * 0.18 }"
-          @click="event => { if (event.detail === 0 && playing && !adjustingView) guestController?.activate(mark.key) }"
+          @click="event => { if (event.detail === 0 && playing && !adjustingView) { audio?.unlock(); guestController?.activate(mark.key) } }"
         >
           <span class="bd2-guest-dot"></span>
         </button>
+        <p v-if="captionsEnabled && audio?.caption.value" class="bd2-guest-caption" aria-live="polite">{{ audio.caption.value }}</p>
         <div v-if="loading || error" class="bd2-stage-overlay" role="status">
           <Loader2 v-if="loading" :size="23" class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
           <span v-if="loading">正在载入{{ mode === 'guest' ? '互动场景' : '动画' }}</span>
@@ -629,7 +685,7 @@ function chooseGroup(id: number) {
           </label>
           <label v-if="group && group.tools.length > 1" class="bd2-select">
             <span>道具</span>
-            <select :class="controlClass('sm')" :disabled="switching" :value="currentTool" @change="clearPointer(); guestController?.setTool(Number(($event.target as HTMLSelectElement).value))">
+            <select :class="controlClass('sm')" :disabled="switching" :value="currentTool" @change="chooseTool(Number(($event.target as HTMLSelectElement).value))">
               <option v-for="item in group.tools" :key="item.id" :value="item.id">{{ item.id === 0 ? '默认' : '道具 ' + item.id }}</option>
             </select>
           </label>
@@ -637,6 +693,18 @@ function chooseGroup(id: number) {
             <span class="bd2-switch-track" aria-hidden="true"></span>
             <span>触点提示</span>
           </button>
+          <details v-if="scene?.audio" class="bd2-options">
+            <summary class="focus-ring">声音与字幕</summary>
+            <div class="bd2-options-body">
+              <label><input v-model="soundEnabled" type="checkbox" /> 播放互动声音</label>
+              <label class="bd2-select"><span>首选配音</span><select v-model="language" :class="controlClass('sm')">
+                <option value="ja-JP">日语（PC 版优先）</option><option value="ko-KR">韩语</option>
+              </select></label>
+              <label><input v-model="captionsEnabled" type="checkbox" /> 中文字幕</label>
+              <small v-if="captionsEnabled && !Object.keys(captions).length">这个场景暂无已核实的中文字幕</small>
+              <small v-if="audio?.warning.value" role="status">{{ audio.warning.value }}</small>
+            </div>
+          </details>
           <label v-if="gauge" class="bd2-meter"><span>互动进度</span><meter :min="gauge.x" :max="gauge.y" :value="score">{{ score }}</meter></label>
         </template>
         <template v-else>
@@ -791,6 +859,20 @@ function chooseGroup(id: number) {
 .bd2-guest-mark-drag { z-index: 2; }
 .bd2-guest-mark-hold { z-index: 3; }
 .bd2-guest-mark-active { z-index: 4; }
+.bd2-guest-caption {
+  position: absolute;
+  bottom: 4%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 88%;
+  padding: 4px 10px;
+  border-radius: 6px;
+  color: white;
+  background: rgb(0 0 0 / 68%);
+  text-align: center;
+  pointer-events: none;
+}
 .bd2-guest-dot {
   display: block;
   width: 8px;

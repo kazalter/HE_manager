@@ -1,3 +1,5 @@
+import type { GuestPoint } from './guestScene'
+
 type Spine42 = typeof import('@esotericsoftware/spine-player-42')
 type Skeleton42 = InstanceType<Spine42['Skeleton']>
 
@@ -79,7 +81,7 @@ function union(items: Bounds[]): Bounds {
   }
 }
 
-export function chooseGuestFrame(artwork: Artwork[], hotspots: Point[] = []) {
+export function chooseGuestFrame(artwork: Artwork[], hotspots: Point[] = [], targets: Point[] = []) {
   if (!artwork.length) return undefined
   const details = artwork.filter(box => !box.background)
   const candidates = details.length >= 4 ? details : artwork
@@ -108,10 +110,11 @@ export function chooseGuestFrame(artwork: Artwork[], hotspots: Point[] = []) {
   ).sort((a, b) => area(b) - area(a))
   const background = nearby[0]
   const frame = background ? union([background, focus]) : focus
-  return { frame, focus }
+  const reachable = union([focus, ...targets.map(p => ({ left: p.x, right: p.x, top: p.y, bottom: p.y }))])
+  return { frame: union([frame, reachable]), focus: reachable }
 }
 
-export function measureGuestFrame(spine: Spine42, live: Skeleton42, animation: string, hotspots: Point[] = []) {
+export function measureGuestFrame(spine: Spine42, live: Skeleton42, animation: string, hotspots: Point[] = [], points: GuestPoint[] = []) {
   const idle = live.data.findAnimation(animation)
   if (!idle) return undefined
   // Sample a separate skeleton so reframing never changes the current reaction.
@@ -121,7 +124,38 @@ export function measureGuestFrame(spine: Spine42, live: Skeleton42, animation: s
   const time = idle.duration * 0.18
   idle.apply(sample, 0, time, false, [], 1, spine.MixBlend.setup, spine.MixDirection.mixIn)
   sample.updateWorldTransform(spine.Physics.reset)
-  return chooseGuestFrame(measure(sample, spine), hotspots)
+  // Keep the nearest reachable edge in view, including a little room for the
+  // dragged collider to enter it. Some destinations are larger than the art.
+  const targets: Point[] = []
+  for (const point of points) {
+    const bone = sample.findBone(point.bone)
+    if (!bone?.active) continue
+    const middle = point.corners.reduce((sum, [x, y]) =>
+      ({ x: sum.x + x / point.corners.length, y: sum.y + y / point.corners.length }), { x: 0, y: 0 })
+    const handle = bone.localToWorld(new spine.Vector2(middle.x, middle.y))
+    targets.push(handle)
+    if (!point.drag) continue
+    const start = { x: bone.worldX, y: bone.worldY }
+    for (const region of point.destinations ?? []) {
+      const target = region && sample.findBone(region.bone)
+      if (!region || !target?.active || region.corners.length !== 4) continue
+      const polygon = region.corners.map(([x, y]) => target.localToWorld(new spine.Vector2(x, y)))
+      const center = polygon.reduce((sum, pt) => ({ x: sum.x + pt.x / 4, y: sum.y + pt.y / 4 }), { x: 0, y: 0 })
+      // Intersect the segment from the handle to the center with the rectangle.
+      let entry = 0
+      for (let i = 0; i < polygon.length; i++) {
+        const a = polygon[i]!, b = polygon[(i + 1) % polygon.length]!
+        const side = (p: Point) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+        const from = side(start), to = side(center)
+        if (from * to < 0) entry = Math.max(entry, from / (from - to))
+      }
+      if (entry > 0) {
+        const t = entry + (1 - entry) * 0.1
+        targets.push({ x: start.x + t * (center.x - start.x), y: start.y + t * (center.y - start.y) })
+      }
+    }
+  }
+  return chooseGuestFrame(measure(sample, spine), hotspots, targets)
 }
 
 export function guestCamera(framing: NonNullable<ReturnType<typeof chooseGuestFrame>>, w: number, h: number) {
@@ -137,9 +171,11 @@ export function guestCamera(framing: NonNullable<ReturnType<typeof chooseGuestFr
   const halfH = h * zoom / 2
   const place = (center: number, min: number, max: number, half: number) =>
     max - min > half * 2 ? clamp(center, min + half, max - half) : (min + max) / 2
+  const padX = width(focus) * 0.032
+  const padY = height(focus) * 0.032
   return {
     zoom,
-    x: clamp(place(centerX(focus), frame.left, frame.right, halfW), focus.right - halfW, focus.left + halfW),
-    y: clamp(place(centerY(focus), frame.bottom, frame.top, halfH), focus.top - halfH, focus.bottom + halfH),
+    x: clamp(place(centerX(focus), frame.left, frame.right, halfW), focus.right + padX - halfW, focus.left - padX + halfW),
+    y: clamp(place(centerY(focus), frame.bottom, frame.top, halfH), focus.top + padY - halfH, focus.bottom - padY + halfH),
   }
 }

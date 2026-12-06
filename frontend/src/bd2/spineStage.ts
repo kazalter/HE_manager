@@ -1,6 +1,7 @@
 import type { SpinePlayer as Player41, SpinePlayerConfig, Vector3 } from '@esotericsoftware/spine-player'
 import { API_BASE_URL } from '../config'
 import type { SpineSource } from './catalog'
+import type { GuestPoint } from './guestScene'
 import { guestCamera, measureGuestFrame } from './guestFraming'
 
 type Runtime41 = typeof import('@esotericsoftware/spine-player')
@@ -25,7 +26,7 @@ export interface Stage {
   world(clientX: number, clientY: number): Point
   screen(point: Point, origin: DOMRect): Point
   hit(point: Point): boolean
-  frameGuest(animation: string, hotspots: Point[]): void
+  frameGuest(animation: string, hotspots: Point[], points?: GuestPoint[]): void
   updateWorld(): void
   dispose(): void
 }
@@ -104,10 +105,10 @@ export async function mountSpine(
       },
       success: (ready: Player) => {
         if (closed) return
-        stage = createStage(ready, runtime, layer, dispose, (name, hotspots) => {
+        stage = createStage(ready, runtime, layer, dispose, (name, hotspots, points) => {
           if ('Physics' in runtime) {
             const skeleton = ready.skeleton as unknown as InstanceType<Runtime42['Skeleton']>
-            guestFrame = measureGuestFrame(runtime, skeleton, name, hotspots)
+            guestFrame = measureGuestFrame(runtime, skeleton, name, hotspots, points)
           }
         })
         resolve(stage)
@@ -148,7 +149,7 @@ export async function mountSpine(
   })
 }
 
-function createStage(player: Player, runtime: Runtime, layer: HTMLElement, dispose: () => void, frameGuest: (animation: string, hotspots: Point[]) => void): Stage {
+function createStage(player: Player, runtime: Runtime, layer: HTMLElement, dispose: () => void, frameGuest: (animation: string, hotspots: Point[], points?: GuestPoint[]) => void): Stage {
   const vertices: number[] = []
   const quad = [0, 1, 2, 2, 3, 0]
   const vector = (x: number, y: number) => new runtime.Vector3(x, y, 0) as Vector3

@@ -22,6 +22,17 @@ describe('BD2 guest framing', () => {
     expect(frame.frame).toEqual({ left: -1800, right: 1800, bottom: -2000, top: 2000 })
   })
 
+  it('keeps an active drag destination and touch handles inside the canvas', () => {
+    const end = { x: -930, y: -1700 }
+    const frame = chooseGuestFrame(artwork, [], [end])!
+    for (const [w, h] of [[390, 520], [1200, 450]] as const) {
+      const camera = guestCamera(frame, w, h)
+      expect(camera.y - camera.zoom * h / 2).toBeLessThan(end.y)
+      expect(camera.x - camera.zoom * w / 2).toBeLessThan(end.x)
+      expect(camera.y + camera.zoom * h / 2).toBeGreaterThan(frame.focus.top)
+    }
+  })
+
   it('covers the camera frame and respects the subject on a narrow display', () => {
     const framing = chooseGuestFrame(artwork)!
     const desktop = guestCamera(framing, 900, 560)

@@ -98,13 +98,27 @@ def main():
         raise ValueError("Unexpected dating model path in the source manifest")
 
     jobs = []
+    scene_documents = {}
     for source, entry in guest_models.items():
         path = PurePosixPath(source)
         if len(path.parts) == 2 and path.parts[0] in poses and path.suffix.lower() in {".atlas", ".skel", ".json", ".png", ".webp", ".jpg"}:
             jobs.append((ASSETS, asset_ref, f"{DATING_TREE}/{source}", entry, dest / "guest" / source))
     for scene in scenes:
         name = f"{scene}.json"
-        jobs.append((ASSETS, asset_ref, f"audio/dating/{name}", guest_configs[name], dest / "guest" / name))
+        target = dest / "guest" / name
+        data = target.read_bytes() if target.is_file() else b""
+        if blob_hash(data) != guest_configs[name]["sha"]:
+            data = request(f"https://raw.githubusercontent.com/{ASSETS}/{asset_ref}/audio/dating/{name}")
+        if blob_hash(data) != guest_configs[name]["sha"]:
+            raise ValueError(f"Source checksum mismatch: {name}")
+        document = json.loads(data)
+        for event in document["scene"].get("audio", {}).get("events", {}).values():
+            for digest in {event["file"], *event.get("languages", {}).values()}:
+                if not re.fullmatch(r"[a-f0-9]{64}", digest):
+                    raise ValueError(f"Invalid audio hash in {name}")
+                clip = f"{digest}.ogg"
+                jobs.append((ASSETS, asset_ref, f"audio/dating/{clip}", guest_configs[clip], dest / "guest-audio" / clip))
+        scene_documents[target] = data
     installed = args.root / "spine" / "cutscenes"
     for asset in installed.iterdir() if installed.is_dir() else []:
         costume = asset.name.removeprefix("cutscene_char").removesuffix("_c")
@@ -125,6 +139,14 @@ def main():
                 print(f"{count}/{len(jobs)} files checked", flush=True)
     if errors:
         raise SystemExit("\n".join(errors))
+    for target, data in scene_documents.items():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staging = target.with_name(f".{target.name}.{uuid4().hex}.part")
+        try:
+            staging.write_bytes(data)
+            staging.replace(target)
+        finally:
+            staging.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

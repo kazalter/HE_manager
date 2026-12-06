@@ -10,6 +10,7 @@ export interface GuestSource {
   id: string
   name: string
   config_url: string
+  subtitles_url?: string
   poses: Record<string, SpineSource>
 }
 

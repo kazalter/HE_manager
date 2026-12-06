@@ -43,6 +43,11 @@ class Bd2CatalogTests(TestCase):
         file = self.write_fixture("preview/cutscene/000201.json", "{}")
         self.assertEqual(preview_file(str(self.root), "cutscene/000201.json"), file)
         self.assertIsNone(preview_file(str(self.root), "guest/../cutscene/000201.json"))
+        digest = "a" * 64
+        sound = self.write_fixture(f"preview/guest-audio/{digest}.ogg", "OggS")
+        self.assertEqual(preview_file(str(self.root), f"guest-audio/{digest}.ogg"), sound)
+        self.write_fixture("preview/guest-audio/unknown.ogg", "OggS")
+        self.assertIsNone(preview_file(str(self.root), "guest-audio/unknown.ogg"))
         self.assertIsNone(preview_file(str(self.root), "index.json"))
         self.assertIsNone(preview_file(str(self.root), "release/catalog.json"))
 

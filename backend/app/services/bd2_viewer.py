@@ -22,9 +22,11 @@ def preview_file(root: str, name: str) -> Path | None:
     if any(not part or part in {".", ".."} or "\\" in part for part in parts):
         return None
     category, *parts = parts
-    if len(parts) == 1:
+    if category == "guest-audio":
+        allowed = len(parts) == 1 and re.fullmatch(r"[a-f0-9]{64}\.ogg", parts[0])
+    elif len(parts) == 1:
         allowed = parts[0].endswith(".json") and (
-            (category == "guest" and _GUEST_ID.fullmatch(parts[0][:-5]))
+            (category in {"guest", "guest-subtitles"} and _GUEST_ID.fullmatch(parts[0][:-5]))
             or (category == "cutscene" and _COSTUME_ID.fullmatch(parts[0][:-5]))
         )
     elif category == "release":
@@ -165,7 +167,9 @@ def _guest_preview(root: str, scene_id: str) -> dict | None:
         if not model:
             return None
         poses[pose] = model
-    return {"id": scene_id, "name": f"场景 {scene_id.removeprefix('illust_dating')}", "config_url": _preview_url(config_path), "poses": poses}
+    subtitles = f"guest-subtitles/{scene_id}.json"
+    subtitle_fields = {"subtitles_url": _preview_url(subtitles)} if preview_file(root, subtitles) else {}
+    return {**subtitle_fields, "id": scene_id, "name": f"场景 {scene_id.removeprefix('illust_dating')}", "config_url": _preview_url(config_path), "poses": poses}
 
 
 def _scene_ids(value) -> list[str]:

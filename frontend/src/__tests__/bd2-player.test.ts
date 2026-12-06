@@ -72,40 +72,64 @@ describe('BD2 guest pointer lifecycle', () => {
     expect(state.setAnimation).toHaveBeenCalledWith(1, 'tap', false)
   })
 
-  it('commits a threshold hold once and drops a pending hold on reset', () => {
+  it('completes a touch hold on wall time despite jitter and a slow frame, once per press', () => {
     const { stage, state } = harness()
-    const session = guestInteractions(scene, () => stage, vi.fn())
+    let time = 1
+    const session = guestInteractions(scene, () => stage, vi.fn(), undefined, () => time)
     session.setGroup(scene.groups[0]!, true)
-
-    session.begin(1, { x: 4, y: 4 }, 'hold')
-    session.tick(0.1)
-    session.tick(0.1)
-    session.tick(0.1)
-    session.release(1)
+    session.begin(1, { x: 4, y: 4 }, 'hold', 'touch')
+    session.move(1, { x: 14, y: 4 })
+    time += 0.25
+    session.tick(0.016)
     expect(state.setAnimation.mock.calls.filter(call => call[1] === 'held')).toHaveLength(1)
-
+    session.release(1)
     session.begin(2, { x: 4, y: 4 }, 'hold')
-    session.tick(0.1)
     session.clear()
-    session.tick(0.1)
+    time += 1
+    session.tick(0.016)
     session.release(2)
     expect(state.setAnimation.mock.calls.filter(call => call[1] === 'held' || call[1] === 'missed')).toHaveLength(1)
   })
 
-  it('tests the moved collider at release before changing poses', () => {
+  it('changes poses on collider overlap while the pointer is still down', () => {
     const { stage } = harness()
     const change = vi.fn()
     const session = guestInteractions(scene, () => stage, change)
     session.setGroup(scene.groups[0]!, true)
-
     session.begin(1, { x: 4, y: 4 }, 'drag')
     session.move(1, { x: 48, y: 0 })
     session.release(1)
     expect(change).not.toHaveBeenCalled()
     session.begin(2, { x: 4, y: 4 }, 'drag')
     session.move(2, { x: 100, y: 0 })
-    session.release(2)
     expect(change).toHaveBeenCalledExactlyOnceWith(scene.groups[1], 'next')
+    session.release(2)
+    expect(change).toHaveBeenCalledTimes(1)
+  })
+
+  it('restarts a destination hold after leaving and resolves success only on release', () => {
+    const { stage, state } = harness()
+    const drag = { ...scene.points[2]!, nextGroup: 0, motions: [],
+      hold: { mode: 2, time: 0.5, success: ['held'], fail: ['missed'] } }
+    let time = 0
+    const sound = { point: vi.fn(), endLoop: vi.fn(), gauge: vi.fn() }
+    const session = guestInteractions({ ...scene, points: [drag] }, () => stage, vi.fn(), sound, () => time)
+    session.setGroup(scene.groups[0]!, true)
+    session.begin(1, { x: 4, y: 4 }, 'drag')
+    session.move(1, { x: 100, y: 0 })
+    time = 1
+    session.move(1, { x: 48, y: 0 })
+    session.move(1, { x: 100, y: 0 })
+    time += 0.25
+    session.release(1)
+    expect(sound.point).toHaveBeenCalledWith(drag, 'fail', 0)
+    session.begin(2, { x: 4, y: 4 }, 'drag')
+    session.move(2, { x: 100, y: 0 })
+    time += 0.55
+    session.tick(0.01)
+    expect(state.setAnimation).not.toHaveBeenCalledWith(1, 'held', false)
+    session.release(2)
+    expect(sound.point).toHaveBeenCalledWith(drag, 'success', 0)
   })
 
   it('rejects a configuration whose secondary pose is absent', () => {
