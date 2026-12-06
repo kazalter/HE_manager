@@ -32,7 +32,7 @@ from . import creators as creators_mod
 from . import models
 
 # duplicate_status values the library hides; stats follow the same rule.
-HIDDEN_DUP_STATUSES = ("dedup_excluded",)
+HIDDEN_DUP_STATUSES = models.HIDDEN_DUP_STATUSES
 
 # Per-endpoint TTL in seconds. Refresh-button users on a personal box don't
 # need sub-second freshness — this just avoids re-running 4 aggregations

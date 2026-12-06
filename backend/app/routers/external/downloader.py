@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from ... import downloader_push, models, scanner
 from ...database import get_db
 from ...services.audio_tracks import AUDIO_TRACK_EXTS, scan_audio_tracks
+from ...services.media_operation_guard import guarded_mutation
 from ...services.external import (
     HE_CALLBACK_TOKEN,
     HE_PUBLIC_URL,
@@ -77,7 +78,7 @@ def _push_external_items(payload, db: Session, build):
 
 
 @router.post("/external/downloader/callback")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def downloader_callback(
     payload: dict,
     item_id: int,

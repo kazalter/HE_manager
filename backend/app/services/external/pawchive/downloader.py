@@ -16,6 +16,7 @@ from .... import database, models, scanner
 from ... import job_lifecycle, storage_guard
 from ...thumbnails import THUMBNAIL_DIR
 from . import client, normalize, provider, refs, sources
+from ...media_operation_guard import project_mutation
 
 logger = logging.getLogger(__name__)
 JOB_KIND = "pawchive"
@@ -413,7 +414,7 @@ def run_download_job(job_id: str) -> None:
     db = database.SessionLocal()
     try:
         try:
-            with __import__("app.services.media_operation_guard",fromlist=["project_mutation"]).project_mutation():
+            with project_mutation():
                 root = download_root()
                 job["status"] = "running"
                 job["message"] = "下载中"

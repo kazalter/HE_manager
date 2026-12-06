@@ -20,7 +20,8 @@ from ..database import get_db
 from ..services import media_fts
 from ..services.manga_pages import get_manga_image_files, get_manga_page_dimensions
 from ..services.media_access import get_media_or_404
-from ..services.range_response import get_ranged_file_response
+from ..services.range_response import accel_media_response, get_ranged_file_response
+from ..services.media_operation_guard import guarded_mutation
 from ..services.thumbnails import (
     THUMBNAIL_DIR,
     remove_cover_thumbnails,
@@ -70,7 +71,7 @@ def search_folder(name: str):
 
 
 @router.post("/folders", response_model=schemas.Folder)
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def create_folder(folder: schemas.FolderCreate, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     if not os.path.exists(folder.path):
         raise HTTPException(status_code=400, detail="指定的文件夹路径不存在，请检查路径是否正确。")
@@ -137,7 +138,7 @@ def list_folders(db: Session = Depends(get_db)):
 
 
 @router.delete("/folders/{folder_id}")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def delete_folder(folder_id: int, db: Session = Depends(get_db)):
     db_folder = db.query(models.Folder).filter(models.Folder.id == folder_id).first()
     if not db_folder:
@@ -472,7 +473,7 @@ def get_mobile_thumbnail(
 
 
 @router.get("/media/{media_id}", response_model=schemas.Media)
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def get_media(media_id: int, db: Session = Depends(get_db)):
     media = get_media_or_404(media_id, db)
 
@@ -507,7 +508,7 @@ def get_media(media_id: int, db: Session = Depends(get_db)):
 
 
 @router.patch("/media/{media_id}", response_model=schemas.Media)
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def update_media(media_id: int, payload: schemas.MediaUpdate, db: Session = Depends(get_db)):
     media = get_media_or_404(media_id, db)
     data = payload.dict(exclude_unset=True)
@@ -543,7 +544,7 @@ def update_media(media_id: int, payload: schemas.MediaUpdate, db: Session = Depe
 
 
 @router.delete("/media/{media_id}")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def delete_media(media_id: int, db: Session = Depends(get_db)):
     media = get_media_or_404(media_id, db)
     remove_cover_thumbnails(media.cover_path)
@@ -557,7 +558,7 @@ def delete_media(media_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/media/{media_id}/recheck", response_model=schemas.Media)
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def recheck_media(media_id: int, db: Session = Depends(get_db)):
     media = get_media_or_404(media_id, db)
 
@@ -582,7 +583,7 @@ def recheck_media(media_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/system/recheck-missing")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def recheck_all_missing(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     missing_items = db.query(models.Media).filter(models.Media.is_missing == True).all()
     recovered_count = 0
@@ -661,7 +662,7 @@ def list_tags(
 
 
 @router.patch("/tags/{tag_id}", response_model=schemas.Tag)
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def update_tag(tag_id: int, payload: schemas.TagUpdate, db: Session = Depends(get_db)):
     tag = db.query(models.Tag).filter(models.Tag.id == tag_id).first()
     if not tag:
@@ -696,7 +697,7 @@ def update_tag(tag_id: int, payload: schemas.TagUpdate, db: Session = Depends(ge
 
 
 @router.post("/tags/{tag_id}/merge")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def merge_tag(tag_id: int, payload: schemas.TagMergeRequest, db: Session = Depends(get_db)):
     if tag_id == payload.target_id:
         raise HTTPException(status_code=400, detail="Cannot merge a tag into itself")
@@ -721,7 +722,7 @@ def merge_tag(tag_id: int, payload: schemas.TagMergeRequest, db: Session = Depen
 
 
 @router.delete("/tags/{tag_id}")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def delete_tag(tag_id: int, db: Session = Depends(get_db)):
     tag = db.query(models.Tag).filter(models.Tag.id == tag_id).first()
     if not tag:
@@ -737,7 +738,7 @@ def delete_tag(tag_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/media/{media_id}/tags", response_model=schemas.Media)
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def add_media_tag(media_id: int, payload: schemas.TagCreate, db: Session = Depends(get_db)):
     media = get_media_or_404(media_id, db)
     tag_name = payload.name.strip()
@@ -752,7 +753,7 @@ def add_media_tag(media_id: int, payload: schemas.TagCreate, db: Session = Depen
 
 
 @router.delete("/media/{media_id}/tags/{tag_id}", response_model=schemas.Media)
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def remove_media_tag(media_id: int, tag_id: int, db: Session = Depends(get_db)):
     media = get_media_or_404(media_id, db)
     tag = db.query(models.Tag).filter(models.Tag.id == tag_id).first()
@@ -783,25 +784,28 @@ def _stream_media_file(request: Request, media_id: int, db: Session):
 
     # Release the DB session before streaming large files so long transfers do not hold a pool slot.
     db.rollback()
+    cache_control = "private, no-cache" if is_video else "private, max-age=86400"
+    accel = accel_media_response(request, media_path, cache_control=cache_control)
+    if accel is not None:
+        return accel
     if not is_video and request.method != "HEAD":
         return get_ranged_file_response(request, media_path)
 
     # FileResponse handles If-Range and multipart reads and closes the file on
     # disconnect when the player cancels a read to seek to another offset.
-    cache_control = "private, no-cache" if is_video else "private, max-age=86400"
     return FileResponse(media_path, headers={"Cache-Control": cache_control})
 
 
 @router.get("/stream/{media_id}")
 @router.head("/stream/{media_id}", include_in_schema=False)
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def stream_media(request: Request, media_id: int, db: Session = Depends(get_db)):
     return _stream_media_file(request, media_id, db)
 
 
 @router.get("/mobile/stream/{media_id}")
 @router.head("/mobile/stream/{media_id}", include_in_schema=False)
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def stream_mobile_media(
     request: Request,
     media_id: int,
@@ -851,7 +855,7 @@ def get_mobile_manga_pages_count(
 
 
 @router.get("/manga/{media_id}/page/{page_index}")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def get_manga_page(
     media_id: int,
     page_index: int,
@@ -973,7 +977,7 @@ def regenerate_thumbnail(media_id: int, background_tasks: BackgroundTasks, db: S
     return {"message": "Thumbnail regeneration task started"}
 
 
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def do_regenerate_thumbnail(media_id: int):
     db = database.SessionLocal()
     try:

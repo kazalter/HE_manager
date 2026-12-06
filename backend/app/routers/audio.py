@@ -10,12 +10,13 @@ from .. import models, scanner
 from ..database import get_db
 from ..services.audio_tracks import LYRIC_EXTS, parse_lyrics_file, scan_audio_tracks
 from ..services.media_access import get_media_or_404
-from ..services.range_response import get_ranged_file_response
+from ..services.range_response import accel_media_response, get_ranged_file_response
+from ..services.media_operation_guard import guarded_mutation
 
 router = APIRouter()
 
 
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def _get_audio_media_or_404(media_id: int, db: Session) -> models.Media:
     media = get_media_or_404(media_id, db)
     if media.media_type != "audio":
@@ -100,7 +101,7 @@ def _resolve_audio_tracks_released(media_id: int, db: Session) -> tuple[SimpleNa
 
 
 @router.get("/audio/{media_id}/tracks")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def get_audio_tracks(media_id: int, db: Session = Depends(get_db)):
     anchor, tracks = _resolve_audio_tracks_released(media_id, db)
     return {
@@ -118,12 +119,16 @@ def get_audio_tracks(media_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/audio/{media_id}/track/{index}")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def stream_audio_track(media_id: int, index: int, request: Request, db: Session = Depends(get_db)):
     _, tracks = _resolve_audio_tracks_released(media_id, db)
     if index < 1 or index > len(tracks):
         raise HTTPException(status_code=404, detail="Track index out of range")
-    return get_ranged_file_response(request, tracks[index - 1]["abs_path"])
+    track_path = tracks[index - 1]["abs_path"]
+    accel = accel_media_response(request, track_path, cache_control="private, max-age=86400")
+    if accel is not None:
+        return accel
+    return get_ranged_file_response(request, track_path)
 
 
 @router.get("/audio/{media_id}/track/{index}/lyrics")

@@ -7,6 +7,7 @@ from typing import List, Optional
 from ... import asmr_source, database, metadata_enrichment, models
 from .. import job_lifecycle
 from ..media_access import get_source_or_404
+from ..media_operation_guard import guarded_mutation, project_mutation
 from .covers import (
     ensure_asmr_cover_file,
     external_item_download_dir,
@@ -72,7 +73,7 @@ def prepare_asmr_download_plan_for_item(item: models.ExternalFavoriteItem, sourc
     }
 
 
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def download_asmr_item(item: models.ExternalFavoriteItem, source: models.ExternalFavoriteSource, plan: dict, job: Optional[dict] = None):
     from ..media_discard import ensure_external_download_allowed
     ensure_external_download_allowed(item)
@@ -192,7 +193,7 @@ def run_asmr_download_job(job_id: str, item_ids: List[int], download_root_path: 
     db = database.SessionLocal()
     job = DOWNLOAD_JOBS[job_id]
     try:
-        with __import__("app.services.media_operation_guard",fromlist=["project_mutation"]).project_mutation():
+        with project_mutation():
             planned_downloads = []
             job["status"] = "preparing"
             job["message"] = "正在准备下载"

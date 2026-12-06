@@ -8,6 +8,7 @@ from . import config, schemas
 from .models import AssistantAudit
 from .proposals import owned, media_snapshot, folder_snapshot
 from .readonly import visible
+from ..services.media_operation_guard import guarded_mutation
 from .store import (
     input_hash,
     require_owned_session,
@@ -17,7 +18,7 @@ from .store import (
 )
 
 
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def confirm_proposal(db, user_id, proposal_id, payload_hash, *, enqueue=None):
     config.require_enabled()
     initial_kind=owned(db,user_id,proposal_id).kind

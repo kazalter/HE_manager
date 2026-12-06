@@ -3,6 +3,9 @@ from sqlalchemy.orm import relationship
 from datetime import datetime
 from .database import Base
 
+# Single source of truth for duplicate_status values excluded from standard library views.
+HIDDEN_DUP_STATUSES: tuple[str, ...] = ("dedup_excluded",)
+
 # Many-to-Many relationship table for Media and Tags
 media_tags = Table(
     "media_tag",

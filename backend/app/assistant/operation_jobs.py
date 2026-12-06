@@ -10,8 +10,26 @@ from .models import AssistantProposal,AssistantAudit
 from .store import write_transaction,utcnow,canonical_json
 from .proposals import owned
 
-_POOL=ThreadPoolExecutor(max_workers=1,thread_name_prefix="he-approved")
+_POOL: ThreadPoolExecutor | None = None
+_POOL_LOCK = threading.Lock()
 _SUBMITTED=set();_LOCK=threading.Lock()
+
+
+def _get_pool() -> ThreadPoolExecutor:
+    global _POOL
+    with _POOL_LOCK:
+        if _POOL is None:
+            _POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="he-approved")
+        return _POOL
+
+
+def shutdown_pool(wait: bool = False) -> None:
+    global _POOL
+    with _POOL_LOCK:
+        pool = _POOL
+        _POOL = None
+    if pool is not None:
+        pool.shutdown(wait=wait, cancel_futures=True)
 
 def job_id_for(proposal_id):return 'assistant-operation-'+proposal_id
 
@@ -128,7 +146,7 @@ def enqueue_operation_job(proposal_id):
     with _LOCK:
         if proposal_id in _SUBMITTED:return job_id_for(proposal_id)
         _SUBMITTED.add(proposal_id)
-    try:_POOL.submit(run_operation_job,proposal_id)
+    try:_get_pool().submit(run_operation_job,proposal_id)
     except Exception:
         with _LOCK:_SUBMITTED.discard(proposal_id)
         update_job(proposal_id,'failed','任务排队失败，不自动重放。')

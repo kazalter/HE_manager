@@ -19,7 +19,7 @@ READ_TOOLS = frozenset(
         "list_folders",
     }
 )
-HIDDEN = ("dedup_excluded",)
+HIDDEN = models.HIDDEN_DUP_STATUSES
 
 
 class DetailQuery(schemas.ScopeQuery):

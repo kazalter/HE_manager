@@ -1,12 +1,98 @@
 import mimetypes
 import os
 import re
+import stat
+import urllib.parse
 
 from fastapi import Request
 from fastapi.responses import Response, StreamingResponse
 
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$", re.IGNORECASE)
 _CHUNK_SIZE = 1024 * 1024
+
+
+def media_accel_prefix() -> str:
+    """Return configured Nginx internal redirect prefix for media files, or empty."""
+    return os.getenv("HE_MEDIA_ACCEL_PREFIX", "").strip().rstrip("/")
+
+
+def media_accel_root() -> str:
+    """Return configured root directory mapped to HE_MEDIA_ACCEL_PREFIX."""
+    return os.getenv("HE_MEDIA_ACCEL_ROOT", "").strip()
+
+
+def should_accel_media(headers) -> bool:
+    """True when Nginx media X-Accel-Redirect is configured and the request came via Nginx."""
+    if not media_accel_prefix() or not media_accel_root():
+        return False
+    if hasattr(headers, "get"):
+        return headers.get("x-he-accel-media") == "1"
+    for key, value in headers:
+        if key.lower() == b"x-he-accel-media":
+            return value == b"1"
+    return False
+
+
+def _is_world_readable_within_root(real_file: str, root_dir: str) -> bool:
+    """Check non-root Nginx worker can traverse every parent dir and read the target file.
+
+    Never mutates permissions on user media files; if any ancestor lacks o+x or the file
+    lacks o+r, caller transparently falls back to direct FileResponse / StreamingResponse.
+    """
+    if os.name == "nt":
+        return True
+    try:
+        if not (os.stat(real_file).st_mode & stat.S_IROTH):
+            return False
+        cur = os.path.dirname(real_file)
+        while True:
+            if not (os.stat(cur).st_mode & stat.S_IXOTH):
+                return False
+            if cur == root_dir:
+                return True
+            parent = os.path.dirname(cur)
+            if parent == cur:
+                return False
+            cur = parent
+    except OSError:
+        return False
+
+
+def accel_media_response(
+    request: Request,
+    file_path: str,
+    *,
+    cache_control: str = "private, max-age=86400",
+    media_type: str | None = None,
+) -> Response | None:
+    """Return an X-Accel-Redirect response when safe for Nginx sendfile, else None."""
+    if not should_accel_media(request.headers):
+        return None
+    prefix = media_accel_prefix()
+    raw_root = media_accel_root()
+    if not prefix or not raw_root:
+        return None
+    root_dir = os.path.realpath(raw_root)
+    real_file = os.path.realpath(file_path)
+    try:
+        if os.path.commonpath([root_dir, real_file]) != root_dir or not os.path.isfile(real_file):
+            return None
+    except ValueError:
+        return None
+    if not _is_world_readable_within_root(real_file, root_dir):
+        return None
+    rel_path = os.path.relpath(real_file, root_dir).replace(os.sep, "/")
+    encoded_rel = urllib.parse.quote(rel_path, safe="/")
+    guessed = media_type or mimetypes.guess_type(real_file)[0] or "application/octet-stream"
+    return Response(
+        status_code=200,
+        media_type=guessed,
+        headers={
+            "X-Accel-Redirect": f"{prefix}/{encoded_rel}",
+            "Cache-Control": cache_control,
+            "Accept-Ranges": "bytes",
+        },
+    )
 
 
 def _parse_single_range(range_header: str, file_size: int) -> tuple[int, int] | None:

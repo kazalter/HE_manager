@@ -1,4 +1,5 @@
 """Shared HE mutations coexist; approved file moves require exclusive access."""
+import os
 import threading
 import time
 from contextlib import contextmanager
@@ -33,17 +34,40 @@ def project_mutation():
     finally:
         with _CONDITION:_LOCAL.depth=0;_READERS-=1;_CONDITION.notify_all()
 
+def _default_acquire_wait_seconds() -> float:
+    raw = os.getenv("HE_MEDIA_OP_WAIT_SECONDS", "2.0").strip()
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return 2.0
+
+
 @contextmanager
-def acquire_media_operation(folder_ids,media_ids):
+def acquire_media_operation(folder_ids, media_ids, *, wait_seconds: float | None = None):
     global _OWNER
-    ident=threading.get_ident()
+    ident = threading.get_ident()
+    timeout = _default_acquire_wait_seconds() if wait_seconds is None else max(0.0, float(wait_seconds))
+    deadline = time.monotonic() + timeout
     with _CONDITION:
-        if _BLOCKED:raise HTTPException(409,'assistant_file_needs_recovery')
-        if _READERS or _OWNER is not None:raise HTTPException(409,'assistant_operation_busy')
-        _OWNER=ident
-    try:yield
+        if _BLOCKED:
+            raise HTTPException(409, 'assistant_file_needs_recovery')
+        # A thread holding a reader lease can never drain itself while waiting.
+        if getattr(_LOCAL, 'depth', 0) > 0:
+            raise HTTPException(409, 'assistant_operation_busy')
+        while _READERS or _OWNER is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise HTTPException(409, 'assistant_operation_busy')
+            _CONDITION.wait(remaining)
+            if _BLOCKED:
+                raise HTTPException(409, 'assistant_file_needs_recovery')
+        _OWNER = ident
+    try:
+        yield
     finally:
-        with _CONDITION:_OWNER=None;_CONDITION.notify_all()
+        with _CONDITION:
+            _OWNER = None
+            _CONDITION.notify_all()
 
 def guarded_mutation(fn):
     @wraps(fn)

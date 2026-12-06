@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from . import models
 
-HIDDEN_DUP_STATUSES = ("dedup_excluded",)
+HIDDEN_DUP_STATUSES = models.HIDDEN_DUP_STATUSES
 import threading
 
 CREATOR_CACHE_TTL_SECONDS = 30.0

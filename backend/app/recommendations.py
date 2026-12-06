@@ -11,7 +11,7 @@ from . import metadata_enrichment, zh_conv, ai_config, manga_retrievers, manga_s
 
 log = logging.getLogger(__name__)
 
-HIDDEN_DUPLICATE_STATUSES = {"dedup_excluded"}
+HIDDEN_DUPLICATE_STATUSES = set(models.HIDDEN_DUP_STATUSES)
 
 # (removed — personal media library, no content restrictions)
 
@@ -700,6 +700,8 @@ def _route_by_style(
     preferences: dict,
     candidates: list[models.Media],
     avoid_tokens: list[str],
+    *,
+    db: Optional[Session] = None,
 ) -> tuple[list[dict], Optional[str]]:
     """BM25 + vector hybrid → RRF-fused scored items."""
     slots = preferences.get("slots") or {}
@@ -714,7 +716,7 @@ def _route_by_style(
         return [], None  # Caller will down-route to browse.
 
     bm25_ranks, vec_ranks, matched_tags = manga_retrievers.by_style(
-        candidates, query_terms, avoid_tokens,
+        candidates, query_terms, avoid_tokens, db=db,
     )
     if not bm25_ranks and not vec_ranks:
         listed = ", ".join(query_terms[:3])
@@ -724,6 +726,7 @@ def _route_by_style(
         )
 
     bm25_rank_by_id = {mid: idx for idx, (mid, _s) in enumerate(bm25_ranks)}
+    bm25_score_by_id = {mid: s for mid, s in bm25_ranks}
     vec_rank_by_id = {mid: idx for idx, (mid, _s) in enumerate(vec_ranks)}
 
     # Build the scored list. Include every candidate that landed in either
@@ -744,7 +747,7 @@ def _route_by_style(
         prior = _prior_score(media, preferences)
         # text_score: prefer BM25 raw score when present (more discriminating
         # than RRF's tiny 0.01-scale numbers when surfaced to the LLM).
-        text_score_raw = next((s for mid, s in bm25_ranks if mid == media_id), 0.0)
+        text_score_raw = bm25_score_by_id.get(media_id, 0.0)
         scored.append({
             "media": media,
             "text_score": text_score_raw,
@@ -873,7 +876,7 @@ def recommend_manga(
     elif intent == "browse":
         scored, err = _route_browse(preferences, candidates, avoid_tokens, seed=seed)
     else:  # by_style — also the down-route target when other intents have empty slots
-        scored, err = _route_by_style(preferences, candidates, avoid_tokens)
+        scored, err = _route_by_style(preferences, candidates, avoid_tokens, db=db)
         # If by_style had no content terms at all, gracefully fall back to browse.
         if not scored and err is None:
             scored, err = _route_browse(preferences, candidates, avoid_tokens, seed=seed)
@@ -885,6 +888,12 @@ def recommend_manga(
 
     # ---- Sort by total score -------------------------------------------
     scored.sort(key=lambda item: item["score"], reverse=True)
+
+    # Release the SQLite connection/transaction before making synchronous DeepSeek HTTP calls.
+    # All Media relationships needed for ranking and schemas.Media serialization are already loaded.
+    if allow_ai and scored and deepseek_configured():
+        db.expunge_all()
+        db.rollback()
 
     # ---- LLM rerank + diversity + response ------------------------------
     ai_reasons, ai_message = ai_rank_and_explain(query, scored, limit) if allow_ai else ({}, None)

@@ -9,6 +9,7 @@ from .. import media_cleanup, models, schemas
 from ..database import get_db
 from ..dedup import merge as dedup_merge
 from ..dedup import worker as dedup_worker
+from ..services.media_operation_guard import guarded_mutation
 
 router = APIRouter()
 
@@ -164,7 +165,7 @@ def dedup_summary(db: Session = Depends(get_db)):
 
 
 @router.post("/dedup/recheck")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def recheck_library_dedup(db: Session = Depends(get_db)):
     media = db.query(models.Media).filter(
         models.Media.is_missing == False,  # noqa: E712
@@ -259,7 +260,7 @@ _DEDUP_ACTIONS = {
 
 
 @router.post("/dedup/candidates/{pair_id}/resolve", response_model=schemas.DuplicateCandidatePair)
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def resolve_duplicate_candidate(
     pair_id: int,
     payload: schemas.DedupActionRequest,
@@ -310,7 +311,7 @@ def resolve_duplicate_candidate(
 
 
 @router.post("/dedup/candidates-batch-resolve", response_model=schemas.DedupBatchActionResponse)
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def batch_resolve_duplicate_candidates(
     payload: schemas.DedupBatchActionRequest,
     db: Session = Depends(get_db),
@@ -352,7 +353,7 @@ def batch_resolve_duplicate_candidates(
 
 
 @router.post("/dedup/candidates-bulk-resolve", response_model=schemas.DedupBatchActionResponse)
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def bulk_resolve_duplicate_candidates(
     payload: schemas.DedupBulkResolveRequest,
     db: Session = Depends(get_db),
@@ -390,7 +391,7 @@ def bulk_resolve_duplicate_candidates(
 
 
 @router.post("/dedup/candidates-cleanup-stale", response_model=schemas.DedupCleanupStaleResponse)
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def cleanup_stale_duplicate_candidates(db: Session = Depends(get_db)):
     deleted = (
         db.query(models.DuplicateCandidate)
@@ -402,7 +403,7 @@ def cleanup_stale_duplicate_candidates(db: Session = Depends(get_db)):
 
 
 @router.post("/dedup/media/{media_id}/recheck")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def recheck_media_dedup(media_id: int, db: Session = Depends(get_db)):
     media = db.query(models.Media).filter(models.Media.id == media_id).first()
     if not media:

@@ -17,14 +17,16 @@ from sqlalchemy.orm import Session
 
 from .. import database, models
 from . import classify, fingerprint, normalize
+from ..services.media_operation_guard import guarded_mutation
 
 logger = logging.getLogger(__name__)
 
-_QUEUE: "queue.Queue[int]" = queue.Queue()
+_QUEUE: "queue.Queue[Optional[int]]" = queue.Queue()
 _WORKER_THREAD: Optional[threading.Thread] = None
 _WORKER_LOCK = threading.Lock()
 _QUEUE_LOCK = threading.Lock()
 _QUEUED_IDS: set[int] = set()
+_STOP_EVENT = threading.Event()
 
 
 # ----- public API -----
@@ -72,11 +74,27 @@ def recover_checking_jobs() -> int:
 
 # ----- internals -----
 
+def stop(timeout: float = 2.0) -> None:
+    """Signal the dedup worker to exit cleanly and wait briefly for in-flight work."""
+    global _WORKER_THREAD
+    with _WORKER_LOCK:
+        thread = _WORKER_THREAD
+        _STOP_EVENT.set()
+        if thread and thread.is_alive():
+            _QUEUE.put(None)
+    if thread and thread.is_alive():
+        thread.join(timeout=timeout)
+    with _WORKER_LOCK:
+        if _WORKER_THREAD is thread and (thread is None or not thread.is_alive()):
+            _WORKER_THREAD = None
+
+
 def _ensure_worker() -> None:
     global _WORKER_THREAD
     with _WORKER_LOCK:
         if _WORKER_THREAD and _WORKER_THREAD.is_alive():
             return
+        _STOP_EVENT.clear()
         thread = threading.Thread(target=_run, name="dedup-worker", daemon=True)
         _WORKER_THREAD = thread
         thread.start()
@@ -85,14 +103,23 @@ def _ensure_worker() -> None:
 def _run() -> None:
     global _WORKER_THREAD
     while True:
+        if _STOP_EVENT.is_set():
+            with _WORKER_LOCK:
+                _WORKER_THREAD = None
+                return
         try:
             media_id = _QUEUE.get(timeout=30)
         except queue.Empty:
             # Enqueue and worker shutdown must agree under the same lock, or an
             # item arriving just as this thread exits can remain stranded.
             with _WORKER_LOCK:
-                if not _QUEUE.empty():
+                if not _QUEUE.empty() and not _STOP_EVENT.is_set():
                     continue
+                _WORKER_THREAD = None
+                return
+        if media_id is None:
+            _QUEUE.task_done()
+            with _WORKER_LOCK:
                 _WORKER_THREAD = None
                 return
         try:
@@ -100,7 +127,8 @@ def _run() -> None:
             # running must be allowed to schedule one additional pass.
             with _QUEUE_LOCK:
                 _QUEUED_IDS.discard(media_id)
-            _process_one(media_id)
+            if not _STOP_EVENT.is_set():
+                _process_one(media_id)
         except Exception as exc:
             _mark_processing_error(media_id, exc)
             logger.exception("[dedup] worker error processing media %s: %s", media_id, exc)
@@ -124,7 +152,7 @@ def _mark_processing_error(media_id: int, exc: Exception) -> None:
         db.close()
 
 
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def _process_one(media_id: int, *, allowed_media_ids: Optional[List[int]] = None) -> None:
     db = database.SessionLocal()
     try:

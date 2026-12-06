@@ -8,6 +8,7 @@ import uuid
 from .. import database, metadata_enrichment, models
 from ..dedup import worker as dedup_worker
 from ..services.storage_guard import ensure_folder_scannable
+from ..services.media_operation_guard import project_mutation
 from .audio import (
     count_audio_tracks,
     get_work_cover_path,
@@ -82,7 +83,7 @@ def scan_folder(folder_id: int, reservation: object | None = None) -> bool:
     db = None
     folder = None
     try:
-        with __import__("app.services.media_operation_guard",fromlist=["project_mutation"]).project_mutation():
+        with project_mutation():
             db = database.SessionLocal()
             folder = db.query(models.Folder).filter(models.Folder.id == folder_id).first()
             if not folder:

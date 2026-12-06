@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from .. import metadata_enrichment, models, scanner
 from ..database import SQLALCHEMY_DATABASE_URL, get_db
 from ..services import backup, external_metadata_backfill, storage_guard
+from ..services.media_operation_guard import guarded_mutation
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +113,7 @@ def backfill_missing_video_metadata(db: Session, limit: int = 500) -> Dict[str, 
 
 
 @router.post("/backfill-video-metadata")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def run_video_metadata_backfill(limit: int = 500, db: Session = Depends(get_db)) -> Dict[str, int]:
     return backfill_missing_video_metadata(db, limit=limit)
 
@@ -123,7 +124,7 @@ def get_metadata_stats(db: Session = Depends(get_db)) -> Dict[str, int]:
 
 
 @router.post("/backfill-metadata")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def run_metadata_backfill(
     limit: int = 5000,
     force: bool = False,
@@ -141,7 +142,7 @@ def run_metadata_backfill(
 
 
 @router.post("/backfill-external-metadata")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def start_external_metadata_backfill(
     background_tasks: BackgroundTasks,
     limit: int = 100,
@@ -169,7 +170,7 @@ def get_external_metadata_backfill_status(job_id: str) -> Dict[str, Any]:
 
 
 @router.post("/backfill-external-metadata/{job_id}/cancel")
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def cancel_external_metadata_backfill(job_id: str) -> Dict[str, Any]:
     job = external_metadata_backfill.cancel_external_metadata_backfill_job(job_id)
     if not job:

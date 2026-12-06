@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from ... import metadata_enrichment, models, scanner
 from ..media_discard import ensure_external_download_allowed, external_discarded_ids
 from ..thumbnails import THUMBNAIL_DIR
+from ..media_operation_guard import guarded_mutation
 from .covers import (
     ensure_asmr_cover_file,
     ensure_external_cover_cache,
@@ -65,7 +66,7 @@ def ensure_external_audio_library(source: models.ExternalFavoriteSource, downloa
     return folder
 
 
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def upsert_external_downloaded_audio_media(
     item: models.ExternalFavoriteItem,
     source: models.ExternalFavoriteSource,
@@ -201,7 +202,7 @@ def find_local_media_for_external_items(
     return resolved
 
 
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def find_local_media_for_external_item(item: models.ExternalFavoriteItem, db: Session) -> Optional[models.Media]:
     if item.id in external_discarded_ids([item], db):
         return None
@@ -324,7 +325,7 @@ def serialize_external_favorite_items(
     ]
 
 
-@__import__("app.services.media_operation_guard",fromlist=["guarded_mutation"]).guarded_mutation
+@guarded_mutation
 def upsert_external_downloaded_media(
     item: models.ExternalFavoriteItem,
     source: models.ExternalFavoriteSource,

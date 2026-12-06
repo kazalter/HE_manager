@@ -25,22 +25,93 @@ import logging
 import math
 import random
 import re
-from collections import Counter
+import threading
+from collections import Counter, OrderedDict
 from typing import Iterable, Optional
 
 from sqlalchemy import func, or_
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, defer, selectinload
 
 from . import manga_search, manga_vector, metadata_enrichment, models, zh_conv
 
 log = logging.getLogger(__name__)
 
-HIDDEN_DUPLICATE_STATUSES = {"dedup_excluded"}
+HIDDEN_DUPLICATE_STATUSES = set(models.HIDDEN_DUP_STATUSES)
 
 VECTOR_POOL = 60
 VECTOR_MIN_SIMILARITY = 0.30
 VECTOR_GAP_OVER_P90 = 0.10
 VECTOR_MIN_MAX_OVER_P90 = 0.05
+
+
+_CORPUS_CACHE_LOCK = threading.Lock()
+_CORPUS_CACHE: "OrderedDict[tuple, tuple[dict[int, dict[str, list[str]]], dict[str, float]]]" = OrderedDict()
+_CORPUS_CACHE_MAX = 4
+
+
+def clear_corpus_cache() -> None:
+    """Invalidate cached manga tokenization + IDF snapshots."""
+    with _CORPUS_CACHE_LOCK:
+        _CORPUS_CACHE.clear()
+
+
+def _corpus_fingerprint(candidates: list[models.Media]) -> tuple:
+    return tuple(
+        (
+            m.id,
+            m.title,
+            m.artist,
+            tuple(sorted((t.namespace or "", t.name or "") for t in (m.tags or ()))),
+            m.metadata_profile.updated_at if m.metadata_profile else None,
+            m.ai_profile.updated_at if m.ai_profile else None,
+        )
+        for m in candidates
+    )
+
+
+def _get_field_tokens_and_idf(
+    candidates: list[models.Media],
+) -> tuple[dict[int, dict[str, list[str]]], dict[str, float]]:
+    key = _corpus_fingerprint(candidates)
+    with _CORPUS_CACHE_LOCK:
+        cached = _CORPUS_CACHE.get(key)
+        if cached is not None:
+            _CORPUS_CACHE.move_to_end(key)
+            return cached
+    field_tokens_by_id = {m.id: manga_search.build_field_tokens(m) for m in candidates}
+    idf = manga_search.compute_idf(field_tokens_by_id)
+    with _CORPUS_CACHE_LOCK:
+        _CORPUS_CACHE[key] = (field_tokens_by_id, idf)
+        _CORPUS_CACHE.move_to_end(key)
+        while len(_CORPUS_CACHE) > _CORPUS_CACHE_MAX:
+            _CORPUS_CACHE.popitem(last=False)
+    return field_tokens_by_id, idf
+
+
+def _load_embeddings_bulk(db: Optional[Session], candidates: list[models.Media], media_ids: set[int]) -> list[tuple[int, object]]:
+    """Fetch dense embedding vectors in bulk (avoiding per-row lazy loads when deferred)."""
+    if not media_ids:
+        return []
+    if db is not None:
+        id_list = sorted(media_ids)
+        pairs: list[tuple[int, object]] = []
+        for i in range(0, len(id_list), 500):
+            chunk = id_list[i:i + 500]
+            rows = (
+                db.query(models.MangaAIProfile.media_id, models.MangaAIProfile.embedding)
+                .filter(
+                    models.MangaAIProfile.media_id.in_(chunk),
+                    models.MangaAIProfile.embedding.isnot(None),
+                )
+                .all()
+            )
+            for mid, blob in rows:
+                vec = manga_vector.deserialize_vec(blob)
+                if vec is not None:
+                    pairs.append((mid, vec))
+        return pairs
+    profiles = [m.ai_profile for m in candidates if m.ai_profile and m.id in media_ids]
+    return manga_vector.load_candidate_vectors(profiles)
 
 
 def visible_manga(db: Session) -> list[models.Media]:
@@ -49,7 +120,7 @@ def visible_manga(db: Session) -> list[models.Media]:
         db.query(models.Media)
         .options(
             selectinload(models.Media.tags),
-            selectinload(models.Media.ai_profile),
+            selectinload(models.Media.ai_profile).defer(models.MangaAIProfile.embedding),
             selectinload(models.Media.metadata_profile),
         )
         .filter(
@@ -137,6 +208,8 @@ def by_style(
     candidates: list[models.Media],
     query_terms: Iterable[str],
     avoid_tokens: list[str],
+    *,
+    db: Optional[Session] = None,
 ) -> tuple[list[tuple[int, float]], list[tuple[int, float]], dict[int, list[str]]]:
     """Hybrid BM25 + dense vector retrieval for theme / vibe queries."""
     tokens: list[str] = []
@@ -156,9 +229,8 @@ def by_style(
     if not positive_tokens:
         return [], [], {}
 
-    # Build field tokens + IDF over the candidate set
-    field_tokens_by_id = {m.id: manga_search.build_field_tokens(m) for m in candidates}
-    idf = manga_search.compute_idf(field_tokens_by_id)
+    # Reuse cached field tokens + IDF over the candidate set when unchanged
+    field_tokens_by_id, idf = _get_field_tokens_and_idf(candidates)
 
     # BM25 pass (with avoid filter)
     bm25_scored: list[tuple[int, float]] = []
@@ -184,7 +256,7 @@ def by_style(
             if manga_search.avoid_hit(field_tokens_by_id[m.id], avoid_tokens)
         }
         surviving_ids -= avoided_ids
-    vec_ranks = _vector_pass(candidates, positive_tokens, surviving_ids)
+    vec_ranks = _vector_pass(candidates, positive_tokens, surviving_ids, db=db)
 
     return bm25_scored, vec_ranks, matched_tags
 
@@ -193,6 +265,8 @@ def _vector_pass(
     candidates: list[models.Media],
     positive_tokens: list[str],
     surviving_ids: set[int],
+    *,
+    db: Optional[Session] = None,
 ) -> list[tuple[int, float]]:
     """Dense embedding retrieval with adaptive threshold."""
     try:
@@ -202,9 +276,7 @@ def _vector_pass(
         if query_vec is None:
             return []
 
-        profiles = [m.ai_profile for m in candidates
-                    if m.ai_profile and m.id in surviving_ids]
-        pairs = manga_vector.load_candidate_vectors(profiles)
+        pairs = _load_embeddings_bulk(db, candidates, surviving_ids)
         if not pairs:
             return []
 
@@ -408,11 +480,12 @@ def similar_to(
     ref_text = text_sets[referenced.id]
 
     vec_sims: dict[int, float] = {}
-    if referenced.ai_profile and referenced.ai_profile.embedding:
-        target_vec = manga_vector.deserialize_vec(referenced.ai_profile.embedding)
+    if referenced.ai_profile is not None:
+        all_vec_ids = {referenced.id} | {m.id for m in pool if m.ai_profile is not None}
+        loaded_vecs = dict(_load_embeddings_bulk(db, [referenced] + pool, all_vec_ids))
+        target_vec = loaded_vecs.get(referenced.id)
         if target_vec is not None:
-            profiles = [m.ai_profile for m in pool if m.ai_profile and m.ai_profile.embedding]
-            pairs = manga_vector.load_candidate_vectors(profiles)
+            pairs = [(mid, vec) for mid, vec in loaded_vecs.items() if mid != referenced.id]
             if pairs:
                 for mid, vsim in manga_vector.rank_by_query(target_vec, pairs, top_k=len(pairs)):
                     if vsim >= 0.40:

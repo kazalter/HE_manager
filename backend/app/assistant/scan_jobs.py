@@ -186,6 +186,15 @@ def enqueue_scan_job(job_id, folder_id, reservation):
         _POOL.submit(run_scan_job, job_id, folder_id, reservation)
 
 
+def shutdown_pool(wait: bool = False) -> None:
+    global _POOL
+    with _POOL_LOCK:
+        pool = _POOL
+        _POOL = None
+    if pool is not None:
+        pool.shutdown(wait=wait, cancel_futures=True)
+
+
 def get_owned_scan_job(db, user_id, job_id):
     if not job_id.startswith("assistant-scan-"):
         raise HTTPException(404, "assistant_not_found")

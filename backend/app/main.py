@@ -99,6 +99,14 @@ async def lifespan(app: FastAPI):
     finally:
         await assistant_routes.sessions.stop_background()
         auto_sync_routes.stop_scheduler()
+        dedup_worker.stop(timeout=2.0)
+        assistant_routes.scan_jobs.shutdown_pool(wait=False)
+        from .assistant.operation_jobs import shutdown_pool as shutdown_operation_pool
+        shutdown_operation_pool(wait=False)
+        from .services import bd2_runtime
+        bd2_runtime._bd2_terminate_active_process()
+        from .services.assistant_runtime_logs import flush_events
+        flush_events(timeout=2.0)
 
 _docs_enabled = os.getenv("HE_ENABLE_DOCS", "").lower() in {"1", "true", "yes", "on"}
 app = FastAPI(

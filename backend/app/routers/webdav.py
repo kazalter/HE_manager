@@ -27,7 +27,7 @@ router = APIRouter(tags=["webdav"])
 DAV_NS = "DAV:"
 ET.register_namespace("D", DAV_NS)
 
-HIDDEN_DUP_STATUSES = ("dedup_excluded",)
+HIDDEN_DUP_STATUSES = models.HIDDEN_DUP_STATUSES
 _COLLECTIONS: dict[str, Optional[str]] = {
     "Videos": "video",
     "Manga": "manga",
