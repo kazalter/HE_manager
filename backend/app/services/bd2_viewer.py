@@ -173,6 +173,11 @@ def _release_models(root: str, aliases: dict) -> tuple[dict, list]:
             model = _preview_model(root, f"release:{kind}:{owner}", directory, meta.get("skeleton"), meta.get("atlas"), runtime)
             if not model:
                 continue
+            aliases_map = meta.get("animationAliases")
+            if isinstance(aliases_map, dict):
+                model["animation_aliases"] = {
+                    key: name for key, name in aliases_map.items() if isinstance(name, str) and name
+                }
             timeline = f"{directory}/timeline.json"
             if kind == "cutscene" and meta.get("timeline") == "timeline.json" and preview_file(root, timeline):
                 model["timeline_url"] = _preview_url(timeline)

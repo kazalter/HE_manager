@@ -60,6 +60,8 @@ class Phase1HardeningTest(unittest.TestCase):
             # /bd2/spine/download/status is no longer unauthenticated.
             bd2_unauth = client.get("/bd2/spine/download/status")
             self.assertEqual(bd2_unauth.status_code, 401)
+            viewer_import_unauth = client.post("/bd2/spine/download/viewer")
+            self.assertEqual(viewer_import_unauth.status_code, 401)
 
             # /api/ prefix is normalized in _admin_path.
             self.assertTrue(main._admin_path("PUT", "/api/ai/recommendations/config"))

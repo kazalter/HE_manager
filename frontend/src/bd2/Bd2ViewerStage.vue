@@ -78,7 +78,10 @@ const minZoom = computed(() => props.mode === 'guest' ? 0.35 : 0.75)
 const maxZoom = computed(() => props.mode === 'guest' ? 10 : 3)
 const markers = computed(() => showMarks.value && !adjustingView.value && !switching.value ? guestController.value?.markers.value ?? [] : [])
 const skillTime = computed(() => !manualClip.value && props.mode === 'cutscene' && (timeline.value?.duration ?? 0) > 0)
-const interactionAvailable = computed(() => props.mode === 'standing' && clips.value.includes('motion') && clips.value.includes('idle'))
+const standingIdle = computed(() => props.model?.animation_aliases?.idle ?? 'idle')
+const standingMotion = computed(() => props.model?.animation_aliases?.motion ?? 'motion')
+const interactionAvailable = computed(() => props.mode === 'standing'
+  && clips.value.includes(standingMotion.value) && clips.value.includes(standingIdle.value))
 const effectPattern = /(lighting|effect|glow|shine|spark|particle|flash|aura|blur|_light\b|\blight_)/i
 
 async function requestJson(url: string, signal: AbortSignal) {
@@ -330,7 +333,9 @@ watch([() => props.mode, () => props.model, () => props.guest, host, revision], 
         ? await requestJson(model.timeline_url, request.signal).catch(() => null)
         : null
       const next = await mount(model, request.signal)
-      if (props.mode === 'standing' && next.player.skeleton.data.findAnimation('idle')) next.player.setAnimation('idle', true)
+      if (props.mode === 'standing' && next.player.skeleton.data.findAnimation(standingIdle.value)) {
+        next.player.setAnimation(standingIdle.value, true)
+      }
       request.signal.throwIfAborted()
       useStage(next, model)
       if (props.mode === 'cutscene') {
@@ -469,7 +474,7 @@ function restart() {
   else if (props.mode === 'guest' && scene.value) {
     void changePose(scene.value.groups[0]!, undefined, true)
   } else {
-    const clip = manualClip.value || (clips.value.includes('idle') ? 'idle' : clips.value[0])
+    const clip = manualClip.value || (clips.value.includes(standingIdle.value) ? standingIdle.value : clips.value[0])
     if (clip) stage.player.setAnimation(clip, true)
   }
   setPlaying(true)
@@ -509,9 +514,9 @@ function toggleEffects() {
 function tapStanding() {
   if (!stage || !interactionAvailable.value || manualClip.value) return
   const state = stage.player.animationState
-  if (state.getCurrent(0)?.animation?.name === 'motion') return
-  state.setAnimation(0, 'motion', false)
-  state.addAnimation(0, 'idle', true, 0)
+  if (state.getCurrent(0)?.animation?.name === standingMotion.value) return
+  state.setAnimation(0, standingMotion.value, false)
+  state.addAnimation(0, standingIdle.value, true, 0)
   setPlaying(true)
 }
 

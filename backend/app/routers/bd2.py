@@ -14,6 +14,7 @@ from ..services.bd2_runtime import (
     _bd2_collect_spine_assets,
     _bd2_request_cancel,
     _bd2_run_download,
+    _bd2_run_viewer_import,
     _bd2_spine_dir,
     _bd2_status_snapshot,
     _bd2_try_reserve_download,
@@ -66,6 +67,20 @@ def bd2_download_cancel(_: models.User = Depends(auth.require_admin)):
     if not _bd2_request_cancel():
         raise HTTPException(status_code=409, detail="No download in progress")
     return {"status": "cancelling"}
+
+
+@router.post("/bd2/spine/download/viewer", status_code=202)
+def bd2_import_viewer(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    _: models.User = Depends(auth.require_admin),
+):
+    root = _bd2_asset_root(db)
+    catalog = {"characters": character_catalog(root, _list_spine(root))}
+    if not _bd2_try_reserve_download(root, source="viewer"):
+        raise HTTPException(status_code=409, detail="已有素材导入或同步正在进行")
+    background_tasks.add_task(_bd2_run_viewer_import, root, catalog)
+    return {"status": "started", "source": "viewer"}
 
 
 @router.get("/bd2/spine/{kind}/{asset_id}/{filename}")

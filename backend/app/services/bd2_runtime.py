@@ -1,14 +1,18 @@
 import json
+import logging
 import os
 import re
 import subprocess
 import threading
 import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from .. import models
+from .bd2_release import ImportCancelled, import_release
 
 # ============================================================================
 # The BD2 importer stores the asset checkout as Folder.scan_mode='bd2_asset'.
@@ -306,7 +310,7 @@ def _bd2_status_snapshot() -> dict[str, object]:
         return {k: v for k, v in _BD2_DOWNLOAD_STATE.items() if k != "proc"}
 
 
-def _bd2_try_reserve_download(target_dir: str) -> bool:
+def _bd2_try_reserve_download(target_dir: str, source: str = "base") -> bool:
     with _BD2_STATE_LOCK:
         if _BD2_DOWNLOAD_STATE.get("status") in {"checking", "cloning", "pulling"}:
             return False
@@ -315,9 +319,37 @@ def _bd2_try_reserve_download(target_dir: str) -> bool:
             "status": "checking",
             "step": "checking",
             "target": target_dir,
+            "source": source,
             "cancel_requested": False,
         })
         return True
+
+
+def _bd2_run_viewer_import(target_dir: str, catalog: dict) -> None:
+    def check_cancelled():
+        with _BD2_STATE_LOCK:
+            if _BD2_DOWNLOAD_STATE.get("cancel_requested"):
+                raise ImportCancelled()
+
+    def report(**fields):
+        with _BD2_STATE_LOCK:
+            _BD2_DOWNLOAD_STATE.update(fields)
+
+    try:
+        report(status="pulling", step="viewer_checking")
+        with TemporaryDirectory(prefix="he-bd2-viewer-") as cache:
+            outcome = import_release(
+                Path(target_dir), Path(cache), catalog=catalog, check_cancelled=check_cancelled,
+                report=report, excluded=_BD2_MALE_CHARACTERS,
+            )
+        if outcome["failed_models"] and not outcome["error"]:
+            outcome["error"] = "部分素材校验失败，可以重新导入。"
+        report(**outcome, status="error" if outcome["failed_models"] else "done", pct=100)
+    except ImportCancelled:
+        report(status="cancelled", step="cancelled")
+    except Exception as error:
+        logging.getLogger(__name__).exception("BD2 Viewer import failed")
+        report(status="error", step="error", error=f"图鉴素材导入失败：{error}")
 
 
 def _bd2_request_cancel() -> bool:

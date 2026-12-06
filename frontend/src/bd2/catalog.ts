@@ -4,6 +4,7 @@ export interface SpineSource {
   atlas_url: string
   runtime: '4.1' | '4.2'
   timeline_url?: string
+  animation_aliases?: Record<string, string>
 }
 
 export interface GuestSource {

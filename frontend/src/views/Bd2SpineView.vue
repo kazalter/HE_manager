@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import axios from 'axios'
 import { Check, ChevronRight, Download, Film, Heart, ListFilter, RefreshCw, Search, Settings2, UserRound, X } from 'lucide-vue-next'
 import { EmptyState, PageHeader, UiButton, UiSpinner, controlClass } from '../components/ui'
@@ -21,8 +21,27 @@ const loading = ref(true)
 const error = ref('')
 const root = ref('')
 const targetDir = ref(localStorage.getItem('he_manager_bd2_target_dir') || '')
-const download = ref({ status: 'idle', step: '', pct: 0, mb: 0, error: '' })
-const downloadBusy = computed(() => ['checking', 'cloning', 'pulling', 'cancelling'].includes(download.value.status))
+interface DownloadStatus {
+  status: string
+  source?: 'base' | 'viewer'
+  step?: string
+  pct?: number
+  mb?: number
+  error?: string
+  cancel_requested?: boolean
+  release_id?: string
+  files_total?: number
+  files_done?: number
+  new_costumes?: number
+  updated_costumes?: number
+  r18_models?: number
+  models_imported?: number
+}
+
+const download = ref<DownloadStatus>({ status: 'idle' })
+const activeStatuses = ['checking', 'cloning', 'pulling', 'cancelling']
+const downloadBusy = computed(() => activeStatuses.includes(download.value.status))
+const viewerImport = computed(() => download.value.source === 'viewer')
 const isAdmin = computed(() => Boolean(authState.user?.is_admin))
 const character = computed(() => characters.value.find(entry => entry.id === characterId.value))
 const costume = computed(() => character.value?.costumes.find(entry => entry.id === costumeId.value))
@@ -44,6 +63,7 @@ const visibleCharacters = computed(() => {
 })
 let request: AbortController | undefined
 let poll: ReturnType<typeof setTimeout> | undefined
+let downloadGeneration = 0
 let stopped = false
 
 function reconcileMode() {
@@ -96,26 +116,40 @@ function errorText(reason: unknown) {
     ? reason.response.data.detail : '与素材服务通信失败'
 }
 
-async function pollDownload() {
+async function pollDownload(generation: number) {
   try {
-    const { data } = await axios.get<typeof download.value>(API_BASE_URL + '/bd2/spine/download/status')
-    if (stopped) return
-    download.value = data
-    if (downloadBusy.value) poll = setTimeout(pollDownload, 2000)
-    else if (data.status === 'done') void loadCatalog()
+    const { data } = await axios.get<DownloadStatus>(API_BASE_URL + '/bd2/spine/download/status')
+    if (stopped || generation !== downloadGeneration) return
+    const wasBusy = downloadBusy.value
+    download.value = { ...data, status: data.cancel_requested && activeStatuses.includes(data.status) ? 'cancelling' : data.status }
+    if (downloadBusy.value) poll = setTimeout(() => void pollDownload(generation), 1500)
+    else if (wasBusy && (data.status === 'done' || data.models_imported)) void loadCatalog()
   } catch (reason) {
-    if (!stopped) download.value = { ...download.value, status: 'error', error: errorText(reason) }
+    if (!stopped && generation === downloadGeneration) {
+      download.value = { ...download.value, status: 'error', error: errorText(reason) }
+    }
   }
 }
 
-async function startDownload() {
-  if (!isAdmin.value || !targetDir.value.trim()) return
-  download.value = { status: 'checking', step: '', pct: 0, mb: 0, error: '' }
+async function startDownload(source: 'base' | 'viewer') {
+  const path = targetDir.value.trim()
+  if (!isAdmin.value || downloadBusy.value || (source === 'base' ? !path : !root.value)) return
+  const generation = ++downloadGeneration
+  clearTimeout(poll)
+  download.value = { status: 'checking', source, step: source === 'viewer' ? 'viewer_checking' : 'checking' }
   try {
-    await axios.post(API_BASE_URL + '/bd2/spine/download', { target_dir: targetDir.value.trim() })
-    localStorage.setItem('he_manager_bd2_target_dir', targetDir.value.trim())
-    if (!stopped) void pollDownload()
+    if (source === 'viewer') await axios.post(API_BASE_URL + '/bd2/spine/download/viewer')
+    else {
+      await axios.post(API_BASE_URL + '/bd2/spine/download', { target_dir: path })
+      localStorage.setItem('he_manager_bd2_target_dir', path)
+    }
+    if (!stopped) void pollDownload(generation)
   } catch (reason) {
+    if (stopped || generation !== downloadGeneration) return
+    if (axios.isAxiosError(reason) && reason.response?.status === 409) {
+      void pollDownload(generation)
+      return
+    }
     download.value = { ...download.value, status: 'error', error: errorText(reason) }
   }
 }
@@ -138,7 +172,17 @@ const steps: Record<string, string> = {
   sparse_checkout: '正在筛选素材',
   checking_out: '正在写入素材',
   checking_out_all: '正在写入素材',
+  viewer_checking: '正在检查图鉴发布版本',
+  viewer_planning: '正在匹配皮肤和 R18 变体',
+  viewer_downloading: '正在下载并校验素材',
+  viewer_publishing: '正在更新皮肤列表',
 }
+
+watch(isAdmin, admin => {
+  const generation = ++downloadGeneration
+  clearTimeout(poll)
+  if (admin) void pollDownload(generation)
+}, { immediate: true })
 
 onMounted(loadCatalog)
 onBeforeUnmount(() => {
@@ -155,6 +199,9 @@ onBeforeUnmount(() => {
         <UiButton variant="ghost" size="sm" :disabled="loading" @click="loadCatalog">
           <template #icon><RefreshCw :size="16" /></template>刷新
         </UiButton>
+        <UiButton v-if="isAdmin" variant="primary" size="sm" :disabled="!root || downloadBusy" @click="startDownload('viewer')">
+          <template #icon><Download :size="16" /></template>导入新皮肤
+        </UiButton>
         <UiButton v-if="isAdmin" variant="secondary" size="sm" :aria-expanded="assetsOpen" aria-controls="bd2-assets" @click="assetsOpen = !assetsOpen">
           <template #icon><Settings2 :size="16" /></template>素材管理
         </UiButton>
@@ -167,17 +214,26 @@ onBeforeUnmount(() => {
           <label class="block text-meta text-muted" for="bd2-download-path">基础 Spine 素材目录</label>
           <div class="flex flex-wrap gap-2">
             <input id="bd2-download-path" v-model="targetDir" type="text" :class="[controlClass('sm'), 'min-w-40 flex-1']" :disabled="downloadBusy" :placeholder="root || '输入服务器目录'" spellcheck="false" />
-            <UiButton v-if="downloadBusy" variant="secondary" :disabled="download.status === 'cancelling'" @click="cancelDownload">取消下载</UiButton>
-            <UiButton v-else variant="secondary" :disabled="!targetDir.trim()" @click="startDownload">
+            <UiButton variant="secondary" :disabled="downloadBusy || !targetDir.trim()" @click="startDownload('base')">
               <template #icon><Download :size="15" /></template>同步基础素材
             </UiButton>
           </div>
-          <div v-if="downloadBusy" class="text-caption text-muted" role="status">
-            {{ download.status === 'cancelling' ? '正在取消' : steps[download.step] || '正在准备' }}
+        </section>
+        <section v-if="isAdmin && download.status !== 'idle'" class="space-y-2 rounded-xl border border-line bg-surface px-4 py-3" aria-label="素材导入状态">
+          <div v-if="downloadBusy" class="flex flex-wrap items-center justify-between gap-2" role="status">
+            <span class="text-caption text-muted">{{ download.status === 'cancelling' ? '正在取消' : steps[download.step || ''] || '正在准备' }}
+            <template v-if="download.files_total"> · {{ download.files_done || 0 }}/{{ download.files_total }} 个文件</template>
             {{ Number(download.mb || 0).toFixed(1) }} MB
+            </span>
+            <UiButton variant="secondary" size="sm" :disabled="download.status === 'cancelling'" @click="cancelDownload">取消</UiButton>
             <progress :value="download.pct || 0" max="100" aria-label="同步进度" class="block h-1.5 w-full" />
           </div>
+          <p v-else-if="viewerImport && (download.status === 'done' || download.models_imported)" class="text-caption text-success" role="status">
+            <template v-if="download.models_imported">新增 {{ download.new_costumes || 0 }} 套，更新 {{ download.updated_costumes || 0 }} 套，其中 {{ download.r18_models || 0 }} 项为 R18 资源</template>
+            <template v-else>素材库已是最新，无需导入</template>
+          </p>
           <p v-else-if="download.status === 'done'" class="text-caption text-success" role="status">基础素材已同步</p>
+          <p v-else-if="download.status === 'cancelled'" class="text-caption text-muted" role="status">素材导入已取消</p>
           <p v-if="download.error" class="break-words text-caption text-danger" role="alert">{{ download.error }}</p>
         </section>
 
