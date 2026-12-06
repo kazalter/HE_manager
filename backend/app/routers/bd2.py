@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from .. import auth, models
 from ..database import get_db
+from ..services.bd2_viewer import character_catalog, preview_file
 from ..services.bd2_runtime import (
     _bd2_asset_root,
     _bd2_atlas_with_spine41_aliases,
@@ -21,16 +22,33 @@ from ..services.bd2_runtime import (
 router = APIRouter()
 
 
-@router.get("/bd2/spine")
-def list_bd2_spine_assets(db: Session = Depends(get_db)):
-    root = _bd2_asset_root(db)
+def _list_spine(root: str) -> list[dict]:
     char_info, spine_to_char = _bd2_char_info(root)
-    assets = [
+    return [
         *_bd2_collect_spine_assets(root, char_info, spine_to_char, kind="char", folder="char"),
         *_bd2_collect_spine_assets(root, char_info, spine_to_char, kind="cutscene", folder="cutscenes"),
         *_bd2_collect_spine_assets(root, char_info, spine_to_char, kind="illust", folder="illust"),
     ]
-    return {"root": root, "assets": assets}
+
+
+@router.get("/bd2/spine")
+def list_bd2_spine_assets(db: Session = Depends(get_db)):
+    root = _bd2_asset_root(db)
+    return {"root": root, "assets": _list_spine(root)}
+
+
+@router.get("/bd2/spine/viewer")
+def list_bd2_characters(db: Session = Depends(get_db)):
+    root = _bd2_asset_root(db)
+    return {"root": root, "characters": character_catalog(root, _list_spine(root))}
+
+
+@router.get("/bd2/spine/preview/{filename:path}")
+def get_bd2_preview(filename: str, db: Session = Depends(get_db)):
+    target = preview_file(_bd2_asset_root(db), filename)
+    if not target:
+        raise HTTPException(status_code=404, detail="Preview file not found")
+    return FileResponse(target, headers={"Cache-Control": "private, max-age=300"})
 
 
 @router.get("/bd2/spine/download/status")

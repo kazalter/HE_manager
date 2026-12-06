@@ -1,0 +1,530 @@
+import { computed, ref, shallowRef } from 'vue'
+import { findBone, type Bone, type Player, type Point, type Stage } from './spineStage'
+
+type Coordinates = [number, number]
+interface Range { x: number; y: number }
+interface Region { bone: string; corners: Coordinates[] }
+
+export interface GuestGroup {
+  id: number
+  animation: string
+  skeleton?: string | null
+  switchAnimation?: string
+  keepTool?: boolean
+  tools: { id: number; skin: string }[]
+  gauge?: {
+    IsOn: boolean
+    StartScore: number
+    MinMaxScore: Range
+    AutoDecreaseScoreMinMaxLimit?: Range
+    AutoDecreaseScorePerSecond?: number
+    MotionNameByScoreList?: {
+      Score: number
+      MixAnimationName: string
+      IsCanPlayWhenIncreaseScore?: boolean
+      IsCanPlayWhenDecreaseScore?: boolean
+    }[]
+  }
+}
+
+interface GuestPoint extends Region {
+  key: string
+  group: number
+  tool: number
+  drag?: boolean
+  radius?: number
+  sourceActionType?: number
+  animations?: string[]
+  motions?: string[]
+  collider?: Coordinates[]
+  destinations?: (Region | null)[]
+  zone?: Region | null
+  clickMax?: number
+  clickReset?: number
+  random?: boolean
+  nextGroup?: number
+  resetOnRelease?: boolean
+  hold?: { mode: number; time: number; loop?: string[]; success?: string[]; fail?: string[] }
+  hidden?: { points?: string[]; duration?: number; exclusive?: boolean; reset?: boolean; closeParent?: boolean }
+  gauge?: {
+    IsOn: boolean
+    InteractableMinMaxRange: Range
+    Scores?: number[]
+    LongPressSuccessScore?: number
+    LongPressFailScore?: number
+  }
+}
+
+export interface GuestScene {
+  skeleton: string
+  groups: GuestGroup[]
+  points: GuestPoint[]
+}
+
+export interface Marker extends Point {
+  key: string
+  action: '点按' | '拖动' | '长按'
+  active: boolean
+  progress: number
+}
+
+interface Gesture {
+  point: GuestPoint
+  id: number
+  start: Point
+  began: number
+  moved: boolean
+  complete: boolean
+  destination: number
+  loopStarted: boolean
+  dragPosition?: Point
+  dragOffset?: Point
+}
+
+const moveThreshold = 7
+const hasRegion = (corners: Coordinates[] | undefined) =>
+  Array.isArray(corners) && corners.length >= 3 && corners.every(pair =>
+    Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite))
+
+export function readGuestScene(value: unknown, expectedId: string, poseIds: string[]): GuestScene {
+  const document = value as { schemaVersion?: number; sceneId?: string; scene?: GuestScene } | null
+  const scene = document?.scene
+  if (document?.schemaVersion !== 1 || document.sceneId !== expectedId || !scene
+    || typeof scene.skeleton !== 'string' || !Array.isArray(scene.groups) || !scene.groups.length
+    || !Array.isArray(scene.points) || scene.groups.some(group =>
+      !group || !Number.isInteger(group.id) || typeof group.animation !== 'string'
+      || !poseIds.includes(group.skeleton || scene.skeleton) || !Array.isArray(group.tools),
+    )) {
+    throw new Error('场景配置与已安装的姿势素材不匹配')
+  }
+  return {
+    ...scene,
+    points: scene.points.filter(point => point && typeof point.key === 'string'
+      && typeof point.bone === 'string' && hasRegion(point.corners)),
+  }
+}
+
+function inside(polygon: Coordinates[], pt: Point) {
+  let hit = false
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [x1, y1] = polygon[i]!
+    const [x2, y2] = polygon[j]!
+    if ((y1 > pt.y) !== (y2 > pt.y) && pt.x < (x2 - x1) * (pt.y - y1) / (y2 - y1) + x1) hit = !hit
+  }
+  return hit
+}
+
+function center(point: Region): Point {
+  const sum = point.corners.reduce((pos, [x, y]) => ({ x: pos.x + x, y: pos.y + y }), { x: 0, y: 0 })
+  return { x: sum.x / point.corners.length, y: sum.y / point.corners.length }
+}
+
+function polygonsOverlap(first: Point[], second: Point[]) {
+  for (const polygon of [first, second]) {
+    for (let i = 0; i < polygon.length; i++) {
+      const a = polygon[i]!, b = polygon[(i + 1) % polygon.length]!
+      const project = ({ x, y }: Point) => x * (a.y - b.y) + y * (b.x - a.x)
+      const one = first.map(project), two = second.map(project)
+      if (Math.max(...one) < Math.min(...two) || Math.max(...two) < Math.min(...one)) return false
+    }
+  }
+  return true
+}
+
+export function guestInteractions(
+  scene: GuestScene,
+  stage: () => Stage | null,
+  changeGroup: (group: GuestGroup, motion?: string) => void,
+) {
+  const group = shallowRef<GuestGroup | null>(null)
+  const tool = ref(0)
+  const score = ref(0)
+  const gauge = computed(() => group.value?.gauge?.IsOn ? group.value.gauge.MinMaxScore : null)
+  const markers = shallowRef<Marker[]>([])
+  const targets = shallowRef<{ index: number; active: boolean; points: string }[]>([])
+  const revealed = new Map<string, number>()
+  const hiddenKeys = new Set(scene.points.flatMap(point => point.hidden?.points ?? []))
+  const clicks = new Map<string, { count: number; time: number }>()
+  const retainedPositions = new Map<string, Point>()
+  let gesture: Gesture | undefined
+  let clock = 0
+  let drawn = -1
+  let lastClick = ''
+  const unscaledRadii = scene.points.every(point => (point.radius ?? 0) < 90)
+
+  const player = () => stage()?.player
+  const targetBone = (point: Region) => findBone(player(), point.bone)
+  const currentPoints = () => {
+    const exclusive = scene.points.find(point => point.hidden?.exclusive
+      && point.hidden.points?.some(key => revealed.has(key)))
+    return scene.points.filter(point =>
+      point.group === group.value?.id && (point.tool ?? 0) === tool.value
+      && (!hiddenKeys.has(point.key) || revealed.has(point.key))
+      && (!exclusive || exclusive.hidden?.points?.includes(point.key))
+      && (!point.gauge?.IsOn || inRange(Math.round(score.value), point.gauge.InteractableMinMaxRange))
+      && targetBone(point)?.active,
+    )
+  }
+  const selectSkin = () => {
+    const skeleton = player()?.skeleton
+    if (!skeleton) return
+    const skin = group.value?.tools.find(current => current.id === tool.value)?.skin
+    skeleton.setSkin(skin ? skeleton.data.findSkin(skin) : skeleton.data.defaultSkin)
+    skeleton.setSlotsToSetupPose()
+  }
+
+  function play(name: string | undefined, track = 1, loop = false) {
+    const state = player()?.animationState
+    if (!name || !state || !player()?.skeleton.data.findAnimation(name)) return 0
+    const entry = state.setAnimation(track, name, loop)
+    if (!loop) state.addEmptyAnimation(track, 0.08, 0)
+    return entry.animation?.duration ?? 0
+  }
+
+  function clearDragPose() {
+    const active = stage()
+    if (!active) return
+    const { skeleton, animationState } = active.player
+    skeleton.setToSetupPose()
+    animationState.apply(skeleton)
+    active.updateWorld()
+  }
+
+  function cancel() {
+    const current = gesture
+    gesture = undefined
+    const state = player()?.animationState
+    if (state?.getCurrent(2)) state.addEmptyAnimation(2, 0.06, 0)
+    if (current?.dragPosition) clearDragPose()
+  }
+
+  function clear() {
+    cancel()
+    markers.value = []
+    targets.value = []
+    drawn = -1
+    clicks.clear()
+    lastClick = ''
+    revealed.clear()
+    retainedPositions.clear()
+    player()?.animationState.clearTrack(1)
+    player()?.animationState.clearTrack(2)
+    clearDragPose()
+  }
+
+  function setGroup(next: GuestGroup, reset: boolean) {
+    clear()
+    group.value = next
+    score.value = next.gauge?.StartScore ?? 0
+    if (reset || !next.keepTool || !next.tools.some(item => item.id === tool.value)) {
+      tool.value = next.tools[0]?.id ?? 0
+    }
+    selectSkin()
+  }
+
+  function setTool(value: number) {
+    if (tool.value === value || !group.value?.tools.some(item => item.id === value)) return
+    clear()
+    tool.value = value
+    selectSkin()
+  }
+
+  function addScore(amount: number) {
+    const config = group.value?.gauge
+    if (!config?.IsOn || !amount || !Number.isFinite(amount)) return
+    const previous = Math.round(score.value)
+    score.value = Math.max(config.MinMaxScore.x, Math.min(config.MinMaxScore.y, score.value + amount))
+    const next = Math.round(score.value)
+    const motions = config.MotionNameByScoreList ?? []
+    const reaction = next > previous
+      ? [...motions].reverse().find(motion => motion.IsCanPlayWhenIncreaseScore && previous < motion.Score && motion.Score <= next)
+      : motions.find(motion => motion.IsCanPlayWhenDecreaseScore && next <= motion.Score && motion.Score < previous)
+    if (reaction) play(reaction.MixAnimationName)
+  }
+
+  function reveal(point: GuestPoint, duration: number) {
+    const until = clock + duration + (point.hidden?.duration ?? 0)
+    for (const key of point.hidden?.points ?? []) revealed.set(key, until)
+    if (point.hidden?.closeParent) {
+      for (const parent of scene.points.filter(candidate => candidate.hidden?.points?.includes(point.key))) {
+        for (const key of parent.hidden?.points ?? []) revealed.delete(key)
+      }
+    }
+  }
+
+  function follow(point: GuestPoint, destination: number) {
+    const motion = point.motions?.[destination]
+    const explicit = scene.groups.find(entry => entry.id === point.nextGroup)
+    const fallback = motion ? scene.groups[scene.groups.findIndex(entry => entry.id === point.group) + 1] : undefined
+    if (explicit || fallback) {
+      changeGroup((explicit ?? fallback)!, motion)
+    } else if (motion) {
+      play(motion)
+    }
+    return Boolean(explicit || fallback || motion)
+  }
+
+  function tap(point: GuestPoint) {
+    if (lastClick !== point.key) clicks.delete(lastClick)
+    lastClick = point.key
+    const prior = clicks.get(point.key)
+    const count = prior && clock - prior.time <= (point.clickReset ?? 1) ? prior.count : 0
+    clicks.set(point.key, { count: count + 1, time: clock })
+    const names = point.animations ?? []
+    const index = point.random ? Math.floor(Math.random() * names.length) : Math.min(count, names.length - 1)
+    const duration = play(names[index])
+    reveal(point, duration)
+    if (point.gauge?.IsOn) {
+      const scores = point.gauge.Scores ?? []
+      addScore(scores[Math.min(count, scores.length - 1)] ?? 0)
+    }
+    if (!point.hold?.mode && count + 1 >= (point.clickMax || 1)) follow(point, 0)
+  }
+
+  function finishHold(current: Gesture, success: boolean) {
+    if (current.complete) return
+    current.complete = true
+    const point = current.point
+    player()?.animationState.addEmptyAnimation(2, 0.08, 0)
+    const names = success ? point.hold?.success : point.hold?.fail
+    const destination = Math.max(current.destination, 0)
+    const duration = play(names?.[destination] ?? names?.[0])
+    reveal(point, duration)
+    if (point.gauge?.IsOn) addScore((success ? point.gauge.LongPressSuccessScore : point.gauge.LongPressFailScore) ?? 0)
+    if (success) follow(point, destination)
+  }
+
+  function begin(pointer: number, position: Point, markerKey?: string) {
+    if (gesture) return false
+    const active = stage()
+    if (!active) return false
+    const world = active.world(position.x, position.y)
+    const points = currentPoints()
+    const candidates = points.filter(point => {
+      const bone = targetBone(point)
+      return point.key === markerKey || (!markerKey && bone && inside(point.corners, bone.worldToLocal({ ...world })))
+    })
+    const nearest = candidates.reduce<GuestPoint | undefined>((best, point) => {
+      const distance = (entry: GuestPoint) => {
+        const pos = targetBone(entry)!.localToWorld(center(entry))
+        return Math.hypot(pos.x - world.x, pos.y - world.y)
+      }
+      return !best || distance(point) < distance(best) ? point : best
+    }, undefined)
+    if (!nearest) return false
+    gesture = { point: nearest, id: pointer, start: position, began: clock, moved: false, complete: false, destination: -1, loopStarted: false }
+    if (nearest.drag) {
+      const root = targetBone(nearest)?.localToWorld({ x: 0, y: 0 })
+      if (root) gesture.dragOffset = { x: root.x - world.x, y: root.y - world.y }
+    } else if (nearest.hold?.mode) {
+      play(nearest.animations?.[0])
+    }
+    return true
+  }
+
+  function move(pointer: number, position: Point) {
+    const current = gesture
+    if (!current || current.id !== pointer || current.complete) return
+    if (!current.moved && Math.hypot(position.x - current.start.x, position.y - current.start.y) < moveThreshold) return
+    const first = !current.moved
+    current.moved = true
+    if (!current.point.drag) return
+    const active = stage()
+    const bone = targetBone(current.point)
+    if (!active || !bone?.parent) return
+    if (first) {
+      current.began = clock
+      play(current.point.animations?.[0])
+    }
+    const world = active.world(position.x, position.y)
+    world.x += current.dragOffset?.x ?? 0
+    world.y += current.dragOffset?.y ?? 0
+    current.dragPosition = bone.parent.worldToLocal(constrain(current.point, bone, world))
+  }
+
+  function constrain(point: GuestPoint, bone: Bone, world: Point): Point {
+    const zone = point.zone
+    const zoneBone = zone && targetBone(zone)
+    if (zone && zoneBone && zone.corners.length === 4) {
+      const local = zoneBone.worldToLocal({ ...world })
+      const [a, c, , b] = zone.corners
+      if (a && b && c) {
+        const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - a[0], vy = c[1] - a[1]
+        const det = ux * vy - uy * vx
+        if (Math.abs(det) > 0.000001) {
+          const u = Math.max(0, Math.min(1, ((local.x - a[0]) * vy - (local.y - a[1]) * vx) / det))
+          const v = Math.max(0, Math.min(1, ((local.y - a[1]) * ux - (local.x - a[0]) * uy) / det))
+          return zoneBone.localToWorld({ x: a[0] + u * ux + v * vx, y: a[1] + u * uy + v * vy })
+        }
+      }
+    }
+    const origin = bone.parent!.localToWorld({ x: bone.data.x, y: bone.data.y })
+    const dx = world.x - origin.x, dy = world.y - origin.y, distance = Math.hypot(dx, dy)
+    const radius = (point.radius ?? 0) * (unscaledRadii || (point.sourceActionType !== undefined && (point.radius ?? 0) < 90) ? 90 : 1)
+    return radius > 0 && distance > radius
+      ? { x: origin.x + dx * radius / distance, y: origin.y + dy * radius / distance }
+      : world
+  }
+
+  function destination(current: Gesture) {
+    const bone = targetBone(current.point)
+    if (!bone || !current.dragPosition || !current.point.destinations?.length) return -1
+    const collider = current.point.collider
+    const source = hasRegion(collider) ? collider! : current.point.corners
+    const actual = source.map(([x, y]) => bone.localToWorld({ x, y }))
+    return current.point.destinations.findIndex(region => {
+      const target = region && targetBone(region)
+      return Boolean(region && target && hasRegion(region.corners)
+        && polygonsOverlap(actual, region.corners.map(([x, y]) => target.localToWorld({ x, y }))))
+    })
+  }
+
+  function applyDrag() {
+    const active = stage()
+    if (!active) return
+    for (const [name, position] of retainedPositions) {
+      const bone = active.player.skeleton.findBone(name)
+      if (bone) Object.assign(bone, position)
+    }
+    if (gesture?.dragPosition) {
+      const bone = targetBone(gesture.point)
+      if (bone) Object.assign(bone, gesture.dragPosition)
+    }
+    if (retainedPositions.size || gesture?.dragPosition) active.updateWorld()
+  }
+
+  function release(pointer: number) {
+    const current = gesture
+    if (!current || current.id !== pointer) return
+    const point = current.point
+    if (!current.complete) {
+      if (point.drag && current.moved && current.dragPosition) {
+        applyDrag()
+        const end = destination(current)
+        if (end !== current.destination) current.began = clock
+        current.destination = end
+        if (point.resetOnRelease === false) retainedPositions.set(point.bone, current.dragPosition)
+        if (point.hold?.mode && (current.destination >= 0 || !point.destinations?.length)) {
+          finishHold(current, clock - current.began >= point.hold.time)
+        } else if (current.destination >= 0 || !point.destinations?.length) {
+          if (!follow(point, Math.max(current.destination, 0))) play(point.animations?.[1])
+        } else {
+          play(point.animations?.[1])
+        }
+      } else if (!point.drag && !current.moved) {
+        if (point.hold?.mode) finishHold(current, clock - current.began >= point.hold.time)
+        else tap(point)
+      }
+    }
+    if (gesture === current) cancel()
+  }
+
+  function tick(delta: number) {
+    clock += Math.min(delta, 0.1)
+    for (const [key, until] of revealed) {
+      if (until > clock) continue
+      revealed.delete(key)
+      if (scene.points.some(point => point.hidden?.reset && point.hidden.points?.includes(key))) {
+        retainedPositions.clear()
+        clicks.clear()
+        clearDragPose()
+      }
+      if (gesture?.point.key === key) cancel()
+    }
+    const config = group.value?.gauge
+    if (config?.IsOn && config.AutoDecreaseScorePerSecond && inRange(score.value, config.AutoDecreaseScoreMinMaxLimit)) {
+      const limit = config.AutoDecreaseScoreMinMaxLimit!
+      const next = Math.max(limit.x, Math.min(limit.y, score.value + delta * config.AutoDecreaseScorePerSecond))
+      addScore(next - score.value)
+    }
+    applyDrag()
+    const current = gesture
+    if (!current || current.complete || !current.point.hold?.mode) return
+    if (current.point.drag) {
+      if (!current.dragPosition) return
+      const next = destination(current)
+      if (next !== current.destination) {
+        current.destination = next
+        current.began = clock
+        current.loopStarted = false
+        player()?.animationState.addEmptyAnimation(2, 0.06, 0)
+      }
+      if (current.point.destinations?.length && next < 0) return
+    } else if (current.moved) {
+      player()?.animationState.clearTrack(2)
+      return
+    }
+    if (!current.loopStarted && (!player()?.animationState.getCurrent(1)?.animation || player()?.animationState.getCurrent(1)?.isComplete())) {
+      const names = current.point.hold.loop
+      play(names?.[Math.max(current.destination, 0)] ?? names?.[0], 2, true)
+      current.loopStarted = true
+    }
+    if (current.point.hold.mode === 1 && clock - current.began >= current.point.hold.time) finishHold(current, true)
+  }
+
+  function draw(origin: DOMRect, now: number) {
+    const active = stage()
+    if (!active || now - drawn < 24) return
+    drawn = now
+    const current = gesture
+    if (current?.dragPosition) {
+      targets.value = (current.point.destinations ?? []).flatMap((region, index) => {
+        if (!region || !hasRegion(region.corners)) return []
+        const bone = targetBone(region)
+        if (!bone?.active) return []
+        const points = region.corners.map(([x, y]) => active.screen(bone.localToWorld({ x, y }), origin))
+        return [{
+          index,
+          active: current.destination === index,
+          points: points.map(point => `${point.x},${point.y}`).join(' '),
+        }]
+      })
+    } else if (targets.value.length) {
+      targets.value = []
+    }
+    markers.value = currentPoints().flatMap(point => {
+      const bone = targetBone(point)
+      if (!bone) return []
+      const pos = active.screen(bone.localToWorld(center(point)), origin)
+      if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || pos.x < 0 || pos.y < 0
+        || pos.x > origin.width || pos.y > origin.height) return []
+      const current = gesture?.point === point ? gesture : undefined
+      const progress = current && point.hold?.mode
+        ? (current.complete ? 1 : Math.min(1, (clock - current.began) / Math.max(point.hold.time, 0.01)))
+        : 0
+      return [{ ...pos, key: point.key, action: point.drag ? '拖动' : point.hold?.mode ? '长按' : '点按', active: Boolean(current), progress }]
+    })
+  }
+
+  function activate(key: string) {
+    const point = currentPoints().find(point => point.key === key)
+    if (!point || gesture) return
+    if (point.drag) {
+      const index = point.destinations?.findIndex(region => region && targetBone(region)) ?? -1
+      if (!follow(point, Math.max(index, 0))) play(point.animations?.[1] ?? point.animations?.[0])
+    } else if (point.hold?.mode) {
+      finishHold({ point, id: -1, start: { x: 0, y: 0 }, began: clock, moved: false, complete: false, destination: -1, loopStarted: false }, true)
+    } else {
+      tap(point)
+    }
+  }
+
+  return { group, tool, score, gauge, markers, targets, setGroup, setTool, clear, begin, move, release, cancel, tick, draw, activate }
+}
+
+function inRange(value: number, range: Range | undefined) {
+  return range && range.x <= value && value <= range.y
+}
+
+export function startGuestPose(player: Player, group: GuestGroup, useTransition: boolean) {
+  const state = player.animationState
+  if (!player.skeleton.data.findAnimation(group.animation)) throw new Error('这组素材缺少姿势动作')
+  const enter = useTransition ? group.switchAnimation : undefined
+  state.clearTracks()
+  player.skeleton.setToSetupPose()
+  player.setAnimation(group.animation, true)
+  if (enter && player.skeleton.data.findAnimation(enter)) {
+    state.setAnimation(0, enter, false)
+    state.addAnimation(0, group.animation, true, 0)
+  }
+}

@@ -1,0 +1,146 @@
+import { describe, expect, it, vi } from 'vitest'
+import { guestInteractions, readGuestScene, type GuestScene } from '../bd2/guestScene'
+import { sampleSkill, skillTimeline } from '../bd2/skillTimeline'
+import type { Player, Stage } from '../bd2/spineStage'
+
+function harness() {
+  const fixed = {
+    active: true, localToWorld: (point: { x: number; y: number }) => point,
+    worldToLocal: (point: { x: number; y: number }) => point,
+  }
+  const bone = {
+    ...fixed, parent: fixed, data: { x: 0, y: 0 }, x: 0, y: 0,
+    localToWorld: (point: { x: number; y: number }) => ({ x: point.x + bone.x, y: point.y + bone.y }),
+  }
+  const animations = ['idle1', 'idle2', 'tap', 'held', 'missed', 'drag', 'released', 'next', 'A_cut', 'B_cut']
+    .map(name => ({ name, duration: 1 }))
+  const state = {
+    setAnimation: vi.fn((_: number, name: string, __: boolean) => ({ animation: { name, duration: 1 }, trackTime: 0, timeScale: 1 })),
+    addEmptyAnimation: vi.fn(),
+    getCurrent: vi.fn(() => null),
+    clearTrack: vi.fn(),
+    apply: vi.fn(),
+  }
+  const stage = {
+    player: {
+      animationState: state,
+      skeleton: {
+        data: { animations, findAnimation: (name: string) => animations.find(animation => animation.name === name) },
+        findBone: (key: string) => key === 'moveable' ? bone : fixed,
+        setToSetupPose: () => { bone.x = 0; bone.y = 0 },
+        setSlotsToSetupPose: vi.fn(),
+        setSkin: vi.fn(),
+      },
+    },
+    world: (x: number, y: number) => ({ x, y }),
+    updateWorld: vi.fn(),
+  } as unknown as Stage
+  return { stage, state }
+}
+
+const box: [number, number][] = [[0, 0], [0, 8], [8, 8], [8, 0]]
+const scene: GuestScene = {
+  skeleton: 'pose',
+  groups: [{ id: 1, animation: 'idle1', tools: [] }, { id: 2, animation: 'idle2', tools: [] }],
+  points: [
+    { key: 'tap', group: 1, tool: 0, bone: 'fixed', corners: box, animations: ['tap'] },
+    { key: 'hold', group: 1, tool: 0, bone: 'fixed', corners: box, hold: { mode: 1, time: 0.2, success: ['held'], fail: ['missed'] } },
+    {
+      key: 'drag', group: 1, tool: 0, bone: 'moveable', corners: box, collider: box, drag: true, animations: ['drag', 'released'],
+      nextGroup: 2, motions: ['next'], destinations: [{ bone: 'fixed', corners: [[100, 0], [100, 8], [108, 8], [108, 0]] }],
+    },
+  ],
+}
+
+describe('BD2 guest pointer lifecycle', () => {
+  it('leaves a canceled tap and a moved tap uncommitted', () => {
+    const { stage, state } = harness()
+    const session = guestInteractions(scene, () => stage, vi.fn())
+    session.setGroup(scene.groups[0]!, true)
+
+    expect(session.begin(1, { x: 4, y: 4 }, 'tap')).toBe(true)
+    session.cancel()
+    session.release(1)
+    expect(state.setAnimation).not.toHaveBeenCalled()
+    session.begin(2, { x: 4, y: 4 }, 'tap')
+    session.move(2, { x: 40, y: 40 })
+    session.release(2)
+    expect(state.setAnimation).not.toHaveBeenCalled()
+
+    session.begin(3, { x: 4, y: 4 }, 'tap')
+    session.release(3)
+    expect(state.setAnimation).toHaveBeenCalledWith(1, 'tap', false)
+  })
+
+  it('commits a threshold hold once and drops a pending hold on reset', () => {
+    const { stage, state } = harness()
+    const session = guestInteractions(scene, () => stage, vi.fn())
+    session.setGroup(scene.groups[0]!, true)
+
+    session.begin(1, { x: 4, y: 4 }, 'hold')
+    session.tick(0.1)
+    session.tick(0.1)
+    session.tick(0.1)
+    session.release(1)
+    expect(state.setAnimation.mock.calls.filter(call => call[1] === 'held')).toHaveLength(1)
+
+    session.begin(2, { x: 4, y: 4 }, 'hold')
+    session.tick(0.1)
+    session.clear()
+    session.tick(0.1)
+    session.release(2)
+    expect(state.setAnimation.mock.calls.filter(call => call[1] === 'held' || call[1] === 'missed')).toHaveLength(1)
+  })
+
+  it('tests the moved collider at release before changing poses', () => {
+    const { stage } = harness()
+    const change = vi.fn()
+    const session = guestInteractions(scene, () => stage, change)
+    session.setGroup(scene.groups[0]!, true)
+
+    session.begin(1, { x: 4, y: 4 }, 'drag')
+    session.move(1, { x: 48, y: 0 })
+    session.release(1)
+    expect(change).not.toHaveBeenCalled()
+    session.begin(2, { x: 4, y: 4 }, 'drag')
+    session.move(2, { x: 100, y: 0 })
+    session.release(2)
+    expect(change).toHaveBeenCalledExactlyOnceWith(scene.groups[1], 'next')
+  })
+
+  it('rejects a configuration whose secondary pose is absent', () => {
+    expect(() => readGuestScene({
+      schemaVersion: 1, sceneId: 'scene', scene: { ...scene, groups: [scene.groups[0], { ...scene.groups[1], skeleton: 'second' }] },
+    }, 'scene', ['pose'])).toThrow('姿势素材')
+  })
+})
+
+describe('BD2 skill cut sequencing', () => {
+  it('uses the timeline offsets at a cut boundary even when seeking backwards', () => {
+    const { state, stage } = harness()
+    const player: Player = stage.player
+    const timeline = skillTimeline(player, {
+      duration: 2,
+      tracks: [{ trackIndex: 0, clips: [
+        { name: 'A_cut', start: 0, duration: 1, clipIn: 0.1, speed: 1, loop: false },
+        { name: 'B_cut', start: 1, duration: 1, clipIn: 0.2, speed: 2, loop: false },
+      ] }],
+    })
+    expect(timeline.matched).toBe(true)
+    sampleSkill(player, timeline, 1.25)
+    expect(state.setAnimation).toHaveBeenLastCalledWith(0, 'B_cut', false)
+    expect(state.setAnimation.mock.results.at(-1)?.value.trackTime).toBeCloseTo(0.7)
+    sampleSkill(player, timeline, 0.25)
+    expect(state.setAnimation).toHaveBeenLastCalledWith(0, 'A_cut', false)
+    expect(state.setAnimation.mock.results.at(-1)?.value.trackTime).toBeCloseTo(0.35)
+  })
+
+  it('uses only available cut clips when a timeline targets a different version', () => {
+    const { stage } = harness()
+    const timeline = skillTimeline(stage.player, { tracks: [{ trackIndex: 0, clips: [
+      { name: 'missing', start: 0, duration: 1, clipIn: 0, speed: 1, loop: false },
+    ] }] })
+    expect(timeline.matched).toBe(false)
+    expect(timeline.clips.map(clip => clip.name)).toEqual(['A_cut', 'B_cut'])
+  })
+})

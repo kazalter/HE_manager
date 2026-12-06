@@ -1,0 +1,677 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { Crosshair, Eye, EyeOff, Focus, Hand, Loader2, Maximize, Minus, MousePointer2, Pause, Play, Plus, RotateCcw, Timer } from 'lucide-vue-next'
+import { UiButton, controlClass } from '../components/ui'
+import '@esotericsoftware/spine-player/dist/spine-player.css'
+import type { Bd2Mode, GuestSource, SpineSource } from './catalog'
+import { guestInteractions, readGuestScene, startGuestPose, type GuestGroup, type GuestScene } from './guestScene'
+import { sampleSkill, skillTimeline, type SkillTimeline } from './skillTimeline'
+import { bd2Url, mountSpine, type Point, type Stage } from './spineStage'
+
+const props = defineProps<{
+  mode: Bd2Mode
+  model: SpineSource | null
+  guest: GuestSource | null
+  title: string
+}>()
+
+const shell = ref<HTMLElement | null>(null)
+const host = ref<HTMLElement | null>(null)
+const loading = ref(true)
+const switching = ref(false)
+const error = ref('')
+const controlsError = ref('')
+const playing = ref(true)
+const showMarks = ref(true)
+const hideEffects = ref(false)
+const zoom = ref(1)
+const clips = ref<string[]>([])
+const skins = ref<string[]>([])
+const selectedSkin = ref('')
+const displayedAnimation = ref('')
+const manualClip = ref('')
+const elapsed = ref(0)
+const timeline = shallowRef<SkillTimeline | null>(null)
+const scene = shallowRef<GuestScene | null>(null)
+const guestController = shallowRef<ReturnType<typeof guestInteractions> | null>(null)
+const ready = ref(false)
+const camera = { zoom: 1, x: 0, y: 0 }
+let stage: Stage | null = null
+let pose: SpineSource | null = null
+let poseRequest: AbortController | undefined
+let playbackTime = 0
+let publishedAt = 0
+let pointer: { id: number; origin: Point; last: Point; kind: 'guest' | 'pan' | 'tap'; moved: boolean } | undefined
+
+const group = computed(() => guestController.value?.group.value ?? null)
+const currentTool = computed(() => guestController.value?.tool.value ?? 0)
+const gauge = computed(() => guestController.value?.gauge.value ?? null)
+const score = computed(() => Math.round(guestController.value?.score.value ?? 0))
+const markers = computed(() => showMarks.value && !switching.value ? guestController.value?.markers.value ?? [] : [])
+const targets = computed(() => showMarks.value && !switching.value ? guestController.value?.targets.value ?? [] : [])
+const skillTime = computed(() => !manualClip.value && props.mode === 'cutscene' && (timeline.value?.duration ?? 0) > 0)
+const interactionAvailable = computed(() => props.mode === 'standing' && clips.value.includes('motion') && clips.value.includes('idle'))
+const effectPattern = /(lighting|effect|glow|shine|spark|particle|flash|aura|blur|_light\b|\blight_)/i
+
+async function requestJson(url: string, signal: AbortSignal) {
+  const response = await fetch(bd2Url(url), { signal })
+  if (!response.ok) throw new Error('预览配置读取失败')
+  return response.json() as Promise<unknown>
+}
+
+function explain(reason: unknown, fallback: string) {
+  return reason instanceof Error && reason.message ? reason.message : fallback
+}
+
+function clearPointer() {
+  const active = pointer
+  pointer = undefined
+  guestController.value?.cancel()
+  if (active && shell.value?.hasPointerCapture(active.id)) shell.value.releasePointerCapture(active.id)
+}
+
+function resetView() {
+  Object.assign(camera, { zoom: 1, x: 0, y: 0 })
+  zoom.value = 1
+}
+
+function adjustZoom(factor: number) {
+  zoom.value = Math.max(0.75, Math.min(3, camera.zoom * factor))
+  camera.zoom = zoom.value
+}
+
+function reloadPoseContent(next: Stage) {
+  const data = next.player.skeleton.data
+  clips.value = data.animations.map(animation => animation.name)
+  skins.value = data.skins.map(skin => skin.name)
+  selectedSkin.value = next.player.skeleton.skin?.name ?? data.defaultSkin?.name ?? ''
+  playing.value ? next.player.play() : next.player.pause()
+}
+
+function mount(source: SpineSource, signal: AbortSignal, animation?: string) {
+  const container = host.value
+  if (!container) throw new Error('预览区还未就绪')
+  return mountSpine(container, source, signal, {
+    camera,
+    frame(current, delta) {
+      if (stage !== current || props.mode !== 'cutscene' || manualClip.value || !timeline.value) return
+      const limit = timeline.value.duration
+      playbackTime = Math.min(limit, playbackTime + delta)
+      sampleSkill(current.player, timeline.value, playbackTime)
+      if (performance.now() - publishedAt >= 55 || playbackTime >= limit) {
+        elapsed.value = playbackTime
+        publishedAt = performance.now()
+      }
+      if (limit > 0 && playbackTime === limit && playing.value) {
+        // Apply the final sample before freezing the image.
+        current.player.animationState.apply(current.player.skeleton)
+        current.updateWorld()
+        setPlaying(false)
+      }
+    },
+    posed(current, delta) {
+      if (stage !== current) return
+      guestController.value?.tick(delta)
+      if (!hideEffects.value) return
+      for (const slot of current.player.skeleton.slots) {
+        const name = slot.attachment?.name
+        if (name && effectPattern.test(slot.data.name + ' ' + name)) {
+          // Both runtimes accept a null attachment although 4.1's declaration omits it.
+          Reflect.apply(slot.setAttachment, slot, [null])
+        }
+      }
+    },
+    draw(current) {
+      if (stage !== current) return
+      displayedAnimation.value = current.player.animationState.getCurrent(0)?.animation?.name ?? ''
+      if (shell.value && showMarks.value && !switching.value) {
+        guestController.value?.draw(shell.value.getBoundingClientRect(), performance.now())
+      }
+    },
+    error(current, reason) {
+      if (signal.aborted || stage !== current) return
+      error.value = explain(reason, 'Spine 素材加载失败')
+      ready.value = false
+    },
+  }, animation)
+}
+
+function useStage(next: Stage, source: SpineSource) {
+  const old = stage
+  stage = next
+  pose = source
+  reloadPoseContent(next)
+  next.show()
+  if (old !== next) old?.dispose()
+}
+
+function waitForMotion(name: string, current: Stage, signal: AbortSignal) {
+  const { player } = current
+  const animation = player.skeleton.data.findAnimation(name)
+  if (!animation || animation.duration <= 0) return Promise.resolve()
+  return new Promise<void>((resolve, reject) => {
+    const entry = player.animationState.setAnimation(0, animation.name, false)
+    const timeout = window.setTimeout(done, Math.max(animation.duration * 2200, 1800))
+    function clean() {
+      entry.listener = {}
+      clearTimeout(timeout)
+      signal.removeEventListener('abort', abort)
+    }
+    function done() { clean(); resolve() }
+    function abort() { clean(); reject(signal.reason) }
+    entry.listener = { complete: done }
+    signal.addEventListener('abort', abort, { once: true })
+  })
+}
+
+async function changePose(next: GuestGroup, motion?: string, reset = false) {
+  const item = props.guest
+  const config = scene.value
+  const controller = guestController.value
+  if (!item || !config || !controller) return
+  const model = item.poses[next.skeleton || config.skeleton]
+  if (!model) return
+  poseRequest?.abort()
+  const request = new AbortController()
+  poseRequest = request
+  switching.value = true
+  controlsError.value = ''
+  clearPointer()
+  controller.clear()
+  setPlaying(true)
+  let replacement: Stage | undefined
+  const previous = stage
+  try {
+    if (motion && previous) await waitForMotion(motion, previous, request.signal)
+    request.signal.throwIfAborted()
+    if (model !== pose || !previous) replacement = await mount(model, request.signal, next.animation)
+    const upcoming = replacement ?? previous
+    if (!upcoming) throw new Error('姿势素材未能加载')
+    startGuestPose(upcoming.player, next, !reset && Boolean(previous))
+    if (replacement) useStage(replacement, model)
+    controller.setGroup(next, reset)
+  } catch (reason) {
+    if (replacement && replacement !== stage) replacement.dispose()
+    if (request.signal.aborted) return
+    const oldGroup = controller.group.value
+    if (previous && oldGroup) startGuestPose(previous.player, oldGroup, false)
+    const message = explain(reason, '姿势素材未能加载')
+    if (stage) controlsError.value = message
+    else throw reason
+  } finally {
+    if (poseRequest === request) {
+      poseRequest = undefined
+      switching.value = false
+    }
+  }
+}
+
+function teardown() {
+  clearPointer()
+  guestController.value?.clear()
+  guestController.value = null
+  poseRequest?.abort()
+  poseRequest = undefined
+  stage?.dispose()
+  stage = null
+  pose = null
+  scene.value = null
+  ready.value = false
+}
+
+const revision = ref(0)
+watch([() => props.mode, () => props.model, () => props.guest, host, revision], async (_, __, cleanup) => {
+  if (!host.value) return
+  const request = new AbortController()
+  cleanup(() => { request.abort(); teardown() })
+  teardown()
+  resetView()
+  error.value = ''
+  controlsError.value = ''
+  displayedAnimation.value = ''
+  loading.value = true
+  switching.value = false
+  playing.value = true
+  manualClip.value = ''
+  playbackTime = 0
+  elapsed.value = 0
+  timeline.value = null
+  clips.value = []
+  skins.value = []
+  try {
+    if (props.mode === 'guest' && props.guest) {
+      const item = props.guest
+      const config = readGuestScene(await requestJson(item.config_url, request.signal), item.id, Object.keys(item.poses))
+      request.signal.throwIfAborted()
+      scene.value = config
+      guestController.value = guestInteractions(config, () => stage, (next, motion) => {
+        void changePose(next, motion).catch(reason => { controlsError.value = explain(reason, '姿势素材未能加载') })
+      })
+      await changePose(config.groups[0]!, undefined, true)
+    } else if (props.model) {
+      const model = props.model
+      const timelineInput = model.timeline_url
+        ? await requestJson(model.timeline_url, request.signal).catch(() => null)
+        : null
+      const next = await mount(model, request.signal)
+      if (props.mode === 'standing' && next.player.skeleton.data.findAnimation('idle')) next.player.setAnimation('idle', true)
+      request.signal.throwIfAborted()
+      useStage(next, model)
+      if (props.mode === 'cutscene') {
+        timeline.value = skillTimeline(next.player, timelineInput)
+        if (timeline.value.clips[0]) next.player.setViewport(timeline.value.clips[0].name)
+      }
+    }
+    request.signal.throwIfAborted()
+    ready.value = Boolean(stage)
+  } catch (reason) {
+    if (!request.signal.aborted) error.value = explain(reason, '素材加载失败')
+  } finally {
+    if (!request.signal.aborted) loading.value = false
+  }
+}, { immediate: true, flush: 'post' })
+
+function cancelHiddenGesture() {
+  if (document.hidden) clearPointer()
+}
+
+onMounted(() => document.addEventListener('visibilitychange', cancelHiddenGesture))
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', cancelHiddenGesture)
+  teardown()
+})
+
+function setPlaying(value: boolean) {
+  playing.value = value
+  if (value) stage?.player.play()
+  else {
+    clearPointer()
+    stage?.player.pause()
+  }
+}
+
+function togglePlay() {
+  if (!playing.value && skillTime.value && playbackTime >= (timeline.value?.duration ?? Infinity)) seek(0)
+  setPlaying(!playing.value)
+}
+
+function seek(time: number) {
+  if (!stage || !timeline.value) return
+  playbackTime = Math.max(0, Math.min(timeline.value.duration, time))
+  elapsed.value = playbackTime
+  sampleSkill(stage.player, timeline.value, playbackTime)
+  stage.player.animationState.apply(stage.player.skeleton)
+  stage.updateWorld()
+}
+
+function restart() {
+  if (!stage) return
+  if (props.mode === 'cutscene' && !manualClip.value) seek(0)
+  else if (props.mode === 'guest' && scene.value) {
+    void changePose(scene.value.groups[0]!, undefined, true)
+  } else {
+    const clip = manualClip.value || (clips.value.includes('idle') ? 'idle' : clips.value[0])
+    if (clip) stage.player.setAnimation(clip, true)
+  }
+  setPlaying(true)
+}
+
+function setClip(name: string) {
+  if (!stage) return
+  manualClip.value = name
+  if (name) stage.player.setAnimation(name, true)
+  else if (props.mode === 'cutscene') seek(0)
+  else restart()
+  setPlaying(true)
+}
+
+function setSkin(name: string) {
+  if (!stage) return
+  const { skeleton, animationState } = stage.player
+  const skin = skeleton.data.findSkin(name)
+  if (!skin) return
+  selectedSkin.value = name
+  skeleton.setSkin(skin)
+  skeleton.setSlotsToSetupPose()
+  animationState.apply(skeleton)
+  stage.updateWorld()
+}
+
+function toggleEffects() {
+  hideEffects.value = !hideEffects.value
+  if (!hideEffects.value && stage) {
+    const { skeleton, animationState } = stage.player
+    skeleton.setSlotsToSetupPose()
+    animationState.apply(skeleton)
+    stage.updateWorld()
+  }
+}
+
+function tapStanding() {
+  if (!stage || !interactionAvailable.value || manualClip.value) return
+  const state = stage.player.animationState
+  if (state.getCurrent(0)?.animation?.name === 'motion') return
+  state.setAnimation(0, 'motion', false)
+  state.addAnimation(0, 'idle', true, 0)
+  setPlaying(true)
+}
+
+function pointerDown(event: PointerEvent) {
+  if (!stage || !shell.value || pointer || switching.value || !ready.value) return
+  const target = event.target instanceof Element ? event.target : null
+  const marker = target?.closest<HTMLElement>('[data-guest-point]')
+  if (target?.closest('button, input, select') && !marker) return
+  if (![0, 1, 2].includes(event.button)) return
+  const position = { x: event.clientX, y: event.clientY }
+  const claimed = event.button === 0 && playing.value && props.mode === 'guest'
+    && guestController.value?.begin(event.pointerId, position, marker?.dataset.guestPoint)
+  const kind = claimed ? 'guest' : event.button !== 0 || props.mode === 'guest' ? 'pan' : 'tap'
+  pointer = { id: event.pointerId, origin: position, last: position, kind, moved: false }
+  shell.value.setPointerCapture(event.pointerId)
+  if (event.pointerType === 'mouse' && !marker) event.preventDefault()
+}
+
+function pointerMove(event: PointerEvent) {
+  const current = pointer
+  if (!current || current.id !== event.pointerId || !stage) return
+  const position = { x: event.clientX, y: event.clientY }
+  if (current.kind === 'guest') {
+    guestController.value?.move(event.pointerId, position)
+    return
+  }
+  if (Math.hypot(position.x - current.origin.x, position.y - current.origin.y) >= 7) current.moved = true
+  if (current.moved && (current.kind === 'pan' || event.pointerType === 'mouse')) {
+    const before = stage.world(current.last.x, current.last.y)
+    const after = stage.world(position.x, position.y)
+    camera.x += before.x - after.x
+    camera.y += before.y - after.y
+    current.last = position
+  }
+}
+
+function pointerEnd(event: PointerEvent, cancelled = false) {
+  const current = pointer
+  if (!current || current.id !== event.pointerId) return
+  pointer = undefined
+  if (cancelled) guestController.value?.cancel()
+  else if (current.kind === 'guest') guestController.value?.release(event.pointerId)
+  else if (current.kind === 'tap' && !current.moved && stage && props.mode === 'standing' && interactionAvailable.value) {
+    const atStart = stage.world(current.origin.x, current.origin.y)
+    const atEnd = stage.world(event.clientX, event.clientY)
+    if (stage.hit(atStart) && stage.hit(atEnd)) tapStanding()
+  }
+  if (shell.value?.hasPointerCapture(event.pointerId)) shell.value.releasePointerCapture(event.pointerId)
+}
+
+function wheel(event: WheelEvent) {
+  if (!ready.value || !(event.ctrlKey || event.metaKey)) return
+  event.preventDefault()
+  adjustZoom(Math.exp(-event.deltaY * 0.003))
+}
+
+function toggleFullscreen() {
+  const element = shell.value?.parentElement
+  if (!element) return
+  const operation = document.fullscreenElement ? document.exitFullscreen() : element.requestFullscreen?.()
+  void operation?.catch(() => { controlsError.value = '无法进入全屏预览' })
+}
+
+function chooseGroup(id: number) {
+  const next = scene.value?.groups.find(item => item.id === id)
+  if (next && next !== group.value) void changePose(next).catch(reason => {
+    controlsError.value = explain(reason, '姿势素材未能加载')
+  })
+}
+</script>
+
+<template>
+  <div class="bd2-stage-panel">
+    <div
+      ref="shell"
+      class="bd2-stage"
+      :class="{ 'bd2-stage-interactive': mode === 'guest', 'bd2-stage-standing': mode === 'standing' }"
+      :aria-label="title"
+      :data-animation="displayedAnimation"
+      :aria-busy="loading || switching"
+      @pointerdown="pointerDown"
+      @pointermove="pointerMove"
+      @pointerup="pointerEnd($event)"
+      @pointercancel="pointerEnd($event, true)"
+      @lostpointercapture="pointerEnd($event, true)"
+      @contextmenu.prevent
+      @wheel="wheel"
+    >
+      <div ref="host" class="bd2-stage-host absolute inset-0" aria-hidden="true"></div>
+      <div v-if="ready" class="bd2-camera-controls" role="group" aria-label="预览视角">
+        <button type="button" title="缩小" aria-label="缩小" :disabled="zoom <= 0.75" @click="adjustZoom(1 / 1.2)"><Minus :size="16" /></button>
+        <button type="button" title="还原视角" aria-label="还原视角" @click="resetView"><Focus :size="16" /></button>
+        <button type="button" title="放大" aria-label="放大" :disabled="zoom >= 3" @click="adjustZoom(1.2)"><Plus :size="16" /></button>
+        <button type="button" title="全屏" aria-label="全屏" @click="toggleFullscreen"><Maximize :size="16" /></button>
+      </div>
+      <svg v-if="targets.length" class="bd2-guest-targets" aria-hidden="true">
+        <polygon v-for="target in targets" :key="target.index" :points="target.points" :class="{ 'bd2-target-active': target.active }" />
+      </svg>
+      <button
+        v-for="mark in markers"
+        :key="mark.key"
+        type="button"
+        class="bd2-guest-mark"
+        :class="{ 'bd2-guest-mark-active': mark.active }"
+        :data-guest-point="mark.key"
+        :aria-label="mark.action + '触点'"
+        :title="mark.action"
+        :style="{ left: mark.x + 'px', top: mark.y + 'px', '--progress': mark.progress * 360 + 'deg' }"
+        @click="event => { if (event.detail === 0 && playing) guestController?.activate(mark.key) }"
+      >
+        <Hand v-if="mark.action === '拖动'" :size="14" />
+        <Timer v-else-if="mark.action === '长按'" :size="14" />
+        <span v-else class="bd2-guest-dot"></span>
+      </button>
+      <div v-if="loading || error" class="bd2-stage-overlay" role="status">
+        <Loader2 v-if="loading" :size="23" class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        <span v-if="loading">正在载入{{ mode === 'guest' ? '互动场景' : '动画' }}</span>
+        <template v-else>
+          <span>素材加载失败</span>
+          <span class="max-w-sm break-words text-caption text-white/65">{{ error }}</span>
+          <UiButton size="sm" @click="revision++">重试</UiButton>
+        </template>
+      </div>
+      <div v-else-if="switching" class="bd2-pose-status" role="status"><Loader2 :size="16" class="animate-spin motion-reduce:animate-none" /> 正在切换姿势</div>
+    </div>
+
+    <div v-if="ready" class="bd2-playback">
+      <div class="flex shrink-0 items-center gap-2">
+        <UiButton variant="secondary" size="sm" :disabled="switching" @click="togglePlay">
+          <template #icon><Pause v-if="playing" :size="16" /><Play v-else :size="16" /></template>
+          {{ playing ? '暂停' : '播放' }}
+        </UiButton>
+        <UiButton variant="ghost" size="sm" :disabled="switching" @click="restart">
+          <template #icon><RotateCcw :size="15" /></template>
+          {{ mode === 'guest' ? '重置场景' : '重播' }}
+        </UiButton>
+      </div>
+      <template v-if="mode === 'guest'">
+        <label v-if="scene && scene.groups.length > 1" class="bd2-select">
+          <span>姿势</span>
+          <select :class="controlClass('sm')" :disabled="switching" :value="group?.id" @change="chooseGroup(Number(($event.target as HTMLSelectElement).value))">
+            <option v-for="item in scene.groups" :key="item.id" :value="item.id">姿势 {{ item.id }}</option>
+          </select>
+        </label>
+        <label v-if="group && group.tools.length > 1" class="bd2-select">
+          <span>道具</span>
+          <select :class="controlClass('sm')" :disabled="switching" :value="currentTool" @change="clearPointer(); guestController?.setTool(Number(($event.target as HTMLSelectElement).value))">
+            <option v-for="item in group.tools" :key="item.id" :value="item.id">{{ item.id === 0 ? '默认' : '道具 ' + item.id }}</option>
+          </select>
+        </label>
+        <UiButton variant="ghost" size="sm" :aria-pressed="showMarks" @click="showMarks = !showMarks">
+          <template #icon><Crosshair :size="15" /></template>触点
+        </UiButton>
+        <label v-if="gauge" class="bd2-meter"><span>互动进度</span><meter :min="gauge.x" :max="gauge.y" :value="score">{{ score }}</meter></label>
+      </template>
+      <template v-else>
+        <div v-if="skillTime" class="bd2-seek">
+          <input type="range" aria-label="技能演出进度" :max="timeline?.duration || 0" :value="elapsed" min="0" step="0.01" @input="seek(Number(($event.target as HTMLInputElement).value))" />
+          <span class="shrink-0 text-caption text-muted tabular-nums">{{ elapsed.toFixed(1) }} / {{ timeline?.duration.toFixed(1) }} 秒</span>
+        </div>
+        <UiButton v-if="interactionAvailable && !manualClip" variant="ghost" size="sm" @click="tapStanding">
+          <template #icon><MousePointer2 :size="15" /></template>播放互动
+        </UiButton>
+        <details class="bd2-options">
+          <summary class="focus-ring">播放选项</summary>
+          <div class="bd2-options-body">
+            <label class="bd2-select">
+              <span>动画</span>
+              <select :class="controlClass('sm')" :value="manualClip" @change="setClip(($event.target as HTMLSelectElement).value)">
+                <option value="">{{ mode === 'cutscene' ? (timeline?.matched ? '演出时间轴' : '演出片段顺序') : '默认立绘' }}</option>
+                <option v-for="clip in clips" :key="clip" :value="clip">{{ clip }}</option>
+              </select>
+            </label>
+            <label v-if="skins.length > 1" class="bd2-select">
+              <span>Spine 皮肤</span>
+              <select :class="controlClass('sm')" :value="selectedSkin" @change="setSkin(($event.target as HTMLSelectElement).value)">
+                <option v-for="skin in skins" :key="skin" :value="skin">{{ skin }}</option>
+              </select>
+            </label>
+            <UiButton variant="ghost" size="sm" :aria-pressed="hideEffects" @click="toggleEffects">
+              <template #icon><EyeOff v-if="hideEffects" :size="15" /><Eye v-else :size="15" /></template>隐藏特效层
+            </UiButton>
+          </div>
+        </details>
+      </template>
+    </div>
+    <p v-if="controlsError" class="border-t border-line px-4 py-2 text-caption text-danger" role="alert">{{ controlsError }}</p>
+    <p v-else-if="ready && mode === 'guest'" class="border-t border-line px-4 py-2 text-caption text-muted">
+      实心点可点按，手形触点可拖动，计时触点需按住。
+    </p>
+  </div>
+</template>
+
+<style scoped>
+.bd2-stage-panel { position: relative; min-width: 0; background: rgb(var(--color-surface)); }
+.bd2-stage {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  height: clamp(355px, 64vh, 850px);
+  background: radial-gradient(ellipse at 50% 60%, #232c3b 0%, #171e28 55%, #111720 100%);
+  touch-action: pan-y;
+  user-select: none;
+}
+.bd2-stage-interactive { touch-action: none; }
+.bd2-stage-standing { cursor: pointer; }
+.bd2-stage-panel:fullscreen { display: flex; flex-direction: column; }
+.bd2-stage-panel:fullscreen .bd2-stage { height: auto; flex: 1; }
+.bd2-stage-host :deep(.bd2-spine-layer),
+.bd2-stage-host :deep(.spine-player),
+.bd2-stage-host :deep(canvas) { position: absolute; inset: 0; width: 100%; height: 100%; }
+.bd2-stage-host :deep(.spine-player) { background: transparent; }
+.bd2-stage-host :deep(.spine-player-error) { display: none; }
+.bd2-camera-controls {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 10px;
+  background: rgb(12 18 27 / 80%);
+  color: #f6f8fc;
+}
+.bd2-camera-controls button {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 7px;
+}
+.bd2-camera-controls button:disabled { opacity: .45; }
+.bd2-camera-controls button:not(:disabled):hover { background: rgb(255 255 255 / 14%); }
+.bd2-camera-controls button:focus-visible, .bd2-guest-mark:focus-visible { outline: 2px solid #c4e4ff; outline-offset: 2px; }
+.bd2-stage-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px;
+  background: rgb(12 17 24 / 67%);
+  color: #f6f8fc;
+  text-align: center;
+}
+.bd2-pose-status {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  translate: -50%;
+  display: flex;
+  width: max-content;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: #101820e8;
+  color: #f6f8fc;
+  font-size: .82rem;
+}
+.bd2-guest-targets { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.bd2-guest-targets polygon { fill: #98c7ff25; stroke: #d6ebff; stroke-width: 2px; stroke-dasharray: 7 4; }
+.bd2-guest-targets .bd2-target-active { fill: #98c7ff75; stroke-dasharray: none; }
+.bd2-guest-mark {
+  z-index: 1;
+  position: absolute;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1.5px solid #deefff;
+  color: white;
+  background: #18232de8;
+  box-shadow: 0 0 0 3px #14192380;
+  cursor: pointer;
+  touch-action: none;
+}
+.bd2-guest-mark:hover { background: #36536b; }
+.bd2-guest-mark-active { box-shadow: 0 0 0 3px #86caff; }
+.bd2-guest-mark-active::before {
+  position: absolute;
+  inset: -5px;
+  border-radius: inherit;
+  background: conic-gradient(#91d0ff var(--progress), transparent 0);
+  content: '';
+  z-index: -1;
+  mask: radial-gradient(transparent 58%, #fff 62%);
+}
+.bd2-guest-dot { display: block; width: 7px; height: 7px; border-radius: 100%; background: #e4f4ff; }
+.bd2-playback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; }
+.bd2-select, .bd2-meter { display: flex; min-width: 0; align-items: center; gap: 6px; font-size: .8rem; }
+.bd2-meter meter { width: 84px; }
+.bd2-seek { display: flex; flex: 1 1 220px; align-items: center; gap: 8px; min-width: 0; }
+.bd2-seek input { min-width: 60px; flex: 1; }
+.bd2-options { position: relative; margin-left: auto; }
+.bd2-options summary { padding: 5px 8px; cursor: pointer; border-radius: 6px; font-size: .82rem; }
+.bd2-options-body {
+  z-index: 3;
+  position: absolute;
+  display: grid;
+  min-width: 210px;
+  right: 0;
+  bottom: calc(100% + 8px);
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid rgb(var(--color-line));
+  border-radius: 10px;
+  background: rgb(var(--color-surface-2));
+}
+.bd2-options-body select { flex: 1; max-width: 14rem; }
+@media (max-width: 640px) {
+  .bd2-stage { height: clamp(300px, 52svh, 540px); }
+  .bd2-camera-controls { top: 7px; right: 7px; }
+  .bd2-camera-controls button { width: 35px; height: 35px; }
+  .bd2-guest-mark { width: 38px; height: 38px; }
+}
+</style>

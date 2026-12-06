@@ -1,526 +1,363 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import axios from 'axios'
-import { AlertCircle, Box, Download, Film, Loader2, Play, RefreshCw, Sparkles, Upload } from 'lucide-vue-next'
-import { EmptyState, PageHeader, UiButton, UiSegmented, UiSpinner, buttonClass, controlClass } from '../components/ui'
-import type { SpinePlayer as SpinePlayerInstance, SpinePlayerConfig } from '@esotericsoftware/spine-player'
-import '@esotericsoftware/spine-player/dist/spine-player.css'
+import { Check, ChevronRight, Download, Film, Heart, ListFilter, RefreshCw, Search, Settings2, UserRound, X } from 'lucide-vue-next'
+import { EmptyState, PageHeader, UiButton, UiSpinner, controlClass } from '../components/ui'
 import { API_BASE_URL } from '../config'
 import { authState } from '../auth'
-import type { Bd2SpineAsset, Bd2SpineListResponse } from '../types'
+import Bd2ViewerStage from '../bd2/Bd2ViewerStage.vue'
+import type { Bd2Character, Bd2Costume, Bd2Mode } from '../bd2/catalog'
 
-const STORAGE_KEY = 'he_manager_bd2_target_dir'
-const DEFAULT_TARGET_DIR = 'E:\\hhh\\BD2'
-const SPINE_ASSET_CACHE_VERSION = 'spine41-atlas-alias-v2'
-
-const assets = ref<Bd2SpineAsset[]>([])
-const selectedId = ref('')
-const selectedKind = ref<'char' | 'cutscene' | 'illust'>('char')
-const hideEffectLayers = ref(false)
+const characters = ref<Bd2Character[]>([])
+const characterId = ref('')
+const costumeId = ref('')
+const guestId = ref('')
+const mode = ref<Bd2Mode>('standing')
+const search = ref('')
+const guestsOnly = ref(false)
+const mobileLibrary = ref(false)
+const assetsOpen = ref(false)
 const loading = ref(true)
-
-// BD2 download state
-type DownloadStatus = 'idle' | 'checking' | 'cloning' | 'pulling' | 'done' | 'error' | 'cancelled'
-const downloadStatus = ref<DownloadStatus>('idle')
-const downloadError = ref('')
-const downloadStep = ref('')
-const downloadMode = ref<'' | 'clone' | 'pull'>('')
-const downloadMb = ref(0)
-const downloadSpeed = ref(0)   // MiB/s
-const downloadPct = ref(0)
-const downloadFemaleDirs = ref(0)
-
-let _downloadPollTimer: ReturnType<typeof setInterval> | null = null
-let _pollFailCount = 0
-const POLL_FAIL_LIMIT = 5
-
-const targetDir = ref(localStorage.getItem(STORAGE_KEY) || DEFAULT_TARGET_DIR)
-watch(targetDir, (v) => localStorage.setItem(STORAGE_KEY, v))
-
-const isAdmin = computed(() => Boolean(authState.user?.is_admin))
-const isAuthed = computed(() => Boolean(authState.user))
-
-const cancelDownload = async () => {
-  try {
-    await axios.post(`${API_BASE_URL}/bd2/spine/download/cancel`)
-  } catch { /* ignore */ }
-  if (_downloadPollTimer) { clearInterval(_downloadPollTimer); _downloadPollTimer = null }
-  downloadStatus.value = 'cancelled'
-  downloadStep.value = ''
-}
-
-const startDownload = async () => {
-  downloadStatus.value = 'checking'
-  downloadError.value = ''
-  downloadStep.value = ''
-  downloadMb.value = 0
-  downloadSpeed.value = 0
-  downloadPct.value = 0
-  downloadMode.value = ''
-  _pollFailCount = 0
-  try {
-    await axios.post(`${API_BASE_URL}/bd2/spine/download`, {
-      target_dir: targetDir.value,
-    })
-    // Poll for completion
-    if (_downloadPollTimer) clearInterval(_downloadPollTimer)
-    _downloadPollTimer = setInterval(async () => {
-      try {
-        const res = await axios.get(`${API_BASE_URL}/bd2/spine/download/status`)
-        const st = (res.data.status as string) || 'idle'
-        downloadStep.value = (res.data.step as string) || ''
-        downloadMb.value = Number(res.data.mb) || 0
-        downloadSpeed.value = Number(res.data.speed_mb_s) || 0
-        downloadPct.value = Number(res.data.pct) || 0
-        downloadMode.value = (res.data.mode as 'clone' | 'pull') || ''
-        if (res.data.female_dirs !== undefined) {
-          downloadFemaleDirs.value = Number(res.data.female_dirs) || 0
-        }
-        if (st === 'done') {
-          downloadStatus.value = 'done'
-          if (_downloadPollTimer) { clearInterval(_downloadPollTimer); _downloadPollTimer = null }
-          // Auto-reload the asset list so newly fetched assets show up
-          // without forcing the user to hit "Refresh".
-          await loadAssets()
-        } else if (st === 'cancelled') {
-          downloadStatus.value = 'cancelled'
-          if (_downloadPollTimer) { clearInterval(_downloadPollTimer); _downloadPollTimer = null }
-        } else if (st === 'error') {
-          downloadStatus.value = 'error'
-          downloadError.value = (res.data.error as string) || 'Unknown'
-          if (_downloadPollTimer) { clearInterval(_downloadPollTimer); _downloadPollTimer = null }
-        } else {
-          // checking / cloning / pulling
-          downloadStatus.value = st as DownloadStatus
-        }
-        _pollFailCount = 0
-      } catch {
-        _pollFailCount += 1
-        if (_pollFailCount >= POLL_FAIL_LIMIT) {
-          downloadStatus.value = 'error'
-          downloadError.value = `与后端通信失败（${_pollFailCount} 次）`
-          if (_downloadPollTimer) { clearInterval(_downloadPollTimer); _downloadPollTimer = null }
-        }
-      }
-    }, 2000)
-  } catch (err: unknown) {
-    const e = err as { response?: { status?: number }, message?: string }
-    if (e?.response?.status === 403) {
-      downloadError.value = '需要管理员权限，请用 admin 账号登录'
-    } else if (e?.response?.status === 401) {
-      downloadError.value = '请先登录'
-    } else {
-      downloadError.value = e?.message || 'Download failed'
-    }
-    downloadStatus.value = 'error'
-  }
-}
-
-onBeforeUnmount(() => {
-  if (_downloadPollTimer) clearInterval(_downloadPollTimer)
-})
-const playerLoading = ref(false)
 const error = ref('')
-const playerError = ref('')
-const sourceRoot = ref('')
-const animationNames = ref<string[]>([])
-const skinNames = ref<string[]>([])
-const playerHost = ref<HTMLDivElement | null>(null)
-let player: SpinePlayerInstance | null = null
-const hiddenAttachments = new WeakMap<SpineSlot, unknown>()
-
-type SpineSlot = {
-  data?: { name?: string }
-  attachment?: unknown
-  setAttachment?: (attachment: unknown) => void
-}
-
-type RuntimeSpinePlayer = SpinePlayerInstance & {
-  skeleton?: {
-    slots?: SpineSlot[]
-    data?: {
-      animations?: { name: string }[]
-      skins?: { name: string }[]
-    }
-  }
-}
-
-const effectLayerPattern = /(lighting|effect|glow|shine|spark|particle|flash|aura|blur|_light\b|\blight_)/i
-
-const filteredAssets = computed(() => assets.value.filter((asset) => asset.kind === selectedKind.value))
-const selectedAsset = computed(() => assets.value.find((asset) => asset.id === selectedId.value) || null)
-const charAssetCount = computed(() => assets.value.filter((asset) => asset.kind === 'char').length)
-const cutsceneAssetCount = computed(() => assets.value.filter((asset) => asset.kind === 'cutscene').length)
-const illustAssetCount = computed(() => assets.value.filter((asset) => asset.kind === 'illust').length)
-
-const assetUrl = (path: string) => {
-  const separator = path.includes('?') ? '&' : '?'
-  return `${API_BASE_URL}${path}${separator}v=${SPINE_ASSET_CACHE_VERSION}`
-}
-
-// Show "downloading" if a git process is actually running.
-const isDownloading = computed(
-  () => downloadStatus.value === 'checking'
-    || downloadStatus.value === 'cloning'
-    || downloadStatus.value === 'pulling',
-)
-
-const buttonLabel = computed(() => {
-  if (isDownloading.value) {
-    // Empty during the brief `checking` phase before the mode is known.
-    if (!downloadMode.value) return '准备中…'
-    return downloadMode.value === 'clone' ? '首次拉取中…' : '更新中…'
-  }
-  if (downloadStatus.value === 'done') return '更新'
-  if (downloadStatus.value === 'error') return '重试'
-  // idle / cancelled: pick based on whether the target already has a clone.
-  // Backend's list endpoint exposes `root` when it resolves a checkout,
-  // which only happens once .git exists.  Use the local target_dir
-  // presence as a cheap hint.
-  return '下载'
+const root = ref('')
+const targetDir = ref(localStorage.getItem('he_manager_bd2_target_dir') || '')
+const download = ref({ status: 'idle', step: '', pct: 0, mb: 0, error: '' })
+const downloadBusy = computed(() => ['checking', 'cloning', 'pulling', 'cancelling'].includes(download.value.status))
+const isAdmin = computed(() => Boolean(authState.user?.is_admin))
+const character = computed(() => characters.value.find(entry => entry.id === characterId.value))
+const costume = computed(() => character.value?.costumes.find(entry => entry.id === costumeId.value))
+const guest = computed(() => character.value?.guests.find(entry => entry.id === guestId.value) ?? null)
+const model = computed(() => mode.value === 'standing' ? costume.value?.standing ?? null
+  : mode.value === 'cutscene' ? costume.value?.cutscene ?? null : null)
+const modes = computed(() => [
+  { value: 'standing' as const, label: '角色立绘', icon: UserRound, available: Boolean(costume.value?.standing) },
+  { value: 'cutscene' as const, label: '技能演出', icon: Film, available: Boolean(costume.value?.cutscene) },
+  { value: 'guest' as const, label: '有缘之客', icon: Heart, available: Boolean(guest.value) },
+])
+const visibleCharacters = computed(() => {
+  const words = search.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
+  return characters.value.filter(entry => {
+    if (guestsOnly.value && !entry.guests.length) return false
+    const text = [entry.name, entry.english_name, entry.id, ...entry.costumes.flatMap(skin => [skin.name, skin.id])].join(' ').toLocaleLowerCase()
+    return words.every(word => text.includes(word))
+  })
 })
+let request: AbortController | undefined
+let poll: ReturnType<typeof setTimeout> | undefined
+let stopped = false
 
-const stepLabel = computed(() => {
-  switch (downloadStep.value) {
-    case 'checking': return '检测已有仓库…'
-    case 'cloning': return '首次拉取（sparse-checkout 走代理）…'
-    case 'fetching': return '拉取远端增量…'
-    case 'merging': return '重置到 origin/master…'
-    case 'sparse_checkout': return '配置 sparse-checkout…'
-    case 'checking_out': return 'checkout 工作区…'
-    case 'checking_out_all': return 'fallback 全量 checkout…'
-    default: return downloadStep.value
-  }
-})
-
-const pctForBar = computed(() => Math.max(0, Math.min(100, downloadPct.value)))
-
-const etaText = computed(() => {
-  if (!isDownloading.value || downloadSpeed.value <= 0) return ''
-  // We don't track total bytes, but `pct` and the live `mb` give a rough
-  // estimate:  pct done = mb_done / mb_total, so  remaining = mb_done * (100-pct) / pct
-  if (downloadPct.value <= 0 || downloadPct.value >= 100) return ''
-  const remainingMb = downloadMb.value * (100 - downloadPct.value) / downloadPct.value
-  const etaSec = remainingMb / downloadSpeed.value
-  if (!isFinite(etaSec) || etaSec <= 0) return ''
-  if (etaSec < 60) return `≈ ${Math.round(etaSec)}s 剩余`
-  return `≈ ${Math.round(etaSec / 60)}min 剩余`
-})
-
-const setSlotAttachment = (slot: SpineSlot, attachment: unknown) => {
-  if (typeof slot.setAttachment === 'function') {
-    slot.setAttachment(attachment)
-  } else {
-    slot.attachment = attachment
-  }
+function reconcileMode() {
+  if (modes.value.some(item => item.value === mode.value && item.available)) return
+  mode.value = modes.value.find(item => item.available)?.value ?? 'standing'
 }
 
-const attachmentName = (attachment: unknown) => {
-  if (!attachment || typeof attachment !== 'object') return ''
-  return String((attachment as { name?: string }).name || '')
-}
-
-const applyEffectLayerFilter = (targetPlayer = player) => {
-  const runtimePlayer = targetPlayer as RuntimeSpinePlayer | null
-  const slots = runtimePlayer?.skeleton?.slots || []
-  for (const slot of slots) {
-    const currentAttachment = slot.attachment
-    const token = `${slot.data?.name || ''} ${attachmentName(currentAttachment)}`
-    const shouldHide = hideEffectLayers.value && Boolean(currentAttachment) && effectLayerPattern.test(token)
-    if (shouldHide) {
-      if (!hiddenAttachments.has(slot)) {
-        hiddenAttachments.set(slot, currentAttachment)
-      }
-      setSlotAttachment(slot, null)
-    } else if (!hideEffectLayers.value && hiddenAttachments.has(slot)) {
-      setSlotAttachment(slot, hiddenAttachments.get(slot) || null)
-      hiddenAttachments.delete(slot)
-    }
+function chooseCharacter(entry: Bd2Character) {
+  const same = characterId.value === entry.id
+  characterId.value = entry.id
+  const preferred = !same && mode.value === 'cutscene'
+    ? entry.costumes.find(item => item.cutscene) : entry.costumes.find(item => item.standing)
+  if (!same || !entry.costumes.some(item => item.id === costumeId.value)) {
+    costumeId.value = (preferred || entry.costumes[0])?.id ?? ''
   }
+  if (!same || !entry.guests.some(item => item.id === guestId.value)) guestId.value = entry.guests[0]?.id ?? ''
+  reconcileMode()
+  mobileLibrary.value = false
 }
 
-const disposePlayer = () => {
-  if (player) {
-    player.dispose()
-    player = null
-  }
-  animationNames.value = []
-  skinNames.value = []
+function chooseCostume(entry: Bd2Costume) {
+  costumeId.value = entry.id
+  reconcileMode()
 }
 
-const loadAssets = async () => {
+async function loadCatalog() {
+  request?.abort()
+  const current = new AbortController()
+  request = current
   loading.value = true
   error.value = ''
   try {
-    const res = await axios.get<Bd2SpineListResponse>(`${API_BASE_URL}/bd2/spine`)
-    assets.value = res.data.assets || []
-    sourceRoot.value = res.data.root || ''
-    if (!filteredAssets.value.length && selectedKind.value !== 'char' && charAssetCount.value > 0) {
-      selectedKind.value = 'char'
-    }
-    if (!selectedId.value || !filteredAssets.value.some((asset) => asset.id === selectedId.value)) {
-      selectedId.value = filteredAssets.value[0]?.id || ''
-    }
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : '加载失败'
-    error.value = message
-    assets.value = []
-    selectedId.value = ''
+    const { data } = await axios.get<{ root: string; characters: Bd2Character[] }>(API_BASE_URL + '/bd2/spine/viewer', { signal: current.signal })
+    if (current.signal.aborted) return
+    characters.value = data.characters
+    root.value = data.root
+    if (!targetDir.value) targetDir.value = data.root
+    const selected = characters.value.find(entry => entry.id === characterId.value) ?? characters.value[0]
+    if (selected) chooseCharacter(selected)
+  } catch (reason) {
+    if (current.signal.aborted) return
+    error.value = axios.isAxiosError(reason) && reason.response?.status === 404 ? '还没有可用的 BD2 素材库' : '无法读取 BD2 角色列表'
   } finally {
-    loading.value = false
+    if (!current.signal.aborted) loading.value = false
   }
 }
 
-const mountPlayer = async () => {
-  const asset = selectedAsset.value
-  disposePlayer()
-  playerError.value = ''
-  if (!asset) return
-  playerLoading.value = true
-  await nextTick()
-  if (!playerHost.value) {
-    playerLoading.value = false
-    return
-  }
+function errorText(reason: unknown) {
+  return axios.isAxiosError(reason) && typeof reason.response?.data?.detail === 'string'
+    ? reason.response.data.detail : '与素材服务通信失败'
+}
 
-  const config = {
-    binaryUrl: assetUrl(asset.skeleton_url),
-    atlasUrl: assetUrl(asset.atlas_url),
-    showControls: true,
-    showLoading: true,
-    alpha: true,
-    premultipliedAlpha: false,
-    backgroundColor: '00000000',
-    fullScreenBackgroundColor: '101216',
-    viewport: {
-      x: 0,
-      y: 0,
-      width: 0,
-      height: 0,
-      padLeft: '8%',
-      padRight: '8%',
-      padTop: '8%',
-      padBottom: '8%',
-      debugRender: false,
-      transitionTime: 0.2,
-      animations: {},
-    },
-    success: (nextPlayer: SpinePlayerInstance) => {
-      const runtimePlayer = nextPlayer as RuntimeSpinePlayer
-      playerLoading.value = false
-      animationNames.value = runtimePlayer.skeleton?.data?.animations?.map((animation) => animation.name) || []
-      skinNames.value = runtimePlayer.skeleton?.data?.skins?.map((skin) => skin.name) || []
-      applyEffectLayerFilter(nextPlayer)
-    },
-    error: (_nextPlayer: SpinePlayerInstance, message: string) => {
-      playerLoading.value = false
-      playerError.value = message || 'Spine 播放器加载失败'
-    },
-    frame: (nextPlayer: SpinePlayerInstance) => {
-      applyEffectLayerFilter(nextPlayer)
-    },
-  } as unknown as SpinePlayerConfig
-
+async function pollDownload() {
   try {
-    const { SpinePlayer } = await import('@esotericsoftware/spine-player')
-    player = new SpinePlayer(playerHost.value, config)
-  } catch (err: unknown) {
-    playerLoading.value = false
-    playerError.value = err instanceof Error ? err.message : 'Spine 播放器初始化失败'
+    const { data } = await axios.get<typeof download.value>(API_BASE_URL + '/bd2/spine/download/status')
+    if (stopped) return
+    download.value = data
+    if (downloadBusy.value) poll = setTimeout(pollDownload, 2000)
+    else if (data.status === 'done') void loadCatalog()
+  } catch (reason) {
+    if (!stopped) download.value = { ...download.value, status: 'error', error: errorText(reason) }
   }
 }
 
-onMounted(loadAssets)
-onBeforeUnmount(disposePlayer)
-watch(selectedAsset, mountPlayer)
-watch(selectedKind, () => {
-  if (!filteredAssets.value.some((asset) => asset.id === selectedId.value)) {
-    selectedId.value = filteredAssets.value[0]?.id || ''
+async function startDownload() {
+  if (!isAdmin.value || !targetDir.value.trim()) return
+  download.value = { status: 'checking', step: '', pct: 0, mb: 0, error: '' }
+  try {
+    await axios.post(API_BASE_URL + '/bd2/spine/download', { target_dir: targetDir.value.trim() })
+    localStorage.setItem('he_manager_bd2_target_dir', targetDir.value.trim())
+    if (!stopped) void pollDownload()
+  } catch (reason) {
+    download.value = { ...download.value, status: 'error', error: errorText(reason) }
   }
+}
+
+async function cancelDownload() {
+  try {
+    await axios.post(API_BASE_URL + '/bd2/spine/download/cancel')
+    if (stopped) return
+    download.value = { ...download.value, status: 'cancelling' }
+  } catch (reason) {
+    download.value = { ...download.value, error: errorText(reason) }
+  }
+}
+
+const steps: Record<string, string> = {
+  checking: '正在检查素材目录',
+  cloning: '正在下载',
+  fetching: '正在获取更新',
+  merging: '正在合并更新',
+  sparse_checkout: '正在筛选素材',
+  checking_out: '正在写入素材',
+  checking_out_all: '正在写入素材',
+}
+
+onMounted(loadCatalog)
+onBeforeUnmount(() => {
+  stopped = true
+  request?.abort()
+  clearTimeout(poll)
 })
-watch(hideEffectLayers, () => applyEffectLayerFilter())
 </script>
 
 <template>
   <div class="min-h-full">
-    <PageHeader title="BD2 Spine 预览" description="测试 Brown Dust 2 的 .skel / .atlas / texture 三件套。这里播放的是 Spine 动画数据，不是 Cubism Live2D。">
+    <PageHeader title="BD2 动态">
       <template #actions>
-        <UiButton variant="ghost" @click="loadAssets">
-          <template #icon><RefreshCw :size="16" aria-hidden="true" /></template>
-          刷新列表
+        <UiButton variant="ghost" size="sm" :disabled="loading" @click="loadCatalog">
+          <template #icon><RefreshCw :size="16" /></template>刷新
+        </UiButton>
+        <UiButton v-if="isAdmin" variant="secondary" size="sm" :aria-expanded="assetsOpen" aria-controls="bd2-assets" @click="assetsOpen = !assetsOpen">
+          <template #icon><Settings2 :size="16" /></template>素材管理
         </UiButton>
       </template>
-
-      <div class="max-w-[720px] space-y-2">
-        <div class="flex items-center gap-2">
-          <input
-            v-model="targetDir"
-            type="text"
-            spellcheck="false"
-            aria-label="资源仓库目录"
-            :class="[controlClass('md'), 'flex-1 font-mono']"
-            placeholder="git 仓库目标目录（首次会自动 clone，已有则 pull）"
-            :disabled="isDownloading"
-          />
-          <button
-            type="button"
-            :class="buttonClass(isDownloading || downloadStatus === 'done' ? 'secondary' : downloadStatus === 'error' ? 'danger' : 'primary', 'md')"
-            :disabled="isAuthed && !isAdmin"
-            :title="isAuthed && !isAdmin ? '需要管理员权限' : isDownloading ? '点击取消' : ''"
-            @click="isDownloading ? cancelDownload() : startDownload()"
-          >
-            <UiSpinner v-if="isDownloading" :size="16" />
-            <Upload v-else-if="downloadStatus === 'done'" :size="16" aria-hidden="true" />
-            <Download v-else :size="16" aria-hidden="true" />
-            {{ buttonLabel }}
-          </button>
-        </div>
-        <div v-if="isDownloading" class="space-y-1.5">
-          <div class="flex items-center justify-between gap-3 text-meta text-muted">
-            <span class="truncate">{{ stepLabel }}</span>
-            <span class="shrink-0 tabular-nums">
-              {{ pctForBar }}%
-              <span class="mx-1 text-faint">·</span>{{ downloadMb.toFixed(1) }} MB
-              <template v-if="downloadSpeed > 0"><span class="mx-1 text-faint">·</span>{{ downloadSpeed.toFixed(1) }} MB/s</template>
-              <span class="mx-1 text-faint">·</span><span class="text-subtle">{{ etaText || '估算中' }}</span>
-            </span>
-          </div>
-          <div class="h-1 w-full overflow-hidden rounded-sm bg-surface-3">
-            <div class="h-full rounded-sm bg-accent transition-[width] duration-200" :style="{ width: pctForBar + '%' }" />
-          </div>
-          <p v-if="downloadFemaleDirs > 0" class="text-caption text-subtle tabular-nums">目标：{{ downloadFemaleDirs }} 个女性角色目录</p>
-        </div>
-        <p v-else-if="downloadStatus === 'done'" class="text-caption text-success">
-          已同步（{{ downloadMode === 'pull' ? '增量' : '首次' }}），点「更新」可再次拉取
-        </p>
-        <p v-else-if="downloadStatus === 'error'" class="truncate text-caption text-danger" :title="downloadError">
-          {{ downloadError }}
-        </p>
-        <p v-else-if="downloadStatus === 'cancelled'" class="text-caption text-subtle">
-          已取消（下次按「下载」可断点续传 .git pack）
-        </p>
-        <p v-else-if="!isAuthed" class="text-caption text-warning">下载需要管理员账号</p>
-      </div>
     </PageHeader>
 
-    <div class="page-gutter pb-12">
-      <div class="page-container space-y-4">
-        <div v-if="error" role="alert" class="flex items-start gap-3 rounded-lg border border-danger/25 bg-danger/10 px-3.5 py-3 text-meta text-danger">
-          <AlertCircle :size="16" class="mt-0.5 shrink-0" aria-hidden="true" />
-          <span>{{ error }}</span>
+    <div class="page-gutter pb-10">
+      <div class="page-container space-y-3.5">
+        <section v-if="isAdmin && assetsOpen" id="bd2-assets" class="space-y-2 rounded-xl border border-line bg-surface px-4 py-3" aria-label="素材管理">
+          <label class="block text-meta text-muted" for="bd2-download-path">基础 Spine 素材目录</label>
+          <div class="flex flex-wrap gap-2">
+            <input id="bd2-download-path" v-model="targetDir" type="text" :class="[controlClass('sm'), 'min-w-40 flex-1']" :disabled="downloadBusy" :placeholder="root || '输入服务器目录'" spellcheck="false" />
+            <UiButton v-if="downloadBusy" variant="secondary" :disabled="download.status === 'cancelling'" @click="cancelDownload">取消下载</UiButton>
+            <UiButton v-else variant="secondary" :disabled="!targetDir.trim()" @click="startDownload">
+              <template #icon><Download :size="15" /></template>同步基础素材
+            </UiButton>
+          </div>
+          <div v-if="downloadBusy" class="text-caption text-muted" role="status">
+            {{ download.status === 'cancelling' ? '正在取消' : steps[download.step] || '正在准备' }}
+            {{ Number(download.mb || 0).toFixed(1) }} MB
+            <progress :value="download.pct || 0" max="100" aria-label="同步进度" class="block h-1.5 w-full" />
+          </div>
+          <p v-else-if="download.status === 'done'" class="text-caption text-success" role="status">基础素材已同步</p>
+          <p v-if="download.error" class="break-words text-caption text-danger" role="alert">{{ download.error }}</p>
+        </section>
+
+        <div v-if="loading && !characters.length" class="flex min-h-64 items-center justify-center gap-2 text-meta text-muted" role="status">
+          <UiSpinner :size="18" />正在读取角色
         </div>
+        <div v-else-if="error && !characters.length" class="rounded-xl border border-line bg-surface">
+          <EmptyState :icon="Film" :title="error" />
+        </div>
+        <EmptyState v-else-if="!characters.length" :icon="Film" title="素材库里还没有角色" />
+        <template v-else>
+          <p v-if="error" class="text-meta text-danger" role="alert">{{ error }}</p>
+          <button
+            type="button" class="bd2-library-toggle focus-ring"
+            :aria-expanded="mobileLibrary" aria-controls="bd2-characters" @click="mobileLibrary = !mobileLibrary"
+          >
+            <UserRound :size="17" /><span>选择角色</span>
+            <strong v-if="character">{{ character.name }}</strong>
+            <ChevronRight :size="16" :class="{ 'rotate-90': mobileLibrary }" />
+          </button>
 
-        <div class="grid gap-4 xl:grid-cols-[300px_minmax(0,1fr)] xl:gap-6">
-          <aside class="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface">
-            <div class="flex items-center justify-between gap-3 px-4 pb-3 pt-4">
-              <div class="min-w-0">
-                <h2 class="text-body font-semibold text-ink">测试资源</h2>
-                <p class="mt-0.5 text-meta text-subtle tabular-nums">{{ filteredAssets.length }} / {{ assets.length }} 组 Spine</p>
-              </div>
-              <UiSpinner v-if="loading" :size="16" label="加载中" />
-            </div>
-            <div class="px-3 pb-3">
-              <UiSegmented
-                v-model="selectedKind"
-                label="资源类型"
-                block
-                :options="[
-                  { value: 'char', label: `角色 ${charAssetCount}`, icon: Box },
-                  { value: 'cutscene', label: `过场 ${cutsceneAssetCount}`, icon: Film },
-                  { value: 'illust', label: `立绘 ${illustAssetCount}`, icon: Sparkles },
-                ]"
-              />
-            </div>
-            <div class="max-h-[calc(100vh-320px)] min-h-0 divide-y divide-line overflow-y-auto border-t border-line custom-scrollbar">
-              <button
-                v-for="asset in filteredAssets"
-                :key="asset.id"
-                type="button"
-                class="block w-full px-4 py-3 text-left transition-colors focus-ring-inset"
-                :class="selectedId === asset.id ? 'bg-accent/8 shadow-[inset_2px_0_0_rgb(var(--color-accent))]' : 'hover:bg-surface-2'"
-                :aria-pressed="selectedId === asset.id"
-                @click="selectedId = asset.id"
-              >
-                <span class="block truncate text-body font-medium" :class="selectedId === asset.id ? 'text-ink' : 'text-muted'">{{ asset.title }}</span>
-                <span class="mt-0.5 block truncate text-caption text-subtle tabular-nums">{{ asset.asset_id }} · {{ asset.textures.length }} 张贴图</span>
-              </button>
-              <p v-if="!loading && filteredAssets.length === 0" class="px-4 py-10 text-center text-meta text-subtle">
-                暂无 Spine 测试资源
-              </p>
-            </div>
-          </aside>
-
-          <section class="min-w-0 overflow-hidden rounded-2xl border border-line bg-surface">
-            <div class="flex flex-col gap-3 border-b border-line px-4 py-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
-              <div class="min-w-0">
-                <h2 class="truncate text-body font-semibold text-ink">{{ selectedAsset?.title || '未选择资源' }}</h2>
-                <p class="mt-0.5 truncate font-mono text-caption text-subtle">{{ selectedAsset?.asset_id || sourceRoot || 'BD2 asset root not resolved' }}</p>
-              </div>
-              <div class="flex flex-wrap items-center gap-3">
-                <span class="text-meta text-subtle tabular-nums">{{ animationNames.length }} 个动画 · {{ skinNames.length }} 个皮肤</span>
-                <button
-                  type="button"
-                  :aria-pressed="hideEffectLayers"
-                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-meta font-medium transition-colors focus-ring"
-                  :class="hideEffectLayers ? 'border-accent/50 bg-accent/15 text-accent-glow' : 'border-line bg-surface-2 text-muted hover:border-line-strong hover:text-ink'"
-                  @click="hideEffectLayers = !hideEffectLayers"
-                >
-                  <Sparkles :size="14" aria-hidden="true" />
-                  隐藏特效层
-                </button>
-              </div>
-            </div>
-
-            <div class="relative min-h-[420px] bg-black/40 sm:min-h-[620px]">
-              <div ref="playerHost" class="bd2-spine-host absolute inset-0"></div>
-              <div
-                v-if="playerLoading"
-                class="absolute inset-0 flex items-center justify-center gap-3 bg-black/45 text-meta text-white/80"
-              >
-                <Loader2 :size="20" class="animate-spin" aria-hidden="true" />
-                加载 Spine
-              </div>
-              <div
-                v-if="playerError"
-                role="alert"
-                class="absolute left-4 right-4 top-4 flex items-start gap-3 rounded-lg border border-danger/25 bg-danger/10 px-3.5 py-3 text-meta text-danger"
-              >
-                <AlertCircle :size="16" class="mt-0.5 shrink-0" aria-hidden="true" />
-                <div class="min-w-0">
-                  <p class="font-medium">Spine 资源加载失败</p>
-                  <p class="mt-1 line-clamp-3 break-all font-mono text-caption text-danger/80" :title="playerError">{{ playerError }}</p>
+          <div class="bd2-layout">
+            <aside id="bd2-characters" class="bd2-library" :class="{ 'bd2-library-open': mobileLibrary }" aria-label="角色列表">
+              <div class="bd2-library-header">
+                <div class="flex items-center justify-between gap-2">
+                  <h2 class="text-body font-semibold text-ink">角色 <span class="ml-1 align-middle text-caption font-normal text-muted">{{ visibleCharacters.length }}</span></h2>
+                  <button type="button" class="bd2-guest-filter focus-ring" :aria-pressed="guestsOnly" title="只显示有缘之客" aria-label="只显示有缘之客" @click="guestsOnly = !guestsOnly">
+                    <ListFilter :size="16" aria-hidden="true" /><span>仅看有缘之客</span>
+                  </button>
+                </div>
+                <div class="bd2-search">
+                  <Search :size="16" aria-hidden="true" />
+                  <input v-model="search" type="search" placeholder="搜索角色或服装" aria-label="搜索角色或服装" />
+                  <button v-if="search" type="button" class="focus-ring" aria-label="清除搜索" @click="search = ''"><X :size="15" /></button>
                 </div>
               </div>
-              <EmptyState
-                v-if="!selectedAsset && !loading"
-                class="absolute inset-0"
-                :icon="Play"
-                title="没有可播放的 Spine 资源"
-                description="先在上方填写资源仓库目录并下载，再刷新列表。"
-              />
-            </div>
-          </section>
-        </div>
+              <div class="bd2-character-items">
+                <button
+                  v-for="entry in visibleCharacters"
+                  :key="entry.id" type="button" class="bd2-character focus-ring-inset"
+                  :aria-current="entry.id === characterId ? 'true' : undefined"
+                  @click="chooseCharacter(entry)"
+                >
+                  <span class="min-w-0 flex-1">
+                    <span class="block truncate text-meta font-semibold">{{ entry.name }}</span>
+                    <span class="block truncate text-caption text-muted">{{ entry.english_name !== entry.name ? entry.english_name : entry.costumes.length + ' 套服装' }}</span>
+                  </span>
+                  <Heart v-if="entry.guests.length" :size="15" class="shrink-0 text-accent" aria-label="有缘之客可用" />
+                  <Check v-else-if="entry.id === characterId" :size="15" class="shrink-0 text-accent" aria-hidden="true" />
+                </button>
+                <p v-if="!visibleCharacters.length" class="px-3 py-8 text-center text-meta text-muted">没有匹配的角色</p>
+              </div>
+            </aside>
+
+            <section v-if="character" class="bd2-viewer" :aria-label="character.name + '的动画'">
+              <header class="bd2-viewer-head">
+                <div class="bd2-viewer-label">
+                  <h2 class="text-xl font-semibold leading-tight tracking-tight text-ink">{{ character.name }}</h2>
+                  <p v-if="costume && mode !== 'guest'" class="truncate text-meta text-muted">{{ costume.name }}</p>
+                </div>
+                <div class="bd2-modes" role="group" aria-label="动画类别">
+                  <button
+                    v-for="item in modes" :key="item.value"
+                    type="button" class="bd2-mode focus-ring"
+                    :disabled="!item.available"
+                    :aria-pressed="mode === item.value"
+                    :title="!item.available ? '当前选择没有' + item.label : undefined"
+                    @click="mode = item.value"
+                  >
+                    <component :is="item.icon" :size="16" aria-hidden="true" />
+                    <span>{{ item.label }}</span>
+                  </button>
+                </div>
+              </header>
+              <div v-if="mode !== 'guest' && character.costumes.length > 1" class="bd2-costumes" role="group" aria-label="服装">
+                <button
+                  v-for="skin in character.costumes" :key="skin.id"
+                  type="button" class="bd2-costume focus-ring" :aria-pressed="skin.id === costumeId"
+                  @click="chooseCostume(skin)"
+                >{{ skin.name }}</button>
+              </div>
+              <div v-else-if="mode === 'guest' && character.guests.length > 1" class="bd2-costumes" role="group" aria-label="有缘之客场景">
+                <button
+                  v-for="item in character.guests" :key="item.id"
+                  type="button" class="bd2-costume focus-ring" :aria-pressed="item.id === guestId"
+                  @click="guestId = item.id"
+                >{{ item.name }}</button>
+              </div>
+              <Bd2ViewerStage v-if="model || guest && mode === 'guest'" :mode="mode" :model="model" :guest="mode === 'guest' ? guest : null" :title="character.name" />
+              <EmptyState v-else :icon="Film" title="这套服装还没有可播放素材" />
+            </section>
+          </div>
+        </template>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.bd2-spine-host :deep(.spine-player) {
+.bd2-layout { display: grid; grid-template-columns: minmax(195px, 258px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.bd2-library, .bd2-viewer { min-width: 0; border: 1px solid rgb(var(--color-line)); border-radius: 13px; }
+.bd2-library { background: rgb(var(--color-surface-2)); }
+.bd2-viewer { overflow: clip; background: rgb(var(--color-surface)); }
+.bd2-library-header { display: grid; gap: 9px; padding: 12px 12px 10px; border-bottom: 1px solid rgb(var(--color-line)); }
+.bd2-character-items { max-height: min(70vh, 890px); overflow: auto; padding: 5px 6px; scrollbar-width: thin; }
+.bd2-character {
   width: 100%;
-  height: 100%;
-  background: transparent;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  color: rgb(var(--color-ink));
+  padding: 7px 8px;
 }
-
-.bd2-spine-host :deep(canvas) {
-  width: 100% !important;
-  height: 100% !important;
+.bd2-character + .bd2-character { margin-top: 2px; }
+.bd2-character:hover, .bd2-character[aria-current='true'] { background: rgb(var(--color-surface-3)); }
+.bd2-character[aria-current='true'] { box-shadow: inset 3px 0 0 rgb(var(--color-accent)); }
+.bd2-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  border: 1px solid rgb(var(--color-line));
+  border-radius: 8px;
+  color: rgb(var(--color-muted));
+  background: rgb(var(--color-surface));
 }
-
-/* The player's own error overlay (inline-styled raw text on black) duplicates
-   the playerError banner — its config.error callback always fires — so hide it. */
-.bd2-spine-host :deep(.spine-player-error) {
-  display: none !important;
+.bd2-search:focus-within { outline: 2px solid rgb(var(--color-accent)); }
+.bd2-search input { min-width: 0; min-height: 35px; flex: 1; outline: none; background: transparent; color: rgb(var(--color-ink)); font-size: .8rem; }
+.bd2-search input::-webkit-search-cancel-button { display: none; }
+.bd2-search button { display: grid; width: 22px; height: 25px; place-items: center; border-radius: 4px; }
+.bd2-guest-filter, .bd2-mode, .bd2-costume {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: rgb(var(--color-muted));
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.bd2-guest-filter { padding: 5px 6px; font-size: .75rem; }
+.bd2-guest-filter:hover, .bd2-guest-filter[aria-pressed='true'] { color: rgb(var(--color-ink)); background: rgb(var(--color-surface-3)); }
+.bd2-viewer-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 9px 18px; padding: 12px 14px; }
+.bd2-viewer-label { min-width: 0; display: grid; gap: 2px; }
+.bd2-modes { display: flex; gap: 3px; padding: 3px; border: 1px solid rgb(var(--color-line)); border-radius: 10px; background: rgb(var(--color-surface-2)); }
+.bd2-mode { min-height: 34px; padding: 0 9px; font-size: .84rem; font-weight: 600; }
+.bd2-mode:hover:not(:disabled), .bd2-mode[aria-pressed='true'] { color: rgb(var(--color-ink)); background: rgb(var(--color-surface-3)); }
+.bd2-mode[aria-pressed='true'] { box-shadow: inset 0 -2px 0 rgb(var(--color-accent)); }
+.bd2-mode:disabled { opacity: .48; }
+.bd2-costumes { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; padding: 2px 14px 10px; }
+.bd2-costume { flex: none; min-height: 32px; padding: 3px 10px; border: 1px solid transparent; font-size: .8rem; }
+.bd2-costume:hover { color: rgb(var(--color-ink)); }
+.bd2-costume[aria-pressed='true'] { border-color: rgb(var(--color-line)); color: rgb(var(--color-ink)); background: rgb(var(--color-surface-2)); }
+.bd2-library-toggle { display: none; }
+@media (max-width: 820px) {
+  .bd2-layout { grid-template-columns: minmax(0, 1fr); }
+  .bd2-library-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 42px;
+    padding: 4px 12px;
+    border: 1px solid rgb(var(--color-line));
+    border-radius: 9px;
+    color: rgb(var(--color-muted));
+    background: rgb(var(--color-surface-2));
+    font-size: .84rem;
+  }
+  .bd2-library-toggle strong { margin-left: auto; color: rgb(var(--color-ink)); }
+  .bd2-library { display: none; }
+  .bd2-library-open { display: block; }
+  .bd2-character-items { max-height: min(42svh, 330px); }
+}
+@media (max-width: 410px) {
+  .bd2-modes { width: 100%; }
+  .bd2-mode { flex: 1; padding-inline: 4px; font-size: .77rem; }
+  .bd2-mode svg { width: 14px; }
+  .bd2-viewer-head { padding-inline: 10px; }
+  .bd2-costumes { padding-inline: 10px; }
 }
 </style>

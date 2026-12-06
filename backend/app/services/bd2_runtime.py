@@ -60,35 +60,29 @@ def _bd2_asset_root(db: Session) -> str:
     raise HTTPException(status_code=404, detail="BD2 asset root not found")
 
 
-def _bd2_char_info(root: str) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
-    """Return (costume_meta, spine_to_char).
-
-    ``costume_meta`` maps costume_id → {char_name, costume_name, …} (unchanged).
-    ``spine_to_char`` maps every spine directory name (char, cutscene, illust)
-    to its owning character name for gender filtering.
-    """
+def _bd2_char_rows(root: str) -> list[dict]:
     path = os.path.join(root, BD2_CHARINFO_FILENAME)
-    empty: dict[str, dict[str, str]] = {}
-    empty_map: dict[str, str] = {}
-    if not os.path.exists(path):
-        return empty, empty_map
     try:
-        with open(path, "r", encoding="utf-8-sig", errors="replace") as file:
+        with open(path, encoding="utf-8-sig", errors="replace") as file:
             text = file.read()
-        # Upstream currently has one malformed object missing a comma before
-        # "cutscene"; repair that known typo so names still resolve.
+        # A legacy export omitted a comma before "cutscene".
         text = re.sub(
             r'("censored_spine"\s*:\s*"[^"]+")\s*("cutscene"\s*:)',
-            r"\1,\n        \2",
+            r"\1,\n\2",
             text,
         )
         rows = json.loads(text)
-    except Exception:
-        return empty, empty_map
+    except (OSError, ValueError):
+        return []
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
+
+def _bd2_char_info(root: str) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
+    """Map costume IDs to labels, and Spine IDs to their character names."""
+    rows = _bd2_char_rows(root)
     out: dict[str, dict[str, str]] = {}
     spine_to_char: dict[str, str] = {}
-    for char in rows if isinstance(rows, list) else []:
+    for char in rows:
         char_name = str(char.get("charName") or "").strip()
         for costume in char.get("costumes") or []:
             costume_id = str(costume.get("costumeId") or "").strip()
@@ -521,7 +515,7 @@ def _bd2_female_spine_dirs(char_info_json_text: str) -> list[str]:
         if isinstance(name, str) and name.strip():
             dirs.append(name.strip())
 
-    for char in rows if isinstance(rows, list) else []:
+    for char in rows:
         char_name = str(char.get("charName") or "").strip()
         if char_name in _BD2_MALE_CHARACTERS:
             continue

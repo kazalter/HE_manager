@@ -36,13 +36,8 @@ export default defineConfig({
             if (id.includes('artplayer')) {
               return 'artplayer'
             }
-            if (
-              id.includes('@esotericsoftware/spine-player') ||
-              id.includes('@esotericsoftware/spine-core') ||
-              id.includes('@esotericsoftware/spine-webgl')
-            ) {
-              return 'spine-player'
-            }
+            // Leave the two lazy Spine runtimes in their own dependency graphs.
+            if (id.includes('@esotericsoftware/spine-')) return
             if (id.includes('lucide-vue-next')) {
               return 'lucide-icons'
             }

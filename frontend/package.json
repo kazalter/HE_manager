@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@esotericsoftware/spine-player": "4.1.11",
+    "@esotericsoftware/spine-player-42": "npm:@esotericsoftware/spine-player@4.2.120",
     "artplayer": "^5.4.0",
     "artplayer-plugin-vtt-thumbnail": "^1.1.0",
     "autoprefixer": "^10.5.0",
@@ -35,7 +36,9 @@
     "vue-tsc": "^3.2.6"
   },
   "overrides": {
-    "@esotericsoftware/spine-core": "4.1.11",
-    "@esotericsoftware/spine-webgl": "4.1.11"
+    "@esotericsoftware/spine-player@4.1.11": {
+      "@esotericsoftware/spine-core": "4.1.11",
+      "@esotericsoftware/spine-webgl": "4.1.11"
+    }
   }
 }
