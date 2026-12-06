@@ -9,7 +9,8 @@ export interface GuestAudioData {
   points: Record<string, SoundRow>
   events: Record<string, { file?: string; loop?: boolean; languages?: Partial<Record<VoiceLanguage, string>> }>
 }
-interface Sound { hash: string; voice: boolean; loop: boolean; fallbackHashes?: string[] }
+interface Clip { hash: string; loop: boolean }
+interface Sound extends Clip { voice: boolean; fallbacks?: Clip[] }
 const phases = { click: 'sound', motion: 'soundMotion', loop: 'longPressLoop', success: 'longPressSuccess', fail: 'longPressFail' }
 
 const voiceSuffix = { 'ja-JP': 'JP', 'ko-KR': 'KR' }
@@ -22,16 +23,21 @@ function resolveSound(data: GuestAudioData, name: string | undefined, voice: boo
     const localizedSound = (locale: VoiceLanguage) => {
       const localized = data.events['event:/Voices/' + name + '_' + voiceSuffix[locale]]
       const hash = [entry?.languages?.[locale], localized?.languages?.[locale], localized?.file].find(validHash)
-      return hash ? { hash, voice, loop: loop || Boolean(entry?.loop ?? localized?.loop) } : undefined
+      return hash ? { hash, loop: loop || Boolean(entry?.loop ?? localized?.loop) } : undefined
     }
-    const defaultSound = validHash(entry?.file) ? { hash: entry.file, voice, loop: loop || Boolean(entry.loop) } : undefined
+    const defaultSound = validHash(entry?.file) ? { hash: entry.file, loop: loop || Boolean(entry.loop) } : undefined
     const candidates = language === 'ja-JP'
       ? [localizedSound('ja-JP'), localizedSound('ko-KR'), defaultSound]
       : [localizedSound('ko-KR'), defaultSound, localizedSound('ja-JP')]
     const [sound, ...alternatives] = candidates.filter(candidate => candidate !== undefined)
     if (!sound) return []
-    const fallbackHashes = [...new Set(alternatives.map(candidate => candidate.hash))].filter(hash => hash !== sound.hash)
-    return fallbackHashes.length ? [{ ...sound, fallbackHashes }] : [sound]
+    const seen = new Set([sound.hash])
+    const fallbacks = alternatives.filter(candidate => {
+      if (seen.has(candidate.hash)) return false
+      seen.add(candidate.hash)
+      return true
+    })
+    return fallbacks.length ? [{ ...sound, voice, fallbacks }] : [{ ...sound, voice }]
   }
   const hash = [entry?.languages?.[language], entry?.languages?.['ko-KR'], entry?.file].find(validHash)
   return hash ? [{ hash, voice, loop: loop || Boolean(entry?.loop) }] : []
@@ -51,7 +57,11 @@ export function pointSounds(data: GuestAudioData, language: VoiceLanguage, point
     const loop = phase === 'loop' && Array.isArray(flags) && flags[autoIndex ? 0 : index] === 1
     const sounds = resolveSound(data, name, kind === 'Voice', language, loop)
     const held = phase === 'loop' || (point.drag && phase === 'click' && index === 0)
-    return sounds.map(sound => ({ ...sound, loop: Boolean(held && sound.loop) }))
+    if (held) return sounds
+    return sounds.map(sound => ({
+      ...sound, loop: false,
+      ...(sound.fallbacks && { fallbacks: sound.fallbacks.map(clip => ({ ...clip, loop: false })) }),
+    }))
   })
 }
 
@@ -120,20 +130,18 @@ export function guestAudio(data: GuestAudioData, language: VoiceLanguage, subtit
   }
 
   async function playSound(sound: Sound, current: number, began: number) {
-    let clip: AudioBuffer | undefined
-    let hash = sound.hash
-    for (const candidate of [sound.hash, ...(sound.fallbackHashes ?? [])]) {
+    let decoded: { clip: AudioBuffer; variant: Clip } | undefined
+    for (const variant of [sound, ...(sound.fallbacks ?? [])]) {
       if (current !== sequence || abort.signal.aborted) return
       try {
-        clip = await buffer(candidate)
-        hash = candidate
+        decoded = { clip: await buffer(variant.hash), variant }
         break
       } catch {
         // Try the next voice configured for this action.
       }
     }
     if (current !== sequence || abort.signal.aborted) return
-    if (!clip) {
+    if (!decoded) {
       warning.value = '部分互动声音未能载入'
       return
     }
@@ -141,12 +149,13 @@ export function guestAudio(data: GuestAudioData, language: VoiceLanguage, subtit
     if (current !== sequence || abort.signal.aborted) return
     if (!context || context.state !== 'running') return
 
+    const { clip, variant: { hash, loop } } = decoded
     const offset = Math.max(0, (performance.now() - began) / 1000)
     const duration = clip.duration
-    if (!duration || (!sound.loop && offset >= duration)) return
+    if (!duration || (!loop && offset >= duration)) return
     const node = context.createBufferSource()
     node.buffer = clip
-    node.loop = sound.loop
+    node.loop = loop
     node.connect(context.destination)
     active.add(node)
     if (sound.voice && typeof subtitles[hash] === 'string') caption.value = subtitles[hash]!
@@ -155,14 +164,14 @@ export function guestAudio(data: GuestAudioData, language: VoiceLanguage, subtit
       node.disconnect()
       if (sound.voice && current === sequence) caption.value = ''
     }
-    node.start(context.currentTime, sound.loop ? offset % duration : offset)
+    node.start(context.currentTime, loop ? offset % duration : offset)
   }
 
   function play(sounds: Sound[], isLoop = false) {
     if (!sounds.length || abort.signal.aborted) return
     stop()
     warning.value = ''
-    loopPhase = isLoop || sounds.some(sound => sound.loop)
+    loopPhase = isLoop || sounds.some(sound => sound.loop || sound.fallbacks?.some(clip => clip.loop))
     const began = performance.now()
     for (const sound of sounds) void playSound(sound, sequence, began)
   }

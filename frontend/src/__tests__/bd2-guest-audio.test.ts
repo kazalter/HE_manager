@@ -17,7 +17,7 @@ const data: GuestAudioData = {
 afterEach(() => vi.unstubAllGlobals())
 
 function mockWebAudio() {
-  const started: { when: number; clip: number }[] = []
+  const started: { when: number; clip: number; loop: boolean }[] = []
   const nodes: { onended?: () => void }[] = []
   class Context {
     state = 'running'
@@ -29,8 +29,9 @@ function mockWebAudio() {
     createBufferSource() {
       const node = {
         buffer: undefined as { clip: number } | undefined,
+        loop: false,
         onended: undefined,
-        start: (when: number) => started.push({ when, clip: node.buffer!.clip }),
+        start: (when: number) => started.push({ when, clip: node.buffer!.clip, loop: node.loop }),
         stop() {}, connect() {}, disconnect() {},
       }
       nodes.push(node)
@@ -93,6 +94,25 @@ describe('guest audio', () => {
     await vi.waitFor(() => expect(started.map(sound => sound.clip)).toEqual([3, 2]))
     expect(player.caption.value).toBe('韩语字幕')
     expect(player.warning.value).toBe('')
+    player.close()
+  })
+
+  it('uses the fallback clip’s loop setting only in a phase that allows looping', async () => {
+    const { started } = mockWebAudio()
+    const localized: GuestAudioData = {
+      points: { '1:2': { soundVoiceName: ['Common/loop', 'Common/loop'] } },
+      events: {
+        'event:/Voices/Common/loop_JP': { file: jp },
+        'event:/Voices/Common/loop_KR': { file: kr, loop: true },
+      },
+    }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith(jp + '.ogg')
+      ? new Response(null, { status: 404 }) : new Response(new Uint8Array([2]))))
+    const player = guestAudio(localized, 'ja-JP', {})
+    player.point(point, 'click', 0)
+    await vi.waitFor(() => expect(started.map(sound => sound.loop)).toEqual([true]))
+    player.point(point, 'click', 1)
+    await vi.waitFor(() => expect(started.map(sound => sound.loop)).toEqual([true, false]))
     player.close()
   })
 })
