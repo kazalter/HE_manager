@@ -100,10 +100,12 @@ const hasRegion = (corners: Coordinates[] | undefined) =>
 const publishedInteractionDefaults: Partial<Record<string, {
   pointKey: string
   options: Pick<GuestPoint, 'tapTrigger' | 'destinationPriority' | 'stopPreviousAudioOnLoop'>
+  holdOptions?: Pick<NonNullable<GuestPoint['hold']>, 'repeatAudioOnLoop'>
 }>> = {
   illust_dating21: {
     pointKey: '-3086921495439732494',
     options: { destinationPriority: 'newest', stopPreviousAudioOnLoop: true },
+    holdOptions: { repeatAudioOnLoop: true },
   },
   illust_dating23: { pointKey: '-3211027075416700391', options: { tapTrigger: 'press' } },
 }
@@ -119,13 +121,16 @@ export function readGuestScene(value: unknown, expectedId: string, poseIds: stri
     )) {
     throw new Error('场景配置与已安装的姿势素材不匹配')
   }
+  const defaults = publishedInteractionDefaults[expectedId]
   const points = scene.points.filter(point => point && typeof point.key === 'string'
     && typeof point.bone === 'string' && hasRegion(point.corners))
-  const defaults = publishedInteractionDefaults[expectedId]
-  return {
-    ...scene,
-    points: defaults ? points.map(point => point.key === defaults.pointKey ? { ...defaults.options, ...point } : point) : points,
-  }
+    .map(point => {
+      if (!defaults || point.key !== defaults.pointKey) return point
+      const configured = { ...defaults.options, ...point }
+      if (defaults.holdOptions && point.hold) configured.hold = { ...defaults.holdOptions, ...point.hold }
+      return configured
+    })
+  return { ...scene, points }
 }
 
 function inside(polygon: Coordinates[], pt: Point) {

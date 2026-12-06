@@ -298,19 +298,22 @@ describe('BD2 guest pointer lifecycle', () => {
     }, 'scene', ['pose'])).toThrow('姿势素材')
   })
 
-  it('loads the verified input options on the matching published point without overriding local configuration', () => {
+  it('loads the verified interaction options on the matching published point without overriding local configuration', () => {
     const tap = { ...scene.points[0]!, key: '-3211027075416700391' }
-    const drag = { ...scene.points[2]!, key: '-3086921495439732494' }
+    const drag = { ...scene.points[2]!, key: '-3086921495439732494', hold: { mode: 2, time: 0.5 } }
     const read = (sceneId: string, points: GuestScene['points']) =>
       readGuestScene({ schemaVersion: 1, sceneId, scene: { ...scene, points } }, sceneId, ['pose']).points
 
     expect(read('illust_dating23', [tap, drag])).toEqual([{ ...tap, tapTrigger: 'press' }, drag])
     expect(read('illust_dating21', [tap, drag])).toEqual([tap, {
       ...drag, destinationPriority: 'newest', stopPreviousAudioOnLoop: true,
+      hold: { ...drag.hold, repeatAudioOnLoop: true },
     }])
     expect(read('local-scene', [tap, drag])).toEqual([tap, drag])
     const explicitTap = { ...tap, tapTrigger: 'release' as const }
     expect(read('illust_dating23', [explicitTap])).toEqual([explicitTap])
+    const explicitHold = { ...drag, hold: { ...drag.hold, repeatAudioOnLoop: false } }
+    expect(read('illust_dating21', [explicitHold])[0]?.hold).toEqual(explicitHold.hold)
   })
 })
 
