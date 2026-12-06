@@ -117,7 +117,7 @@ class Bd2CatalogTests(TestCase):
             }
         [character] = character_catalog(str(self.root), [
             asset("char", "char000201"), asset("char", "char000201_c"),
-            asset("cutscene", "cutscene_char000291"),
+            asset("cutscene", "cutscene_char000291"), asset("cutscene", "cutscene_char000201_c"),
         ])
         [costume] = character["costumes"]
         self.assertEqual(costume["id"], "000201")

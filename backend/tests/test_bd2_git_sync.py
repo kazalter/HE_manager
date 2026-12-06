@@ -96,6 +96,17 @@ class Bd2SparsePathsTest(unittest.TestCase):
         self.assertIn("spine/illust/illust_anya_guest", paths)
         self.assertEqual(len(paths), 3)
 
+    def test_sparse_sync_does_not_recreate_replaced_or_censored_skills(self):
+        paths = main_mod._bd2_sparse_paths(
+            ["cutscene_char000201", "cutscene_char000202_c", "cutscene_char000203", "illust_anya_guest"],
+            {"cutscene_char000201"},
+        )
+        self.assertEqual(paths, [
+            "CharInfo(Dropped).json",
+            "spine/cutscenes/cutscene_char000203",
+            "spine/illust/illust_anya_guest",
+        ])
+
 
 class Bd2AtlasAliasTest(unittest.TestCase):
     def test_non_ascii_region_gets_spine41_signed_byte_alias(self):

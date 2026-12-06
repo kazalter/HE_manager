@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 from urllib.parse import quote
 
+from .bd2_release import atlas_pages
 from .bd2_runtime import _bd2_char_rows
 
 
@@ -117,31 +118,13 @@ def _preview_url(path: str) -> str:
     return "/bd2/spine/preview/" + quote(path, safe="/")
 
 
-def _atlas_pages(path: Path) -> list[str]:
-    pages = []
-    expect_page = True
-    try:
-        for line in path.read_text(encoding="utf-8-sig").splitlines():
-            line = line.strip()
-            if not line:
-                expect_page = True
-            elif expect_page:
-                if ":" in line or "/" in line or "\\" in line:
-                    return []
-                pages.append(line)
-                expect_page = False
-    except (OSError, UnicodeError):
-        return []
-    return pages
-
-
 def _preview_model(root: str, owner: str, directory: str, skeleton: str, atlas: str, runtime: str) -> dict | None:
     if not all(isinstance(name, str) and "/" not in name for name in (skeleton, atlas)):
         return None
     atlas_path = preview_file(root, f"{directory}/{atlas}")
     if not atlas_path or not preview_file(root, f"{directory}/{skeleton}"):
         return None
-    pages = _atlas_pages(atlas_path)
+    pages = atlas_pages(atlas_path)
     if not pages or any(not preview_file(root, f"{directory}/{page}") for page in pages):
         return None
     return {
@@ -179,8 +162,11 @@ def _release_models(root: str, aliases: dict) -> tuple[dict, list]:
                     key: name for key, name in aliases_map.items() if isinstance(name, str) and name
                 }
             timeline = f"{directory}/timeline.json"
-            if kind == "cutscene" and meta.get("timeline") == "timeline.json" and preview_file(root, timeline):
-                model["timeline_url"] = _preview_url(timeline)
+            if kind == "cutscene":
+                if meta.get("timeline") == "timeline.json" and preview_file(root, timeline):
+                    model["timeline_url"] = _preview_url(timeline)
+                if meta.get("edition") in ("r18", "shared"):
+                    model["edition"] = meta["edition"]
             label = meta.get("label")
             label = label if isinstance(label, str) and label.strip() else owner
             if kind == "standing" and meta.get("category") == "npc":
@@ -266,8 +252,11 @@ def character_catalog(root: str, assets: list[dict]) -> list[dict]:
         for costume in character.get("costumes") or []
         if isinstance(costume, dict) and isinstance(costume.get("censored_spine"), str)
     }
-    assets = [asset for asset in assets if asset["kind"] != "char"
-              or (asset["asset_id"] not in censored and not asset["asset_id"].endswith("_c"))]
+    assets = [
+        asset for asset in assets
+        if not (asset["kind"] in ("char", "cutscene") and asset["asset_id"].endswith("_c"))
+        and not (asset["kind"] == "char" and asset["asset_id"] in censored)
+    ]
     asset_by_id = {asset["asset_id"]: asset for asset in assets}
     imported, npc = _release_models(root, canonical_ids)
     catalog = []
@@ -312,30 +301,28 @@ def character_catalog(root: str, assets: list[dict]) -> list[dict]:
             if canonical_ids.get(costume_id, costume_id) != costume_id:
                 continue
             equivalents = [costume_id, *(key for key, value in aliases.items() if value == costume_id)]
-            for suffix in ("", "_c"):
-                standing_ids = [meta.get("spine"), *(f"char{equivalent}" for equivalent in equivalents)] if not suffix else []
-                cutscene_ids = [meta.get("cutscene")] if not suffix else []
-                cutscene_ids.extend(f"cutscene_char{equivalent}{suffix}" for equivalent in equivalents)
-                standing = next((asset_by_id[key] for key in standing_ids if key in asset_by_id), None)
-                cutscene = next((asset_by_id[key] for key in cutscene_ids if key in asset_by_id), None)
-                native = imported.get(costume_id, {}) if not suffix else {}
-                if not (standing or cutscene or native):
-                    continue
-                visible_ids.update(asset["id"] for asset in (standing, cutscene) if asset)
-                actual_cutscene = (cutscene or {}).get("asset_id", "").removeprefix("cutscene_char").removesuffix("_c")
-                timeline = next((
-                    path for equivalent in (actual_cutscene, *equivalents)
-                    if preview_file(root, path := f"cutscene/{equivalent}.json")
-                ), None) if cutscene else None
-                localized = library_costumes.get(costume_id, {}).get("costume_name")
-                label = localized.get("cn") if isinstance(localized, dict) else ""
-                source_label = native.get("label", "").split(": ", 1)[-1]
-                costumes.append({
-                    "id": costume_id + suffix,
-                    "name": (label or meta.get("costumeName") or source_label or costume_id) + ("（和谐版）" if suffix else ""),
-                    "standing": native.get("standing") or (_model(standing) if standing else None),
-                    "cutscene": native.get("cutscene") or (_model(cutscene, timeline) if cutscene else None),
-                })
+            standing_ids = [meta.get("spine"), *(f"char{equivalent}" for equivalent in equivalents)]
+            cutscene_ids = [meta.get("cutscene"), *(f"cutscene_char{equivalent}" for equivalent in equivalents)]
+            standing = next((asset_by_id[key] for key in standing_ids if key in asset_by_id), None)
+            cutscene = next((asset_by_id[key] for key in cutscene_ids if key in asset_by_id), None)
+            native = imported.get(costume_id, {})
+            if not (standing or cutscene or native):
+                continue
+            visible_ids.update(asset["id"] for asset in (standing, cutscene) if asset)
+            actual_cutscene = (cutscene or {}).get("asset_id", "").removeprefix("cutscene_char")
+            timeline = next((
+                path for equivalent in (actual_cutscene, *equivalents)
+                if preview_file(root, path := f"cutscene/{equivalent}.json")
+            ), None) if cutscene else None
+            localized = library_costumes.get(costume_id, {}).get("costume_name")
+            label = localized.get("cn") if isinstance(localized, dict) else ""
+            source_label = native.get("label", "").split(": ", 1)[-1]
+            costumes.append({
+                "id": costume_id,
+                "name": label or meta.get("costumeName") or source_label or costume_id,
+                "standing": native.get("standing") or (_model(standing) if standing else None),
+                "cutscene": native.get("cutscene") or (_model(cutscene, timeline) if cutscene else None),
+            })
         candidate_scenes = _scene_ids(extra.get("datingIds"))
         candidate_scenes.extend(
             f"illust_dating{key}" for key, value in scene_owners.items()

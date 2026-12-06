@@ -566,11 +566,12 @@ def _bd2_female_spine_dirs(char_info_json_text: str) -> list[str]:
     return dirs
 
 
-def _bd2_sparse_paths(female_dirs: list[str]) -> list[str]:
+def _bd2_sparse_paths(female_dirs: list[str], covered_skills: set[str] | None = None) -> list[str]:
     """Select skill cutscenes and interactions from the legacy repository."""
     paths: set[str] = set()
+    covered_skills = covered_skills or set()
     for d in female_dirs:
-        if d.startswith("cutscene_"):
+        if d.startswith("cutscene_") and not d.endswith("_c") and d not in covered_skills:
             paths.add(f"spine/cutscenes/{d}")
         elif d.startswith("illust_"):
             paths.add(f"spine/illust/{d}")
@@ -580,7 +581,19 @@ def _bd2_sparse_paths(female_dirs: list[str]) -> list[str]:
 
 def _bd2_init_sparse_repo(target_dir: str, female_dirs: list[str]) -> None:
     """Apply the same exact sparse-checkout paths on clone and pull."""
-    paths = _bd2_sparse_paths(female_dirs)
+    from .bd2_viewer import _json, _release_models
+
+    aliases = {
+        source: canonical for entry in _json(Path(target_dir) / "preview" / "index.json").values()
+        if isinstance(entry, dict) and isinstance(mapping := entry.get("costumeIdAliases"), dict)
+        for source, canonical in mapping.items() if isinstance(canonical, str)
+    }
+    imported, _ = _release_models(target_dir, aliases)
+    installed = {owner for owner, model in imported.items() if model.get("cutscene")}
+    covered_skills = {
+        f"cutscene_char{owner}" for owner in installed | {source for source, owner in aliases.items() if owner in installed}
+    }
+    paths = _bd2_sparse_paths(female_dirs, covered_skills)
     with _BD2_STATE_LOCK:
         _BD2_DOWNLOAD_STATE["sparse_paths"] = paths
     patterns = [f"/{p}/" if "/" in p else f"/{p}" for p in paths]

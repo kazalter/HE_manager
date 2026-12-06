@@ -3,6 +3,7 @@ export interface SpineSource {
   skeleton_url: string
   atlas_url: string
   runtime: '4.1' | '4.2'
+  edition?: 'r18' | 'shared'
   timeline_url?: string
   animation_aliases?: Record<string, string>
 }

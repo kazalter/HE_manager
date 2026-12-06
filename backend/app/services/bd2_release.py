@@ -22,7 +22,7 @@ FILENAME = re.compile(r'[^/\\\x00<>:"|?*]+')
 CHECKSUM = re.compile(r"[a-f0-9]{64}")
 REVISION = re.compile(r"[a-f0-9]{16}")
 PART_BYTES = 256 * 1024
-STEPS = ("standing-previews", "cutscene-previews", "ultimate-options", "character-version-options")
+STEPS = ("standing-previews", "character-version-options")
 
 
 class ImportCancelled(Exception):
@@ -51,6 +51,24 @@ def valid_file(path, checksum, size=None):
         return False
     with path.open("rb") as data:
         return file_digest(data, "sha256").hexdigest() == checksum
+
+
+def atlas_pages(path):
+    pages = []
+    expect_page = True
+    try:
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip()
+            if not line:
+                expect_page = True
+            elif expect_page:
+                if ":" in line or "/" in line or "\\" in line:
+                    return []
+                pages.append(line)
+                expect_page = False
+    except (OSError, UnicodeError):
+        return []
+    return pages
 
 
 def fetch(url, target, check_cancelled, byte_range=None, max_bytes=None):
@@ -213,9 +231,10 @@ def model_plan(job, cache, dest, check_cancelled):
             ]}
             for track in tracks if track["targetComponentId"] == component["id"] and track["trackIndex"] == 0 and track["clips"]
         ]
-        if selected:
-            timeline = {"duration": scene["timeline"]["durationSeconds"], "tracks": selected}
-            model["timeline"] = "timeline.json"
+        if not selected:
+            raise ValueError(f"Missing complete skill timeline for {owner}")
+        timeline = {"duration": scene["timeline"]["durationSeconds"], "tracks": selected}
+        model["timeline"] = "timeline.json"
     files = [(file["url"], folder / name, file["sha256"], file["bytes"]) for name, file in downloads.items()]
     return folder, model, timeline, files
 
@@ -223,21 +242,16 @@ def model_plan(job, cache, dest, check_cancelled):
 def release_jobs(release, indices, existing, installed, aliases, excluded, existing_standing_only=False):
     changed = {entry["id"] for entry in release["items"]}
     versions = {entry["id"]: entry for entry in indices["character-version-options"]["items"]}
-    cutscenes = {entry["id"]: entry for entry in indices["cutscene-previews"]["items"]}
-    ultimates = {entry["id"]: entry["options"] for entry in indices["ultimate-options"]["items"]}
     jobs = []
 
     def add(owner, kind, label, original, r18, animation_aliases=None):
-        if not r18 and (kind == "standing" or not original):
+        if not r18:
             return
         canonical = aliases.get(owner, owner)
-        chosen = r18 or original
-        edition = "r18" if r18 and (r18 != original or animation_aliases) else "shared" if r18 else "original"
+        edition = "r18" if r18 != original or animation_aliases else "shared"
         prior = installed.get(owner, {}).get(kind, {})
-        if prior.get("edition") in {"r18", "shared"} and not r18:
-            return
         if (
-            prior.get("sourceCatalog") == chosen
+            prior.get("sourceCatalog") == r18
             and prior.get("edition") == edition
             and (owner not in changed or prior.get("releaseRevision") == release["revision"])
             and existing.get(canonical, {}).get(kind)
@@ -248,7 +262,7 @@ def release_jobs(release, indices, existing, installed, aliases, excluded, exist
             and edition != "r18" and not existing_standing_only
         ):
             return
-        jobs.append((owner, kind, label, "character", chosen, edition, animation_aliases or {}))
+        jobs.append((owner, kind, label, "character", r18, edition, animation_aliases or {}))
 
     for standing in indices["standing-previews"]["items"]:
         owner, label = standing["id"], standing["label"]
@@ -274,8 +288,7 @@ def release_jobs(release, indices, existing, installed, aliases, excluded, exist
             continue
 
         ultimate = version.get("ultimate") or {}
-        legacy = [cutscenes[option] for option in ultimates.get(owner, []) if option in cutscenes]
-        original = next((item for item in ultimate.get("original") or legacy if item["variant"] == "cutscene"), {})
+        original = next((item for item in ultimate.get("original") or [] if item["variant"] == "cutscene"), {})
         r18 = next((item for item in ultimate.get("r18") or [] if item["variant"] == "cutscene"), {})
         add(owner, "cutscene", label, original.get("catalogUrl"), r18.get("catalogUrl"))
     return jobs
@@ -338,10 +351,9 @@ def import_release(root, cache, *, catalog=None, workers=8, check_cancelled=_noo
         candidates = []
         if REVISION.fullmatch(old_revision) and old_revision != model["revision"]:
             candidates.append(library / kind / owner / old_revision)
-        if kind == "standing":
-            asset = existing.get(aliases.get(owner, owner), {}).get(kind) or {}
-            url = asset.get("skeleton_url") or ""
-            if path := standing_source(root, url):
+        asset = existing.get(aliases.get(owner, owner), {}).get(kind) or {}
+        if path := installed_model_source(root, kind, asset.get("skeleton_url") or ""):
+            if path not in candidates:
                 candidates.append(path)
         for source, target, checksum, size in files:
             check_cancelled()
@@ -374,6 +386,10 @@ def import_release(root, cache, *, catalog=None, workers=8, check_cancelled=_noo
         copy_verified(source, target, checksum, size)
     check_cancelled()
     published = publish_models(library, release, jobs, plans)
+    for job, _ in published:
+        owner, kind, *_ = job
+        if kind == "cutscene":
+            discard_replaced_legacy_skill(root, catalog or {}, aliases.get(owner, owner))
     changed = [
         job for job, model in published
         if not existing.get(aliases.get(job[0], job[0]), {}).get(job[1])
@@ -408,9 +424,11 @@ def copy_verified(source, target, checksum, size):
         staging.unlink(missing_ok=True)
 
 
-def standing_source(root, url):
-    for prefix, subdir in (("/bd2/spine/char/", "spine/char"),
-                           ("/bd2/spine/preview/release/standing/", "preview/release/standing")):
+def installed_model_source(root, kind, url):
+    legacy = "char" if kind == "standing" else "cutscene"
+    legacy_folder = "char" if kind == "standing" else "cutscenes"
+    for prefix, subdir in ((f"/bd2/spine/{legacy}/", f"spine/{legacy_folder}"),
+                           (f"/bd2/spine/preview/release/{kind}/", f"preview/release/{kind}")):
         if url.startswith(prefix):
             base = root / subdir
             folder = base / PurePosixPath(unquote(url.removeprefix(prefix))).parent
@@ -419,11 +437,40 @@ def standing_source(root, url):
     return None
 
 
-def discard_old_standing(root, owner, revision, active_revision):
+def discard_replaced_legacy_skill(root, catalog, costume_id):
+    prefix = "/bd2/spine/cutscene/"
+    urls = [
+        (costume["id"], (costume.get("cutscene") or {}).get("skeleton_url") or "")
+        for character in catalog.get("characters", []) for costume in character["costumes"]
+    ]
+    candidates = [url for owner, url in urls if owner == costume_id and url.startswith(prefix)]
+    if len(candidates) != 1:
+        return
+    asset_id = PurePosixPath(unquote(candidates[0].removeprefix(prefix))).parent.name
+    if not re.fullmatch(r"cutscene_char\d{6}(?:_c)?", asset_id):
+        return
+    asset_prefix = prefix + asset_id + "/"
+    if sum(unquote(url).startswith(asset_prefix) for _, url in urls) != 1:
+        return
+    folder = root / "spine" / "cutscenes" / asset_id
+    if folder.resolve() != root.resolve() / "spine" / "cutscenes" / asset_id or not folder.is_dir():
+        return
+    media = re.compile(re.escape(asset_id) + r"(?:_[a-z0-9]+)?\.(?:skel|atlas|png|jpe?g|webp)", re.I)
+    try:
+        for file in folder.iterdir():
+            if media.fullmatch(file.name) and file.is_file() and not file.is_symlink():
+                file.unlink()
+        if not any(folder.iterdir()):
+            folder.rmdir()
+    except OSError:
+        logging.getLogger(__name__).warning("Could not remove replaced legacy skill %s", asset_id, exc_info=True)
+
+
+def discard_old_revision(root, kind, owner, revision, active_revision):
     if revision == active_revision or not REVISION.fullmatch(revision or ""):
         return
-    folder = root / "standing" / owner / revision
-    if folder.resolve() != root.resolve() / "standing" / owner / revision or not folder.is_dir():
+    folder = root / kind / owner / revision
+    if folder.resolve() != root.resolve() / kind / owner / revision or not folder.is_dir():
         return
     for file in folder.iterdir():
         if not file.is_symlink() and file.is_file() and file.suffix.lower() in {".atlas", ".skel", ".json", ".png", ".webp", ".jpg", ".jpeg"}:
@@ -440,22 +487,24 @@ def publish_models(root, release, jobs, plans):
     for job, (folder, model, timeline, files) in zip(jobs, plans, strict=True):
         if not all(valid_file(target, checksum, size) for _, target, checksum, size in files):
             continue
+        pages = atlas_pages(folder / model["atlas"])
+        if not pages or not set(pages).issubset({target.name for _, target, _, _ in files}):
+            continue
         owner, kind, *_ = job
         if timeline:
             write_json(folder / model["timeline"], timeline)
         prior = models.get(owner, {}).get(kind, {})
-        if kind == "standing":
-            retired.append((owner, prior.get("revision"), model["revision"]))
+        retired.append((kind, owner, prior.get("revision"), model["revision"]))
         models.setdefault(owner, {})[kind] = {**model, "releaseRevision": release["revision"]}
         published.append((job, model))
     if published:
         root.mkdir(parents=True, exist_ok=True)
         write_json(catalog, {"schemaVersion": 1, "releaseId": release["releaseId"], "models": models})
-        for owner, revision, active in retired:
+        for kind, owner, revision, active in retired:
             try:
-                discard_old_standing(root, owner, revision, active)
+                discard_old_revision(root, kind, owner, revision, active)
             except OSError:
-                logging.getLogger(__name__).warning("Could not remove old standing %s/%s", owner, revision, exc_info=True)
+                logging.getLogger(__name__).warning("Could not remove old %s %s/%s", kind, owner, revision, exc_info=True)
     return published
 
 

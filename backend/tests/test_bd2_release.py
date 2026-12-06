@@ -26,7 +26,7 @@ class ViewerImportTests(TestCase):
         self.release = {
             "schemaVersion": 1, "releaseId": "fixture-release", "revision": self.revision,
             "sources": {name: self.revision for name in (
-                "standing-previews", "cutscene-previews", "ultimate-options", "character-version-options",
+                "standing-previews", "character-version-options",
             )},
             "items": [{"id": self.owner, "status": "updated"}],
         }
@@ -36,8 +36,6 @@ class ViewerImportTests(TestCase):
                 {"id": self.owner, "kind": "character", "label": "Luvencia: Fixture", "catalogUrl": "data/standing-original.json"},
             ],
         })
-        self.record("data/cutscene-previews.json", {"revision": self.revision, "items": []})
-        self.record("data/ultimate-options.json", {"revision": self.revision, "items": []})
         self.record("data/character-version-options.json", {
             "revision": self.revision, "items": [{
                 "id": self.owner,
@@ -108,6 +106,7 @@ class ViewerImportTests(TestCase):
         catalog = character_catalog(str(self.root), [])
         skin = catalog[0]["costumes"][0]
         self.assertEqual(skin["standing"]["animation_aliases"], {"idle": "idle_v3", "motion": "motion_v3"})
+        self.assertEqual(skin["cutscene"]["edition"], "r18")
         timeline_url = skin["cutscene"]["timeline_url"].removeprefix("/bd2/spine/preview/")
         timeline = json.loads((self.root / "preview" / timeline_url).read_text())
         self.assertEqual(timeline["tracks"][0]["clips"][0]["name"], "A_cut_v3")
@@ -196,3 +195,76 @@ class ViewerImportTests(TestCase):
         result = self.import_fixture(catalog)
         self.assertEqual(result["models_imported"], 1)
         self.assertNotIn("data/standing-original.json", self.fetched)
+
+    def test_skill_import_skips_original_only_and_keeps_existing_version(self):
+        self.import_fixture()
+        current = {"characters": character_catalog(str(self.root), [])}
+        path = "data/character-version-options.json"
+        versions = json.loads(self.files[path])
+        del versions["items"][0]["ultimate"]["r18"]
+        self.record(path, versions)
+        (self.cache / path).unlink()
+        self.fetched.clear()
+        result = self.import_fixture(current)
+        self.assertEqual(result["models_imported"], 0)
+        self.assertNotIn("data/ultimate-original.json", self.fetched)
+        self.assertEqual(character_catalog(str(self.root), []), current["characters"])
+
+    def test_shared_skill_publishes_once(self):
+        path = "data/character-version-options.json"
+        versions = json.loads(self.files[path])
+        ultimate = versions["items"][0]["ultimate"]
+        ultimate["original"] = [ultimate["r18"][-1]]
+        self.record(path, versions)
+        result = self.import_fixture()
+        self.assertEqual(result["r18_models"], 1)
+        catalog = character_catalog(str(self.root), [])
+        self.assertEqual(catalog[0]["costumes"][0]["cutscene"]["edition"], "shared")
+        self.assertEqual(self.import_fixture({"characters": catalog})["models_imported"], 0)
+        self.assertEqual(len(list((self.root / "preview" / "release" / "cutscene" / self.owner).iterdir())), 1)
+
+    def test_skill_retirement_keeps_existing_files_until_replacement_is_verified(self):
+        self.import_fixture()
+        library = self.root / "preview" / "release"
+        catalog_file = library / "catalog.json"
+        manifest = json.loads(catalog_file.read_text())
+        model = manifest["models"][self.owner]["cutscene"]
+        old = library / "cutscene" / self.owner / ("4" * 16)
+        old.with_name(model["revision"]).rename(old)
+        model["revision"] = old.name
+        model["edition"] = "original"
+        catalog_file.write_text(json.dumps(manifest))
+        existing = {"characters": character_catalog(str(self.root), [])}
+
+        altered = json.loads(self.files["data/ultimate-r18.scene.json"])
+        payload = self.record("assets/ultimate-r18/new.skel", b"replacement")
+        altered["media"]["standing"]["skeleton"] = payload
+        scene = self.record("data/ultimate-r18.scene.json", altered)
+        self.record("data/ultimate-r18.json", {"items": [{"options": [{
+            "sceneUrl": scene["url"], "sceneSha256": scene["sha256"],
+        }]}]})
+        (self.cache / "data" / "ultimate-r18.json").unlink()
+        self.files[payload["url"]] = b"broken"
+        self.assertEqual(self.import_fixture(existing)["failed_models"], 1)
+        self.assertTrue((old / "timeline.json").is_file())
+        self.assertEqual(character_catalog(str(self.root), []), existing["characters"])
+
+        self.files[payload["url"]] = b"replacement"
+        self.assertEqual(self.import_fixture(existing)["r18_models"], 1)
+        self.assertFalse(old.exists())
+
+    def test_replaced_legacy_skill_retires_only_the_model_files(self):
+        asset_id = f"cutscene_char{self.owner}"
+        directory = self.root / "spine" / "cutscenes" / asset_id
+        directory.mkdir(parents=True)
+        skeleton = directory / f"{asset_id}.skel"
+        skeleton.write_bytes(b"legacy skeleton")
+        extra = directory / "notes.txt"
+        extra.write_text("local notes")
+        catalog = {"characters": [{"id": "0675", "costumes": [{
+            "id": self.owner, "cutscene": {"skeleton_url": f"/bd2/spine/cutscene/{asset_id}/{skeleton.name}"},
+        }]}]}
+
+        self.assertEqual(self.import_fixture(catalog)["r18_models"], 2)
+        self.assertFalse(skeleton.exists())
+        self.assertTrue(extra.is_file())

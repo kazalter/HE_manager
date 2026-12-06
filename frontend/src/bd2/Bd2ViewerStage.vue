@@ -141,6 +141,9 @@ function guestViewAnchor(current: Stage | null) {
 function reloadPoseContent(next: Stage) {
   const data = next.player.skeleton.data
   clips.value = data.animations.map(animation => animation.name)
+  if (props.mode === 'cutscene' && props.model?.edition === 'r18' && timeline.value) {
+    clips.value = [...new Set(timeline.value.clips.map(clip => clip.name))]
+  }
   if (props.mode === 'standing' && props.model?.animation_aliases) {
     const aliases = props.model.animation_aliases
     clips.value = clips.value.filter(name => {
@@ -344,11 +347,15 @@ watch([() => props.mode, () => props.model, () => props.guest, host, revision], 
         next.player.setAnimation(standingIdle.value, true)
       }
       request.signal.throwIfAborted()
-      useStage(next, model)
       if (props.mode === 'cutscene') {
         timeline.value = skillTimeline(next.player, timelineInput)
+        if (model.edition === 'r18' && !timeline.value.matched) {
+          next.dispose()
+          throw new Error('R18 技能时间轴与素材不匹配')
+        }
         if (timeline.value.clips[0]) next.player.setViewport(timeline.value.clips[0].name)
       }
+      useStage(next, model)
     }
     request.signal.throwIfAborted()
     ready.value = Boolean(stage)
