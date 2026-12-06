@@ -43,7 +43,9 @@ export interface GuestPoint extends Region {
   motions?: string[]
   collider?: Coordinates[]
   destinations?: (Region | null)[]
+  destinationPriority?: 'current' | 'newest'
   zone?: Region | null
+  tapTrigger?: 'press' | 'release'
   clickMax?: number
   clickReset?: number
   random?: boolean
@@ -83,6 +85,7 @@ interface Gesture {
   moved: boolean
   complete: boolean
   destination: number
+  overlappingDestinations?: Set<number>
   loopStarted: boolean
   dragPosition?: Point
   dragOffset?: Point
@@ -332,13 +335,17 @@ export function guestInteractions(
     }, undefined)
     if (!nearest) return false
     const tolerance = pointerType === 'touch' && nearest.hold?.mode && !nearest.drag ? 14 : moveThreshold
-    gesture = { point: nearest, id: pointer, start: position, began: now(), tolerance, moved: false, complete: false, destination: -1, loopStarted: false }
+    const current: Gesture = { point: nearest, id: pointer, start: position, began: now(), tolerance, moved: false, complete: false, destination: -1, loopStarted: false }
+    gesture = current
     if (nearest.drag) {
       const root = targetBone(nearest)?.localToWorld({ x: 0, y: 0 })
       if (root) gesture.dragOffset = { x: root.x - world.x, y: root.y - world.y }
     } else if (nearest.hold?.mode) {
       play(nearest.animations?.[0])
       sound?.point(nearest, 'click', 0)
+    } else if (nearest.tapTrigger === 'press') {
+      current.complete = true
+      tap(nearest)
     }
     return true
   }
@@ -404,6 +411,14 @@ export function guestInteractions(
       const target = region && targetBone(region)
       return Boolean(region && target && hasRegion(region.corners)
         && polygonsOverlap(actual, region.corners.map(([x, y]) => target.localToWorld({ x, y }))))
+    }
+    if (current.point.destinationPriority === 'newest') {
+      const order = current.overlappingDestinations ??= new Set()
+      regions.forEach((region, index) => {
+        if (overlaps(region)) order.add(index)
+        else order.delete(index)
+      })
+      return [...order].at(-1) ?? -1
     }
     return overlaps(regions[current.destination]) ? current.destination : regions.findIndex(overlaps)
   }

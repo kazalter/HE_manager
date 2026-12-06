@@ -72,6 +72,23 @@ describe('BD2 guest pointer lifecycle', () => {
     expect(state.setAnimation).toHaveBeenCalledWith(1, 'tap', false)
   })
 
+  it('plays a press-triggered action once, before release', () => {
+    const { stage, state } = harness()
+    const point = { ...scene.points[0]!, tapTrigger: 'press' as const }
+    const sound = { point: vi.fn(), endLoop: vi.fn(), gauge: vi.fn() }
+    const session = guestInteractions({ ...scene, points: [point] }, () => stage, vi.fn(), sound)
+    session.setGroup(scene.groups[0]!, true)
+
+    expect(session.begin(1, { x: 4, y: 4 }, 'tap')).toBe(true)
+    expect(state.setAnimation).toHaveBeenCalledExactlyOnceWith(1, 'tap', false)
+    expect(sound.point).toHaveBeenCalledExactlyOnceWith(point, 'click', 0)
+    expect(session.begin(2, { x: 4, y: 4 }, 'tap')).toBe(false)
+    session.release(1)
+    expect(sound.point).toHaveBeenCalledTimes(1)
+    session.activate('tap')
+    expect(sound.point).toHaveBeenCalledTimes(2)
+  })
+
   it('completes a touch hold on wall time despite jitter and a slow frame, once per press', () => {
     const { stage, state } = harness()
     let time = 1
@@ -161,6 +178,40 @@ describe('BD2 guest pointer lifecycle', () => {
     time = 1.6
     session.release(2)
     expect(sound.point).toHaveBeenCalledWith(drag, 'fail', 0)
+  })
+
+  it('starts a new dwell while still overlapping the previous destination and settles on release', () => {
+    const { stage } = harness()
+    const drag = { ...scene.points[2]!, nextGroup: 0, motions: [],
+      destinationPriority: 'newest' as const,
+      destinations: [100, 106].map(offset => ({
+        bone: 'fixed', corners: box.map(([x, y]): [number, number] => [x + offset, y]),
+      })),
+      hold: { mode: 2, time: 0.5, success: ['held', 'held'], fail: ['missed', 'missed'] },
+    }
+    let time = 0
+    const sound = { point: vi.fn(), endLoop: vi.fn(), gauge: vi.fn() }
+    const session = guestInteractions({ ...scene, points: [drag] }, () => stage, vi.fn(), sound, () => time)
+    session.setGroup(scene.groups[0]!, true)
+
+    session.begin(1, { x: 4, y: 4 }, 'drag')
+    session.move(1, { x: 99, y: 4 })
+    time = 0.6
+    session.move(1, { x: 104, y: 4 })
+    time = 0.8
+    session.release(1)
+    expect(sound.point).toHaveBeenCalledWith(drag, 'fail', 1)
+
+    time = 1
+    session.begin(2, { x: 4, y: 4 }, 'drag')
+    session.move(2, { x: 99, y: 4 })
+    time = 1.3
+    session.move(2, { x: 104, y: 4 })
+    time = 1.9
+    session.tick(0.02)
+    expect(sound.point).not.toHaveBeenCalledWith(drag, 'success', expect.any(Number))
+    session.release(2)
+    expect(sound.point).toHaveBeenCalledWith(drag, 'success', 1)
   })
 
   it('rejects a configuration whose secondary pose is absent', () => {

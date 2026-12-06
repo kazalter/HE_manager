@@ -502,16 +502,21 @@ function pointerDown(event: PointerEvent) {
   if (target?.closest('button, input, select') && !marker) return
   if (![0, 1, 2].includes(event.button)) return
   const position = { x: event.clientX, y: event.clientY }
-  let kind: 'guest' | 'pan' | 'tap'
-  if (props.mode === 'guest' && !adjustingView.value) {
-    audio.value?.unlock()
-    if (event.button !== 0 || !playing.value || !guestController.value?.begin(event.pointerId, position, marker?.dataset.guestPoint, event.pointerType)) return
-    kind = 'guest'
-  } else {
-    kind = adjustingView.value || event.button !== 0 ? 'pan' : 'tap'
-  }
+  const kind = props.mode === 'guest' && !adjustingView.value ? 'guest'
+    : adjustingView.value || event.button !== 0 ? 'pan' : 'tap'
+  if (kind === 'guest' && (event.button !== 0 || !playing.value)) return
   pointer = { id: event.pointerId, origin: position, last: position, kind, moved: false }
-  shell.value.setPointerCapture(event.pointerId)
+  const current = pointer
+  if (kind === 'guest') {
+    audio.value?.unlock()
+    if (!guestController.value?.begin(event.pointerId, position, marker?.dataset.guestPoint, event.pointerType)) {
+      pointer = undefined
+      return
+    }
+  }
+  // Press actions can start a pose change that clears this pointer synchronously.
+  if (pointer !== current) return
+  shell.value?.setPointerCapture(event.pointerId)
   if (event.pointerType === 'mouse' && !marker) event.preventDefault()
 }
 

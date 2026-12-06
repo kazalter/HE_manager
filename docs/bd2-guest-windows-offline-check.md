@@ -23,3 +23,13 @@
 ## HE Manager 验证
 
 网页拖动到重叠区域时保留当前目标，普通点击在松手结算。本次发布修正了通用音频播放问题，语言回退后使用实际音频条目的循环标记，并按交互阶段限制循环。测试使用自制数据和音频替身。原版语音、FX 和字幕新增映射均为 0。四个触点的静态证据可复查，本次无游戏实机时序。
+
+## 触点表复查
+
+- 客户端 `RawDataManager.GetSpineInteractionPointTable`（`0600237B`）按 `interactionGroupId`、`groupId`、`id` 查行。`GetSpineInteractionPointTables`（`0600237C`）能按互动组查表。安装目录的 `StreamingAssets/DefaultDB.db` 没有用户表。本机 `Data/t/` 中的 88 个缓存文件都没有明文 SQLite 文件头。程序集的补丁数据库加载方法（`06002979`）走加密文件路径。两条原版数据行仍未经独立读取。
+- 线上已有的场景 23 预览配置把 `1:1` 关联到 `Char067592_Int_Annoy1` 和 `event:/Cinematic/Visual_Novel/Char067592/Interaction/idle1/mix1_01_1`。后一个事件已在本机 `SoundData/Patched/Sound/342271E9887477BD308B35108B7346D60DDED17E` 中用 FMOD 验证，GUID 为 `e8fa8fa6-8ac1-4302-b7cc-731555fe2966`，时间轴为 1320 毫秒，标记为单次事件。
+- 线上已有的场景 21 预览配置中，`3:2` 的 `isLongPressFXAutoIndex` 为 `1`，`isLoopLongPressLoopFx` 为 `[1]`。这份配置和已核实的 FMOD 事件名、程序集分支一致。这两个值的证据来源是 HE Manager 的现有预览配置。
+
+## 自制场景手势配置
+
+自制场景可在普通点击触点上设置 `"tapTrigger": "press"`，从按下时起播，一次指针操作只触发一次。拖动触点可设置 `"destinationPriority": "newest"`，在碰撞区开始重叠新目标时切换，即使仍和上一个目标重叠。切换重置该目标的停留时间，`hold.mode: 2` 仍在松手时结算。现有场景根据自身配置运行。原地触屏长按容差为 14 CSS 像素。
