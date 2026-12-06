@@ -23,6 +23,7 @@ services:
       HE_TRUST_FORWARDED_FOR: "0"   # raw FRP tunnel: never trust client X-Forwarded-For
       HE_ENABLE_DOCS: "0"           # keep /docs /redoc /openapi.json closed on the public net
       # HE_ALLOWED_ORIGINS: "https://<your-sakura-subdomain>"  # only if you ever expose the web UI
+      HE_REQUIRE_STORAGE_MOUNT: "1"
       HE_DATABASE_URL: "sqlite:////data/library.db"
       HE_PAWCHIVE_ENABLED: "${HE_PAWCHIVE_ENABLED:-0}"
       # Legacy migration fallback; use Settings → 外部收藏代理 after upgrading.
@@ -57,6 +58,14 @@ services:
       # container path == host path == /mnt/hdd, the DB's download_root_path /
       # absolute_path columns are rewritten to /mnt/hdd/... once and stay valid.
       - /mnt/hdd:/mnt/hdd
+    mem_limit: 2g
+    pids_limit: 512
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/healthz', timeout=3).read()"]
       interval: 30s
@@ -78,6 +87,13 @@ services:
       - ./frontend/dist:/usr/share/nginx/html:ro
       - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ./volumes/thumbnails:/srv/.thumbnails:ro
+    mem_limit: 256m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
       interval: 30s

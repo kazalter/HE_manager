@@ -14,7 +14,7 @@ media_tags = Table(
 class Folder(Base):
     __tablename__ = "folders"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     path = Column(String, unique=True, index=True)
     status = Column(String, default="idle")  # idle, scanning, error
     # auto / manga / video / image
@@ -32,7 +32,7 @@ class Folder(Base):
 class Media(Base):
     __tablename__ = "media"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     folder_id = Column(Integer, ForeignKey("folders.id"), index=True)
     title = Column(String, index=True)
     relative_path = Column(String)
@@ -120,7 +120,7 @@ class Tag(Base):
         UniqueConstraint("name", "namespace", name="uq_tag_name_namespace"),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     name = Column(String, index=True)
     namespace = Column(String, default="general", index=True)
 
@@ -130,7 +130,7 @@ class Tag(Base):
 class MangaAIProfile(Base):
     __tablename__ = "manga_ai_profiles"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     media_id = Column(Integer, ForeignKey("media.id"), unique=True, index=True)
     content_summary = Column(Text, nullable=True)
     style_tags = Column(Text, nullable=True)
@@ -160,7 +160,7 @@ class MangaAIProfile(Base):
 class MangaMetadataProfile(Base):
     __tablename__ = "manga_metadata_profiles"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     media_id = Column(Integer, ForeignKey("media.id"), unique=True, index=True)
     normalized_title = Column(String, index=True, nullable=True)
     parsed_title = Column(String, nullable=True)
@@ -183,7 +183,7 @@ class MangaMetadataProfile(Base):
 class User(Base):
     __tablename__ = "users"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     username = Column(String, unique=True, index=True)
     password_hash = Column(String)
     is_admin = Column(Boolean, default=False)
@@ -196,7 +196,7 @@ class User(Base):
 class AccessToken(Base):
     __tablename__ = "access_tokens"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     token_hash = Column(String, unique=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"))
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -221,7 +221,7 @@ class BackgroundJob(Base):
 class ExternalFavoriteSource(Base):
     __tablename__ = "external_favorite_sources"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     source_type = Column(String, index=True, default="wnacg")
     name = Column(String, default="WNACG")
     favorites_url = Column(String)
@@ -266,7 +266,7 @@ class ExternalFavoriteItem(Base):
         UniqueConstraint("source_id", "external_id", name="uq_external_favorite_source_external_id"),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     source_id = Column(Integer, ForeignKey("external_favorite_sources.id"))
     source_type = Column(String, index=True, default="wnacg")
     external_id = Column(String, index=True)
@@ -350,7 +350,7 @@ class PawchiveAccountSession(Base):
 class XImportSource(Base):
     __tablename__ = "x_import_sources"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     name = Column(String, default="X 喜欢导入")
     download_root_path = Column(String, nullable=True)
     last_archive_name = Column(String, nullable=True)
@@ -383,7 +383,7 @@ class XPost(Base):
         UniqueConstraint("source_id", "tweet_id", name="uq_x_post_source_tweet"),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     source_id = Column(Integer, ForeignKey("x_import_sources.id"))
     tweet_id = Column(String, index=True)
     url = Column(String)
@@ -407,7 +407,7 @@ class XPost(Base):
 class MediaFingerprint(Base):
     __tablename__ = "media_fingerprints"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     media_id = Column(Integer, ForeignKey("media.id"), unique=True, index=True)
     media_type = Column(String, index=True)
     file_size = Column(Integer, nullable=True)
@@ -436,7 +436,7 @@ class DuplicateCandidate(Base):
         UniqueConstraint("existing_media_id", "candidate_media_id", name="uq_dup_pair"),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     # The "older" / kept entry; the candidate is the newly-discovered one.
     existing_media_id = Column(Integer, ForeignKey("media.id"), index=True)
     candidate_media_id = Column(Integer, ForeignKey("media.id"), index=True)
@@ -456,7 +456,7 @@ class XMediaItem(Base):
         UniqueConstraint("post_id", "media_index", name="uq_x_media_post_index"),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     post_id = Column(Integer, ForeignKey("x_posts.id"))
     media_index = Column(Integer, default=0)
     media_type = Column(String, index=True)  # photo, video, animated_gif
@@ -477,7 +477,7 @@ class XMediaItem(Base):
 class AutoSyncLog(Base):
     __tablename__ = "auto_sync_logs"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     source_type = Column(String, index=True)  # "wnacg" | "x"
     source_id = Column(Integer, index=True)
     action = Column(String)           # "sync" | "download" | "sync+download"

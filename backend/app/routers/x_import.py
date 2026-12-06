@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from .. import models, schemas
 from ..database import get_db
-from ..services import job_lifecycle
+from ..services import job_lifecycle, storage_guard
 from ..services.media_access import get_x_source_or_404
 from ..services.thumbnails import THUMBNAIL_DIR
 from ..services.x_import_runtime import (
@@ -50,6 +50,10 @@ def update_x_source(source_id: int, payload: schemas.XImportSourceUpdate, db: Se
                 normalized = x_storage.normalize_root(path)
             except ValueError:
                 raise HTTPException(status_code=400, detail="下载路径无效")
+            try:
+                storage_guard.ensure_storage_available(normalized, purpose="x_import_config")
+            except storage_guard.StorageNotMountedError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
             source.download_root_path = normalized
             os.makedirs(x_storage.x_root_dir(normalized), exist_ok=True)
         else:
@@ -166,6 +170,10 @@ def start_x_import(payload: schemas.XImportStartRequest, db: Session = Depends(g
     source = get_x_source_or_404(payload.source_id, db)
     if not source.download_root_path:
         raise HTTPException(status_code=400, detail="请先设置下载位置")
+    try:
+        storage_guard.ensure_storage_available(source.download_root_path, purpose="x_import")
+    except storage_guard.StorageNotMountedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     existing = x_importer.latest_job_for_source(source.id)
     if existing and existing.status in {"queued", "preparing", "running", "paused"}:

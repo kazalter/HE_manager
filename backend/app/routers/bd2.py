@@ -7,13 +7,15 @@ from sqlalchemy.orm import Session
 from .. import auth, models
 from ..database import get_db
 from ..services.bd2_runtime import (
-    _BD2_DOWNLOAD_STATE,
     _bd2_asset_root,
     _bd2_atlas_with_spine41_aliases,
     _bd2_char_info,
     _bd2_collect_spine_assets,
+    _bd2_request_cancel,
     _bd2_run_download,
     _bd2_spine_dir,
+    _bd2_status_snapshot,
+    _bd2_try_reserve_download,
 )
 
 router = APIRouter()
@@ -32,24 +34,14 @@ def list_bd2_spine_assets(db: Session = Depends(get_db)):
 
 
 @router.get("/bd2/spine/download/status")
-def bd2_download_status():
-    return dict(_BD2_DOWNLOAD_STATE)
+def bd2_download_status(_: models.User = Depends(auth.require_admin)):
+    return _bd2_status_snapshot()
 
 
 @router.post("/bd2/spine/download/cancel")
 def bd2_download_cancel(_: models.User = Depends(auth.require_admin)):
-    status = _BD2_DOWNLOAD_STATE.get("status")
-    if status not in {"checking", "cloning", "pulling"}:
+    if not _bd2_request_cancel():
         raise HTTPException(status_code=409, detail="No download in progress")
-    _BD2_DOWNLOAD_STATE["cancel_requested"] = True
-    # Best-effort hard stop the git subprocess so progress unblocks; the
-    # worker loop will see the flag and exit cleanly on its own.
-    proc = _BD2_DOWNLOAD_STATE.get("proc")
-    if proc is not None:
-        try:
-            proc.terminate()
-        except Exception:
-            pass
     return {"status": "cancelling"}
 
 
@@ -97,8 +89,8 @@ def bd2_download(
     target_dir = str(payload.get("target_dir") or "").strip()
     if not target_dir:
         raise HTTPException(status_code=400, detail="target_dir is required")
-    if _BD2_DOWNLOAD_STATE.get("status") in {"checking", "cloning", "pulling"}:
-        raise HTTPException(status_code=409, detail="Download already in progress")
     target_dir = os.path.abspath(target_dir)
+    if not _bd2_try_reserve_download(target_dir):
+        raise HTTPException(status_code=409, detail="Download already in progress")
     background_tasks.add_task(_bd2_run_download, target_dir)
     return {"status": "started", "target_dir": target_dir}

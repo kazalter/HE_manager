@@ -118,14 +118,6 @@ def _cors_origins() -> list[str]:
     # does not use cookie auth, so credentials stay disabled below.
     return ["*"]
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_cors_origins(),
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 app.include_router(assistant_routes.router)
 app.include_router(stats_routes.router)
 app.include_router(creators_routes.router)
@@ -192,9 +184,20 @@ ADMIN_EXACT_PATHS = {
 }
 
 
-def _public_path(path: str) -> bool:
-    norm = path[4:] if path.startswith("/api/") else path
-    if norm in PUBLIC_PATHS or norm.startswith("/bd2/spine") or norm.startswith("/bd2/characters"):
+def _strip_api_prefix(path: str) -> str:
+    return path[4:] if path.startswith("/api/") else path
+
+
+def _public_path(path: str, method: str = "GET") -> bool:
+    norm = _strip_api_prefix(path)
+    if norm in PUBLIC_PATHS or norm.startswith("/bd2/characters"):
+        return True
+    # Assistant internal tool routes authenticate dedicated HE_TOOL_TOKEN via
+    # assistant_tool_identities rather than user access_tokens.
+    if norm.startswith("/assistant/internal/"):
+        return True
+    # Allow public GET access to static BD2 Spine assets, but never download management endpoints.
+    if method.upper() == "GET" and norm.startswith("/bd2/spine") and not norm.startswith("/bd2/spine/download"):
         return True
     # Allow loading frontend SPA page and assets without auth (WebView access)
     if norm in {"/", "/index.html", "/favicon.ico"} or norm.startswith("/assets/"):
@@ -203,25 +206,36 @@ def _public_path(path: str) -> bool:
 
 
 def _admin_path(method: str, path: str) -> bool:
-    if path.startswith(ADMIN_PREFIXES):
+    norm = _strip_api_prefix(path)
+    if norm.startswith(ADMIN_PREFIXES):
         return True
-    if path in ADMIN_EXACT_PATHS:
+    if norm in ADMIN_EXACT_PATHS or norm.startswith("/bd2/spine/download"):
         return True
-    if method == "DELETE" and path.startswith("/media/"):
+    if method == "DELETE" and norm.startswith("/media/"):
         return True
-    if method == "POST" and path.startswith("/media/") and path.endswith("/regenerate-thumbnail"):
+    if method == "POST" and norm.startswith("/media/") and norm.endswith("/regenerate-thumbnail"):
         return True
     return False
 
 
+def _with_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
+
+
 def _json_error(status_code: int, detail: str, headers: dict[str, str] | None = None) -> JSONResponse:
-    return JSONResponse(status_code=status_code, content={"detail": detail}, headers=headers)
+    return _with_security_headers(
+        JSONResponse(status_code=status_code, content={"detail": detail}, headers=headers)
+    )
 
 
 @app.middleware("http")
 async def require_authenticated_request(request: Request, call_next):
     path = request.url.path
-    if request.method == "OPTIONS" or _public_path(path):
+    norm_path = _strip_api_prefix(path)
+    if request.method == "OPTIONS" or _public_path(path, request.method):
         response = await call_next(request)
     else:
         allow_basic = auth.basic_auth_allowed(path)
@@ -236,7 +250,7 @@ async def require_authenticated_request(request: Request, call_next):
             authorization=auth_header,
             query_token=query_token,
         )
-        if not raw_token and request.method == "GET" and path.startswith("/l2d/models/"):
+        if not raw_token and request.method == "GET" and norm_path.startswith("/l2d/models/"):
             raw_token = request.cookies.get("he_l2d_token")
         basic_creds = auth.parse_basic_authorization(auth_header) if (not raw_token and allow_basic) else None
 
@@ -281,10 +295,18 @@ async def require_authenticated_request(request: Request, call_next):
             return _json_error(exc.status_code, str(exc.detail), headers=headers)
         response = await call_next(request)
 
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "same-origin")
-    return response
+    return _with_security_headers(response)
+
+
+# Registered after require_authenticated_request so CORSMiddleware is outermost
+# and attaches CORS headers even on 401/403 auth responses.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins(),
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 # Mount frontend build directory (SPA) at the root

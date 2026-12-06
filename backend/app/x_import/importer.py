@@ -366,6 +366,8 @@ def _run(job: ImportJob) -> None:
             job.message = "准备中"
             job.started_at = datetime.utcnow().isoformat()
 
+            from ..services import storage_guard
+            storage_guard.ensure_storage_available(job.download_root, purpose="x_import")
             folder = storage.ensure_folder_for_x(job.download_root, db)
             job.total_posts = len(job._post_ids)
 

@@ -303,6 +303,54 @@ def _bd2_skip_asset(asset_id: str, spine_to_char: dict[str, str]) -> bool:
 
 _BD2_REPO_URL = "https://github.com/myssal/Brown-Dust-2-Asset.git"
 _BD2_DOWNLOAD_STATE: dict[str, object] = {}
+_BD2_STATE_LOCK = threading.RLock()
+_BD2_ACTIVE_PROC: subprocess.Popen | None = None
+
+
+def _bd2_status_snapshot() -> dict[str, object]:
+    with _BD2_STATE_LOCK:
+        return {k: v for k, v in _BD2_DOWNLOAD_STATE.items() if k != "proc"}
+
+
+def _bd2_try_reserve_download(target_dir: str) -> bool:
+    with _BD2_STATE_LOCK:
+        if _BD2_DOWNLOAD_STATE.get("status") in {"checking", "cloning", "pulling"}:
+            return False
+        _BD2_DOWNLOAD_STATE.clear()
+        _BD2_DOWNLOAD_STATE.update({
+            "status": "checking",
+            "step": "checking",
+            "target": target_dir,
+            "cancel_requested": False,
+        })
+        return True
+
+
+def _bd2_request_cancel() -> bool:
+    with _BD2_STATE_LOCK:
+        status = _BD2_DOWNLOAD_STATE.get("status")
+        if status not in {"checking", "cloning", "pulling"}:
+            return False
+        _BD2_DOWNLOAD_STATE["cancel_requested"] = True
+        proc = _BD2_ACTIVE_PROC
+    if proc is not None:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    return True
+
+
+def _bd2_terminate_active_process() -> None:
+    with _BD2_STATE_LOCK:
+        proc = _BD2_ACTIVE_PROC
+        if _BD2_DOWNLOAD_STATE.get("status") in {"checking", "cloning", "pulling"}:
+            _BD2_DOWNLOAD_STATE["cancel_requested"] = True
+    if proc is not None:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
 
 
 def _bd2_proxy_url(scheme: str) -> str:
@@ -390,14 +438,15 @@ def _bd2_apply_progress_line(line: str) -> None:
 
     # Only overwrite mb/speed when "Receiving objects" reports them —
     # that's the actual transfer phase.  Other phases don't carry throughput.
-    if bytes_f is not None:
-        _BD2_DOWNLOAD_STATE["mb"] = round(bytes_f / (1 << 20), 1)
-    if speed_f is not None:
-        _BD2_DOWNLOAD_STATE["speed_mb_s"] = round(speed_f / (1 << 20), 2)
-    _BD2_DOWNLOAD_STATE["pct"] = pct_i
-    _BD2_DOWNLOAD_STATE["objects_done"] = done_i
-    _BD2_DOWNLOAD_STATE["objects_total"] = total_i
-    _BD2_DOWNLOAD_STATE["phase"] = phase.strip()
+    with _BD2_STATE_LOCK:
+        if bytes_f is not None:
+            _BD2_DOWNLOAD_STATE["mb"] = round(bytes_f / (1 << 20), 1)
+        if speed_f is not None:
+            _BD2_DOWNLOAD_STATE["speed_mb_s"] = round(speed_f / (1 << 20), 2)
+        _BD2_DOWNLOAD_STATE["pct"] = pct_i
+        _BD2_DOWNLOAD_STATE["objects_done"] = done_i
+        _BD2_DOWNLOAD_STATE["objects_total"] = total_i
+        _BD2_DOWNLOAD_STATE["phase"] = phase.strip()
 
 
 def _bd2_stream_git(args: list[str], cwd: str) -> int:
@@ -417,7 +466,9 @@ def _bd2_stream_git(args: list[str], cwd: str) -> int:
         text=True,
         bufsize=1,
     )
-    _BD2_DOWNLOAD_STATE["proc"] = proc
+    global _BD2_ACTIVE_PROC
+    with _BD2_STATE_LOCK:
+        _BD2_ACTIVE_PROC = proc
     stderr_tail: list[str] = []
 
     def _drain(stream, *, is_err: bool) -> None:
@@ -434,11 +485,15 @@ def _bd2_stream_git(args: list[str], cwd: str) -> int:
     t_out.start()
     t_err.start()
 
-    rc = proc.wait()
-    t_out.join(timeout=2)
-    t_err.join(timeout=2)
-    _BD2_DOWNLOAD_STATE.pop("proc", None)
-    _BD2_DOWNLOAD_STATE["stderr_tail"] = stderr_tail[-5:]
+    try:
+        rc = proc.wait()
+    finally:
+        t_out.join(timeout=2)
+        t_err.join(timeout=2)
+        with _BD2_STATE_LOCK:
+            if _BD2_ACTIVE_PROC is proc:
+                _BD2_ACTIVE_PROC = None
+            _BD2_DOWNLOAD_STATE["stderr_tail"] = stderr_tail[-5:]
     return rc
 
 
@@ -573,17 +628,28 @@ def _bd2_run_download(target_dir: str) -> None:
         "started_at": time.time(),
     })
 
-    # --- preflight: target_dir must be inside HE_BD2_ALLOWED_ROOTS or unset ---
+    # --- preflight: fail-closed target_dir allowlist (HE_BD2_ALLOWED_ROOTS or registered folders) ---
     real_target = os.path.realpath(target_dir)
     allowed_roots_env = os.getenv("HE_BD2_ALLOWED_ROOTS", "").strip()
     if allowed_roots_env:
         allowed = [os.path.realpath(p) for p in allowed_roots_env.split(os.pathsep) if p.strip()]
-        if not any(real_target == root or real_target.startswith(root + os.sep) for root in allowed):
+    else:
+        db = database.SessionLocal()
+        try:
+            allowed = [
+                os.path.realpath(row[0])
+                for row in db.query(models.Folder.path).all()
+                if row[0]
+            ]
+        finally:
+            db.close()
+    if not allowed or not any(real_target == root or real_target.startswith(root + os.sep) for root in allowed):
+        with _BD2_STATE_LOCK:
             _BD2_DOWNLOAD_STATE["status"] = "error"
             _BD2_DOWNLOAD_STATE["error"] = (
-                f"target_dir '{target_dir}' is outside HE_BD2_ALLOWED_ROOTS"
+                f"target_dir '{target_dir}' is outside allowed roots (set HE_BD2_ALLOWED_ROOTS or use a registered library folder)"
             )
-            return
+        return
 
     # Cancel before we even start.
     if _BD2_DOWNLOAD_STATE.get("cancel_requested"):
@@ -636,14 +702,22 @@ def _bd2_run_clone(repo_dir: str) -> None:
     _BD2_DOWNLOAD_STATE["pct"] = 0
 
     # `--filter=blob:none` keeps the commit graph but skips blob download on
-    # the initial fetch; we then `sparse-checkout init` and `set` the
-    # female-only paths so only the wanted blobs ever come down.
+    # the initial fetch; pass configured proxy directly on initial clone and
+    # use `--` before leaf to prevent option injection.
+    scheme = os.getenv("HE_BD2_PROXY_SCHEME", "socks5h").lower()
+    if scheme not in {"socks5", "socks5h", "http", "https"}:
+        scheme = "socks5h"
+    clone_proxy = _bd2_proxy_url(scheme)
     rc = _bd2_run_git_with_cancel(
         [
-            "git", "clone",
+            "git",
+            "-c", f"http.proxy={clone_proxy}",
+            "-c", f"https.proxy={clone_proxy}",
+            "clone",
             "--filter=blob:none",
             "--no-checkout",
             "--progress",
+            "--",
             _BD2_REPO_URL,
             leaf,
         ],
@@ -666,8 +740,18 @@ def _bd2_run_clone(repo_dir: str) -> None:
     # Apply proxy to the freshly-created repo before any subsequent fetch.
     _bd2_apply_git_proxy(repo_dir)
 
-    # Read CharInfo to figure out which paths to checkout.
+    # Read CharInfo from working tree or HEAD commit (--no-checkout has no working files yet).
     ci_text = _bd2_read_charinfo(repo_dir)
+    if not ci_text:
+        probe_ci = subprocess.run(
+            ["git", "show", f"HEAD:{BD2_CHARINFO_FILENAME}"],
+            cwd=repo_dir,
+            env=_bd2_git_env(),
+            capture_output=True,
+            text=True,
+        )
+        if probe_ci.returncode == 0 and probe_ci.stdout.strip():
+            ci_text = probe_ci.stdout
     if not ci_text:
         # No CharInfo → fall back to a full checkout so the repo is at least
         # usable, but warn the user.
@@ -689,24 +773,26 @@ def _bd2_run_clone(repo_dir: str) -> None:
     if not female_dirs:
         raise RuntimeError("No female spine directories found in CharInfo")
 
-    # Now init sparse-checkout, then read-tree to populate working tree.
+    # Configure exact female-only paths via non-cone sparse-checkout so male folders stay excluded.
     _BD2_DOWNLOAD_STATE["step"] = "sparse_checkout"
-    _bd2_init_sparse_repo(repo_dir, female_dirs)
+    sparse_paths = _bd2_sparse_paths(female_dirs)
+    with _BD2_STATE_LOCK:
+        _BD2_DOWNLOAD_STATE["sparse_paths"] = sparse_paths
+    patterns = [f"/{p}/" if "/" in p else f"/{p}" for p in sparse_paths]
 
     rc = _bd2_run_git_with_cancel(
-        ["git", "sparse-checkout", "init", "--cone"],
+        ["git", "sparse-checkout", "set", "--no-cone", *patterns],
         cwd=repo_dir,
     )
     if rc != 0 and not _BD2_DOWNLOAD_STATE.get("cancel_requested"):
         raise RuntimeError(
-            f"git sparse-checkout init failed (rc={rc}): "
+            f"git sparse-checkout set failed (rc={rc}): "
             + " | ".join(_BD2_DOWNLOAD_STATE.get("stderr_tail", []))
         )
 
-    # `read-tree` materialises the working tree for the configured sparse set.
     _BD2_DOWNLOAD_STATE["step"] = "checking_out"
     rc = _bd2_run_git_with_cancel(
-        ["git", "read-tree", "-mu", "--reset", "HEAD"],
+        ["git", "checkout", "--progress", "HEAD"],
         cwd=repo_dir,
     )
     if rc != 0 and not _BD2_DOWNLOAD_STATE.get("cancel_requested"):

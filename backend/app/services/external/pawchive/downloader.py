@@ -353,7 +353,11 @@ def _admit_media(root: Path, row: models.PawchiveAttachment, target: Path,
         thumbnail_name = "pawchive_" + hashlib.sha256(str(target).encode()).hexdigest()[:24] + ".jpg"
         thumbnail_path = os.path.join(THUMBNAIL_DIR, thumbnail_name)
         try:
-            success = scanner.get_image_thumbnail(str(target), thumbnail_path) if row.media_type == "image" else scanner.get_video_thumbnail(str(target), thumbnail_path)
+            if row.media_type == "image":
+                success = bool(scanner.get_image_thumbnail(str(target), thumbnail_path))
+            else:
+                video_thumb_res = scanner.get_video_thumbnail(str(target), thumbnail_path)
+                success = bool(video_thumb_res[0] if isinstance(video_thumb_res, tuple) else video_thumb_res)
             if success:
                 media.cover_path = thumbnail_name
                 db.commit()

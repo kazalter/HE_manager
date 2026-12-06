@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import io
 import mimetypes
 import os
+from types import SimpleNamespace
 from typing import Iterator, Optional
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -164,8 +165,8 @@ def _build_acquisition_feed(
         if media.artist:
             author = _sub_atom(entry, "author")
             _sub_atom(author, "name", media.artist)
-        for tag in media.tags:
-            _sub_atom(entry, "category", term=tag.name, label=tag.name)
+        for tag_name in getattr(media, "tag_names", None) or [t.name for t in getattr(media, "tags", ())]:
+            _sub_atom(entry, "category", term=tag_name, label=tag_name)
 
         details: list[str] = []
         if media.page_count:
@@ -355,12 +356,29 @@ def _query_opds_books(
         query = query.filter(models.Media.favorite == True)  # noqa: E712
 
     total = query.order_by(None).count()
-    items = (
+    rows = (
         query.order_by(models.Media.id.desc())
         .offset((page - 1) * limit)
         .limit(limit)
         .all()
     )
+    # Materialize immutable snapshots BEFORE rollback() expires ORM attributes/tags.
+    items = [
+        SimpleNamespace(
+            id=media.id,
+            title=media.title,
+            created_at=media.created_at,
+            artist=media.artist,
+            tag_names=[t.name for t in media.tags],
+            page_count=media.page_count,
+            rating=media.rating,
+            favorite=media.favorite,
+            cover_path=media.cover_path,
+            extension=media.extension,
+            file_size=media.file_size,
+        )
+        for media in rows
+    ]
     db.rollback()
     return items, total
 
@@ -448,6 +466,13 @@ def opds_cover(
     db: Session = Depends(get_db),
 ):
     media = get_media_or_404(media_id, db)
+    if (
+        media.media_type != "manga"
+        or media.is_missing
+        or (media.duplicate_status or "unique") in HIDDEN_DUP_STATUSES
+    ):
+        db.rollback()
+        raise HTTPException(status_code=404, detail="Cover not found")
     cover_name = media.cover_path
     db.rollback()
     if not cover_name:
@@ -509,10 +534,24 @@ class _ChunkBuffer(io.RawIOBase):
         return out
 
 
-def _stream_directory_as_cbz(root_dir: str, files: list[str]) -> Iterator[bytes]:
+def _is_within_root(target: str, root: Optional[str]) -> bool:
+    if not root:
+        return True
+    try:
+        real_root = os.path.realpath(root)
+        real_target = os.path.realpath(target)
+        return os.path.commonpath([real_root, real_target]) == real_root
+    except ValueError:
+        return False
+
+
+def _stream_directory_as_cbz(root_dir: str, files: list[str], *, folder_root: Optional[str] = None) -> Iterator[bytes]:
+    real_dir = os.path.realpath(root_dir)
     sink = _ChunkBuffer()
     with zipfile.ZipFile(sink, mode="w", compression=zipfile.ZIP_STORED) as zf:
         for file_path in files:
+            if not _is_within_root(file_path, real_dir) or not _is_within_root(file_path, folder_root):
+                continue
             rel = os.path.relpath(file_path, root_dir).replace(os.sep, "/")
             zf.write(file_path, arcname=rel)
             chunk = sink.drain()
@@ -531,20 +570,27 @@ def opds_download(
     db: Session = Depends(get_db),
 ):
     media = get_media_or_404(media_id, db)
-    if media.media_type != "manga":
+    if (
+        media.media_type != "manga"
+        or media.is_missing
+        or (media.duplicate_status or "unique") in HIDDEN_DUP_STATUSES
+    ):
+        db.rollback()
         raise HTTPException(status_code=404, detail="Manga not found")
-    from types import SimpleNamespace
 
     book = SimpleNamespace(
         id=media.id,
         title=media.title,
         absolute_path=media.absolute_path,
         extension=media.extension,
+        folder_path=media.folder.path if media.folder else None,
     )
     db.rollback()
 
     if not book.absolute_path or not os.path.exists(book.absolute_path):
         raise HTTPException(status_code=404, detail="File not found on disk")
+    if not _is_within_root(book.absolute_path, book.folder_path):
+        raise HTTPException(status_code=403, detail="Access denied")
 
     if book.extension == ".dir":
         files = get_manga_image_files(book)
@@ -553,7 +599,7 @@ def opds_download(
         safe_title = (book.title or f"manga-{book.id}").replace("/", "_").replace("\\", "_")
         encoded_name = urllib.parse.quote(f"{safe_title}.cbz")
         return StreamingResponse(
-            _stream_directory_as_cbz(book.absolute_path, files),
+            _stream_directory_as_cbz(book.absolute_path, files, folder_root=book.folder_path),
             media_type="application/vnd.comicbook+zip",
             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}"},
         )

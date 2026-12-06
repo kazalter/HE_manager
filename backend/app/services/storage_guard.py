@@ -44,15 +44,20 @@ def is_mount_or_sentinel_valid(path: str, sentinel_name: Optional[str] = None) -
     if not path:
         return False, "Empty path provided"
 
-    abs_path = os.path.abspath(os.path.expanduser(path))
+    abs_path = os.path.realpath(os.path.expanduser(path))
     effective_sentinel = sentinel_name or get_configured_sentinel_name()
     require_mount = os.getenv("HE_REQUIRE_STORAGE_MOUNT", "0").strip().lower() in {"1", "true", "yes"}
+    is_posix_mount_prefix = os.name != "nt" and (
+        abs_path.startswith("/mnt/") or abs_path.startswith("/media/")
+    )
 
-    # Check 1: Explicit sentinel check
+    # Check 1: Explicit sentinel check (never let /mnt or /media parent mask an unmounted volume)
     if effective_sentinel:
         curr = abs_path
         found_sentinel = False
         while curr and curr != os.path.dirname(curr):
+            if is_posix_mount_prefix and curr in {"/mnt", "/media"}:
+                break
             sentinel_path = os.path.join(curr, effective_sentinel)
             if os.path.exists(sentinel_path):
                 found_sentinel = True
@@ -61,8 +66,8 @@ def is_mount_or_sentinel_valid(path: str, sentinel_name: Optional[str] = None) -
         if not found_sentinel:
             return False, f"Missing required storage sentinel '{effective_sentinel}' along path '{abs_path}'"
 
-    # Check 2: Linux /mnt/ or /media/ guard to prevent writing to root filesystem
-    if os.name != "nt" and (abs_path.startswith("/mnt/") or abs_path.startswith("/media/") or require_mount):
+    # Check 2: Linux /mnt/ or /media/ guard to prevent writing/scanning on an unmounted root filesystem
+    if os.name != "nt" and (is_posix_mount_prefix or require_mount):
         # Extract mount base, e.g. /mnt/hdd from /mnt/hdd/videos/manga
         parts = [p for p in abs_path.split(os.sep) if p]
         if len(parts) >= 2 and parts[0] in {"mnt", "media"}:
@@ -81,9 +86,7 @@ def is_mount_or_sentinel_valid(path: str, sentinel_name: Optional[str] = None) -
         )
 
         if not is_mounted and not has_default_sentinel and not effective_sentinel:
-            # If neither ismount nor sentinel found for /mnt/* path:
-            # If require_mount is strict or it's a bare mount point on root filesystem
-            if require_mount or not os.path.exists(abs_path):
+            if require_mount or is_posix_mount_prefix or not os.path.exists(abs_path):
                 return False, f"Path '{abs_path}' is on unmounted storage '{mount_root}' (no mountpoint or sentinel found)"
 
     return True, "ok"

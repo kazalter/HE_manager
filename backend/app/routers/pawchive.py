@@ -151,6 +151,7 @@ def list_creator_favorites(
     db: Session = Depends(get_db),
     user: models.User = Depends(auth.get_current_user),
 ):
+    require_enabled()
     rows = (db.query(models.PawchiveCreatorFavorite)
             .filter_by(user_id=user.id)
             .order_by(models.PawchiveCreatorFavorite.created_at.desc(),
@@ -167,6 +168,7 @@ def save_creator_favorite(
     db: Session = Depends(get_db),
     user: models.User = Depends(auth.get_current_user),
 ):
+    require_enabled()
     try:
         service = provider.validate_id(payload.service.strip())
         creator_id = provider.validate_id(payload.creator_id.strip())
@@ -200,6 +202,7 @@ def remove_creator_favorite(
     db: Session = Depends(get_db),
     user: models.User = Depends(auth.get_current_user),
 ):
+    require_enabled()
     try:
         service = provider.validate_id(service)
         creator_id = provider.validate_id(creator_id)

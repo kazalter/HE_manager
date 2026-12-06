@@ -136,10 +136,20 @@ def fingerprint_image(path: str) -> FingerprintResult:
     )
 
 
+def _hash_stream(fp, chunk_size: int = SAMPLE_BYTES) -> str:
+    hasher = hashlib.sha1()
+    while True:
+        chunk = fp.read(chunk_size)
+        if not chunk:
+            break
+        hasher.update(chunk)
+    return hasher.hexdigest()[:HASH_LENGTH]
+
+
 def _hash_zip_member(zf: zipfile.ZipFile, name: str) -> Optional[str]:
     try:
         with zf.open(name) as fp:
-            return _short_hash(fp.read())
+            return _hash_stream(fp)
     except (KeyError, zipfile.BadZipFile, OSError):
         return None
 
@@ -172,12 +182,18 @@ def fingerprint_manga_zip(path: str) -> FingerprintResult:
     )
 
 
-def fingerprint_manga_dir(path: str) -> FingerprintResult:
+def fingerprint_manga_dir(path: str, media_size: Optional[int] = None) -> FingerprintResult:
     images: List[str] = []
+    computed_size = 0
     for root, _, files in os.walk(path):
         for name in files:
             if _is_image(name):
-                images.append(os.path.join(root, name))
+                full_path = os.path.join(root, name)
+                images.append(full_path)
+                if media_size is None:
+                    sz = _safe_size(full_path)
+                    if sz:
+                        computed_size += sz
     images.sort()
     page_count = len(images)
 
@@ -187,10 +203,8 @@ def fingerprint_manga_dir(path: str) -> FingerprintResult:
         for idx, file_path in enumerate(picks):
             if not file_path:
                 continue
-            try:
-                with open(file_path, "rb") as fp:
-                    digest = _short_hash(fp.read())
-            except OSError:
+            digest = _hash_file_chunks(file_path)
+            if not digest:
                 continue
             if idx == 0:
                 h_first = digest
@@ -201,7 +215,7 @@ def fingerprint_manga_dir(path: str) -> FingerprintResult:
 
     return FingerprintResult(
         media_type="manga",
-        file_size=_safe_size(path),
+        file_size=media_size if media_size is not None else computed_size,
         page_count=page_count,
         hash_first=h_first,
         hash_middle=h_middle,
@@ -235,6 +249,7 @@ def fingerprint_video(path: str) -> FingerprintResult:
     duration = width = height = None
     h_first = h_middle = h_last = None
 
+    cap = None
     try:
         cap = cv2.VideoCapture(path)
         if cap.isOpened():
@@ -260,9 +275,14 @@ def fingerprint_video(path: str) -> FingerprintResult:
             h_first = _hash_video_frame(cap, sample_points[0])
             h_middle = _hash_video_frame(cap, sample_points[1])
             h_last = _hash_video_frame(cap, sample_points[2])
-        cap.release()
     except Exception:
         pass
+    finally:
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
 
     return FingerprintResult(
         media_type="video",
@@ -324,7 +344,7 @@ def fingerprint_for_media(media: "models.Media") -> Optional[FingerprintResult]:
         return fingerprint_video(path)
     if media.media_type == "manga":
         if media.extension == ".dir":
-            return fingerprint_manga_dir(path)
+            return fingerprint_manga_dir(path, media.file_size)
         return fingerprint_manga_zip(path)
     if media.media_type == "audio":
         if os.path.isdir(path):

@@ -93,14 +93,38 @@ def _visible_media_base(db: Session):
     )
 
 
-def _load_collection_media(db: Session, collection: str) -> list[models.Media]:
+def _is_within_root(target: str, root: Optional[str]) -> bool:
+    if not root:
+        return True
+    try:
+        real_root = os.path.realpath(root)
+        real_target = os.path.realpath(target)
+        return os.path.commonpath([real_root, real_target]) == real_root
+    except ValueError:
+        return False
+
+
+def _load_collection_media(db: Session, collection: str) -> list[SimpleNamespace]:
     query = _visible_media_base(db)
     media_type = _COLLECTIONS[collection]
     if media_type is not None:
         query = query.filter(models.Media.media_type == media_type)
     else:
         query = query.filter(models.Media.favorite == True)  # noqa: E712
-    items = query.order_by(models.Media.id.desc()).all()
+    rows = query.order_by(models.Media.id.desc()).all()
+    # Snapshot fields BEFORE db.rollback() expires ORM objects (avoids N+1 queries).
+    items = [
+        SimpleNamespace(
+            id=media.id,
+            title=media.title,
+            media_type=media.media_type,
+            extension=media.extension,
+            absolute_path=media.absolute_path,
+            file_size=media.file_size or 0,
+            created_at=media.created_at,
+        )
+        for media in rows
+    ]
     db.rollback()
     return items
 
@@ -285,6 +309,7 @@ def _handle_propfind(parts: list[str], depth: str, db: Session) -> Response:
         extension=media.extension,
         file_size=media.file_size or 0,
         created_at=media.created_at,
+        folder_path=media.folder.path if media.folder else None,
     )
     db.rollback()
 
@@ -344,6 +369,8 @@ def _handle_propfind(parts: list[str], depth: str, db: Session) -> Response:
         child_abs = children.get(child_name)
         if not child_abs or not os.path.isfile(child_abs):
             raise HTTPException(status_code=404, detail="File not found")
+        if not _is_within_root(child_abs, snapshot.absolute_path) or not _is_within_root(child_abs, snapshot.folder_path):
+            raise HTTPException(status_code=403, detail="Access denied")
         size, mtime, etag = _file_dav_metadata(child_abs)
         mime, _ = mimetypes.guess_type(child_name)
         multistatus.append(
@@ -410,6 +437,7 @@ def _handle_get_or_head(request: Request, parts: list[str], db: Session) -> Resp
         media_type=media.media_type,
         absolute_path=media.absolute_path,
         extension=media.extension,
+        folder_path=media.folder.path if media.folder else None,
     )
     db.rollback()
 
@@ -425,6 +453,8 @@ def _handle_get_or_head(request: Request, parts: list[str], db: Session) -> Resp
             return _html_listing(entry_name, entries)
         if not snapshot.absolute_path or not os.path.isfile(snapshot.absolute_path):
             raise HTTPException(status_code=404, detail="File not found on disk")
+        if not _is_within_root(snapshot.absolute_path, snapshot.folder_path):
+            raise HTTPException(status_code=403, detail="Access denied")
         if is_head:
             size, mtime, etag = _file_dav_metadata(snapshot.absolute_path)
             mime, _ = mimetypes.guess_type(snapshot.absolute_path)
@@ -444,6 +474,8 @@ def _handle_get_or_head(request: Request, parts: list[str], db: Session) -> Resp
         child_abs = children.get(child_name)
         if not child_abs or not os.path.isfile(child_abs):
             raise HTTPException(status_code=404, detail="File not found")
+        if not _is_within_root(child_abs, snapshot.absolute_path) or not _is_within_root(child_abs, snapshot.folder_path):
+            raise HTTPException(status_code=403, detail="Access denied")
         if is_head:
             size, mtime, etag = _file_dav_metadata(child_abs)
             mime, _ = mimetypes.guess_type(child_abs)

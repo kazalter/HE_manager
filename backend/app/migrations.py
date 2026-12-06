@@ -107,11 +107,15 @@ def ensure_external_favorite_item_columns():
 
 def ensure_media_indexes():
     with engine.begin() as conn:
+        conn.execute(text("UPDATE media SET duplicate_status = 'unique' WHERE duplicate_status IS NULL"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_folder_id ON media (folder_id)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_media_type ON media (media_type)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_folder_missing ON media (folder_id, is_missing)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_last_opened_at ON media (last_opened_at)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_dup_type_id ON media (duplicate_status, media_type, id)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_artist ON media (media_type, artist) WHERE artist IS NOT NULL"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_visible_type_id ON media (media_type, id DESC) WHERE duplicate_status != 'dedup_excluded'"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_tag_tag_media ON media_tag (tag_id, media_id)"))
 
 
 def ensure_media_cover_info_columns():
@@ -161,12 +165,40 @@ def ensure_dedup_indexes():
     inspector = inspect(engine)
     with engine.begin() as conn:
         if inspector.has_table("duplicate_candidates"):
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_dup_candidates_status ON duplicate_candidates (status)"))
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_dup_candidates_level ON duplicate_candidates (level)"))
+            conn.execute(text("DROP INDEX IF EXISTS ix_dup_candidates_status"))
+            conn.execute(text("DROP INDEX IF EXISTS ix_dup_candidates_level"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_duplicate_candidates_status ON duplicate_candidates (status)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_duplicate_candidates_level ON duplicate_candidates (level)"))
         if inspector.has_table("media_fingerprints"):
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_fingerprints_hash_first ON media_fingerprints (hash_first)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_fingerprints_hash_middle ON media_fingerprints (hash_middle)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_fingerprints_hash_last ON media_fingerprints (hash_last)"))
+
+
+def drop_redundant_pk_indexes():
+    """Drop redundant secondary indexes on INTEGER PRIMARY KEY columns in SQLite."""
+    redundant = (
+        "ix_access_tokens_id",
+        "ix_auto_sync_logs_id",
+        "ix_duplicate_candidates_id",
+        "ix_external_favorite_items_id",
+        "ix_external_favorite_sources_id",
+        "ix_folders_id",
+        "ix_manga_ai_profiles_id",
+        "ix_manga_metadata_profiles_id",
+        "ix_media_id",
+        "ix_media_fingerprints_id",
+        "ix_tags_id",
+        "ix_users_id",
+        "ix_x_import_items_id",
+        "ix_x_import_sources_id",
+        "ix_x_import_tasks_id",
+        "ix_x_media_items_id",
+        "ix_x_posts_id",
+    )
+    with engine.begin() as conn:
+        for idx in redundant:
+            conn.execute(text(f"DROP INDEX IF EXISTS {idx}"))
 
 
 def ensure_tag_columns():
@@ -220,6 +252,7 @@ def run_schema_migrations():
     ensure_x_import_indexes()
     ensure_dedup_columns()
     ensure_dedup_indexes()
+    drop_redundant_pk_indexes()
     ensure_tag_columns()
     ensure_pawchive_tables()
     ensure_assistant_tables()

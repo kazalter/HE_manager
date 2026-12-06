@@ -81,7 +81,11 @@ def _drop_media_and_fingerprint(
     db: Session,
     media: models.Media,
     replacement: Optional[models.Media] = None,
+    *,
+    exclude_pair_id: Optional[int] = None,
 ) -> None:
+    from ..services.thumbnails import remove_cover_thumbnails, remove_manga_page_thumbnails
+
     # X imports keep a back-reference from each downloaded file to its library row.
     # When duplicate resolution removes a Media row, preserve that back-reference by
     # moving it to the row that survives the merge.
@@ -93,7 +97,8 @@ def _drop_media_and_fingerprint(
     )
     if fp:
         db.delete(fp)
-    # Detach any other DuplicateCandidate rows pointing at this id, mark as resolved.
+    # Detach any other DuplicateCandidate rows pointing at this id without
+    # creating self-referential rows or violating uq_dup_pair.
     other_pairs = (
         db.query(models.DuplicateCandidate)
         .filter(
@@ -102,15 +107,42 @@ def _drop_media_and_fingerprint(
         )
         .all()
     )
+    rep_id = replacement.id if replacement else None
+    existing_keys = {
+        (row[0], row[1])
+        for row in db.query(
+            models.DuplicateCandidate.existing_media_id,
+            models.DuplicateCandidate.candidate_media_id,
+        ).all()
+    }
     for other in other_pairs:
+        if exclude_pair_id is not None and other.id == exclude_pair_id:
+            continue
+        new_existing = rep_id if other.existing_media_id == media.id else other.existing_media_id
+        new_candidate = rep_id if other.candidate_media_id == media.id else other.candidate_media_id
+        if (
+            (new_existing is not None and new_existing == new_candidate)
+            or (
+                new_existing is not None
+                and new_candidate is not None
+                and (new_existing, new_candidate) in existing_keys
+                and (new_existing, new_candidate) != (other.existing_media_id, other.candidate_media_id)
+            )
+        ):
+            db.delete(other)
+            continue
         if other.status == "pending":
             other.status = "merged"
             other.resolved_at = datetime.utcnow()
             other.resolution_note = "对端已被合并删除"
-        if other.existing_media_id == media.id:
-            other.existing_media_id = replacement.id if replacement else None
-        if other.candidate_media_id == media.id:
-            other.candidate_media_id = replacement.id if replacement else None
+        other.existing_media_id = new_existing
+        other.candidate_media_id = new_candidate
+        if new_existing is not None and new_candidate is not None:
+            existing_keys.add((new_existing, new_candidate))
+
+    if media.cover_path and (not replacement or replacement.cover_path != media.cover_path):
+        remove_cover_thumbnails(media.cover_path)
+    remove_manga_page_thumbnails(media.id)
     db.delete(media)
 
 
@@ -156,12 +188,19 @@ def apply_action(
         if not candidate.absolute_path or not os.path.exists(candidate.absolute_path):
             raise ValueError("新扫描文件不存在，不能替换路径")
         old_path = existing.absolute_path
-        existing.absolute_path = candidate.absolute_path
-        existing.relative_path = candidate.relative_path
-        existing.folder_id = candidate.folder_id
-        existing.is_missing = False
+        new_abs_path = candidate.absolute_path
+        new_rel_path = candidate.relative_path
+        new_folder_id = candidate.folder_id
         _merge_metadata(existing, candidate)
-        _drop_media_and_fingerprint(db, candidate, replacement=existing)
+        # Detach the deleted candidate FK on the audit row and delete+flush
+        # candidate BEFORE moving its unique absolute_path onto existing.
+        pair.candidate_media_id = None
+        _drop_media_and_fingerprint(db, candidate, replacement=existing, exclude_pair_id=pair.id)
+        db.flush()
+        existing.absolute_path = new_abs_path
+        existing.relative_path = new_rel_path
+        existing.folder_id = new_folder_id
+        existing.is_missing = False
         pair.status = "replaced"
         pair.resolved_at = now
         pair.resolution_note = note or f"路径替换：{old_path} → {existing.absolute_path}"

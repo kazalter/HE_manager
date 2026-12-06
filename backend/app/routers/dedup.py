@@ -35,10 +35,12 @@ def _serialize_dedup_media(media: models.Media) -> dict:
     }
 
 
-def _serialize_pair(pair: models.DuplicateCandidate, db: Session) -> Optional[dict]:
-    existing = db.query(models.Media).filter(models.Media.id == pair.existing_media_id).first()
-    candidate = db.query(models.Media).filter(models.Media.id == pair.candidate_media_id).first()
-    if not existing or not candidate:
+def _serialize_pair_from_media(
+    pair: models.DuplicateCandidate,
+    existing_dict: Optional[dict],
+    candidate_dict: Optional[dict],
+) -> Optional[dict]:
+    if not existing_dict or not candidate_dict:
         return None
     return {
         "id": pair.id,
@@ -49,9 +51,49 @@ def _serialize_pair(pair: models.DuplicateCandidate, db: Session) -> Optional[di
         "created_at": pair.created_at,
         "resolved_at": pair.resolved_at,
         "resolution_note": pair.resolution_note,
-        "existing": _serialize_dedup_media(existing),
-        "candidate": _serialize_dedup_media(candidate),
+        "existing": existing_dict,
+        "candidate": candidate_dict,
     }
+
+
+def _serialize_pairs_bulk(pairs: List[models.DuplicateCandidate], db: Session) -> List[dict]:
+    if not pairs:
+        return []
+    media_ids = list(
+        {
+            mid
+            for pair in pairs
+            for mid in (pair.existing_media_id, pair.candidate_media_id)
+            if mid is not None
+        }
+    )
+    media_map: dict[int, dict] = {}
+    for start in range(0, len(media_ids), 500):
+        chunk = media_ids[start : start + 500]
+        for media in db.query(models.Media).filter(models.Media.id.in_(chunk)).all():
+            media_map[media.id] = _serialize_dedup_media(media)
+    out: List[dict] = []
+    for pair in pairs:
+        item = _serialize_pair_from_media(
+            pair,
+            media_map.get(pair.existing_media_id),
+            media_map.get(pair.candidate_media_id),
+        )
+        if item is not None:
+            out.append(item)
+    return out
+
+
+def _serialize_pair(pair: models.DuplicateCandidate, db: Session) -> Optional[dict]:
+    existing = db.query(models.Media).filter(models.Media.id == pair.existing_media_id).first()
+    candidate = db.query(models.Media).filter(models.Media.id == pair.candidate_media_id).first()
+    if not existing or not candidate:
+        return None
+    return _serialize_pair_from_media(
+        pair,
+        _serialize_dedup_media(existing),
+        _serialize_dedup_media(candidate),
+    )
 
 
 def _filtered_candidate_query(
@@ -160,13 +202,7 @@ def list_duplicate_candidates(
         .limit(max(1, min(limit, 500)))
         .all()
     )
-    out: List[dict] = []
-    for pair in pairs:
-        serialized = _serialize_pair(pair, db)
-        if not serialized:
-            continue
-        out.append(serialized)
-    return out
+    return _serialize_pairs_bulk(pairs, db)
 
 
 @router.get("/dedup/candidates-page", response_model=schemas.DedupCandidatePage)
@@ -191,11 +227,7 @@ def paged_duplicate_candidates(
         .limit(safe_limit)
         .all()
     )
-    items = []
-    for pair in rows:
-        serialized = _serialize_pair(pair, db)
-        if serialized:
-            items.append(serialized)
+    items = _serialize_pairs_bulk(rows, db)
     return {
         "items": items,
         "total": total,
@@ -238,12 +270,37 @@ def resolve_duplicate_candidate(
     if pair.status != "pending":
         raise HTTPException(status_code=409, detail="该条目已被处理过")
 
+    candidate_id = pair.candidate_media_id
+    candidate_snapshot = None
+    if payload.action == dedup_merge.ACTION_REPLACE_PATH and candidate_id is not None:
+        cand_row = db.query(models.Media).filter(models.Media.id == candidate_id).first()
+        if cand_row is not None:
+            candidate_snapshot = _serialize_dedup_media(cand_row)
     try:
-        pair = dedup_merge.apply_action(db, pair, payload.action, note=payload.note)
+        pair = dedup_merge.apply_action(
+            db,
+            pair,
+            payload.action,
+            note=payload.note,
+            commit=(payload.action != dedup_merge.ACTION_KEEP_BOTH),
+        )
+        if payload.action == dedup_merge.ACTION_KEEP_BOTH:
+            if candidate_id is not None:
+                dedup_worker._refresh_media_status(db, candidate_id, preserve_pending=False)
+            db.commit()
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     db.refresh(pair)
-    serialized = _serialize_pair(pair, db)
+    if payload.action == dedup_merge.ACTION_REPLACE_PATH and candidate_snapshot is not None:
+        existing_row = db.query(models.Media).filter(models.Media.id == pair.existing_media_id).first()
+        serialized = _serialize_pair_from_media(
+            pair,
+            _serialize_dedup_media(existing_row) if existing_row else None,
+            candidate_snapshot,
+        )
+    else:
+        serialized = _serialize_pair(pair, db)
     if not serialized:
         raise HTTPException(status_code=404, detail="处理后媒体已不存在")
     return serialized
@@ -268,10 +325,13 @@ def batch_resolve_duplicate_candidates(
     )
     processed = 0
     skipped = len(pair_ids) - len(pairs)
+    affected_ids = set()
     for pair in pairs:
         if pair.status != "pending":
             skipped += 1
             continue
+        if pair.candidate_media_id:
+            affected_ids.add(pair.candidate_media_id)
         dedup_merge.apply_action(
             db,
             pair,
@@ -280,6 +340,10 @@ def batch_resolve_duplicate_candidates(
             commit=False,
         )
         processed += 1
+    db.flush()
+    if payload.action == dedup_merge.ACTION_KEEP_BOTH:
+        for media_id in affected_ids:
+            dedup_worker._refresh_media_status(db, media_id, preserve_pending=False)
     db.commit()
     return {"processed": processed, "skipped": skipped}
 
