@@ -8,7 +8,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libgomp1 \
         ca-certificates \
         git \
-        ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv
@@ -16,6 +15,10 @@ WORKDIR /srv
 # Install deps first so the layer caches across code changes.
 COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -i https://pypi.org/simple -r requirements.txt
+
+# Short audio/video previews require ffmpeg.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
 # App package only — DB and media live on mounted volumes, never in the image.
 COPY backend/app ./app
