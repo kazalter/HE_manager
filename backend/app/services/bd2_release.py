@@ -12,7 +12,7 @@ import re
 from shutil import copyfile, copyfileobj
 from tempfile import TemporaryDirectory
 import time
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from urllib.request import Request, urlopen
 from uuid import uuid4
 

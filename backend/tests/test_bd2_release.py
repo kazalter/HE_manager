@@ -169,3 +169,15 @@ class ViewerImportTests(TestCase):
         self.assertFalse(any(path.startswith("assets/") for path in self.fetched))
         self.assertFalse(folder.exists())
         self.assertTrue(catalog_file.is_file())
+
+    def test_migration_reuses_matching_files_from_legacy_standing(self):
+        legacy = self.root / "spine" / "char" / f"char{self.owner}"
+        legacy.mkdir(parents=True)
+        for name in (self.atlas, self.texture, "skin.skel"):
+            (legacy / name).write_bytes(self.files[f"assets/standing-r18/{name}"])
+        catalog = {"characters": [{"id": "0675", "costumes": [{
+            "id": self.owner, "standing": {"skeleton_url": f"/bd2/spine/char/char{self.owner}/skin.skel"},
+        }]}]}
+        result = self.import_fixture(catalog, existing_standing_only=True)
+        self.assertEqual(result["r18_models"], 1)
+        self.assertFalse(any(path.startswith("assets/") for path in self.fetched))
