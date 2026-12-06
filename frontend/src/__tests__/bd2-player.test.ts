@@ -227,6 +227,39 @@ describe('BD2 guest pointer lifecycle', () => {
     expect(sound.point).toHaveBeenCalledWith(drag, 'success', 1)
   })
 
+  it('keeps the running dwell when the newest destination falls back to an existing overlap', () => {
+    const { stage } = harness()
+    const drag = { ...scene.points[2]!, nextGroup: 0, motions: [],
+      destinationPriority: 'newest' as const,
+      destinations: [100, 106].map(offset => ({
+        bone: 'fixed', corners: box.map(([x, y]): [number, number] => [x + offset, y]),
+      })),
+      hold: { mode: 2, time: 0.5, loop: ['held', 'tap'], success: ['held', 'held'], fail: ['missed', 'missed'] },
+    }
+    let time = 0
+    const sound = { point: vi.fn(), endLoop: vi.fn(), gauge: vi.fn() }
+    const session = guestInteractions({ ...scene, points: [drag] }, () => stage, vi.fn(), sound, () => time)
+    session.setGroup(scene.groups[0]!, true)
+
+    session.begin(1, { x: 4, y: 4 }, 'drag')
+    session.move(1, { x: 99, y: 4 })
+    time = 0.6
+    session.move(1, { x: 104, y: 4 })
+    session.tick(0.02)
+    expect(sound.point).toHaveBeenCalledWith(drag, 'loop', 1)
+    sound.endLoop.mockClear()
+
+    time = 0.9
+    session.move(1, { x: 99, y: 4 })
+    expect(sound.endLoop).toHaveBeenCalledOnce()
+    session.tick(0.02)
+    expect(sound.point).toHaveBeenCalledWith(drag, 'loop', 0)
+    expect(sound.point.mock.calls.filter(([, phase]) => phase === 'motion').map(([, , index]) => index)).toEqual([0, 1])
+    time = 1.15
+    session.release(1)
+    expect(sound.point).toHaveBeenCalledWith(drag, 'success', 0)
+  })
+
   it('only accepts an animation loop callback from the active hold and destination', () => {
     const { stage, state } = harness()
     const drag = { ...scene.points[2]!, nextGroup: 0, motions: [],

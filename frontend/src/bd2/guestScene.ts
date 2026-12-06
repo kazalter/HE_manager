@@ -410,7 +410,7 @@ export function guestInteractions(
   function destination(current: Gesture) {
     const bone = targetBone(current.point)
     const regions = current.point.destinations
-    if (!bone || !current.dragPosition || !regions?.length) return -1
+    if (!bone || !current.dragPosition || !regions?.length) return { index: -1, entered: false }
     const collider = current.point.collider
     const source = hasRegion(collider) ? collider! : current.point.corners
     const actual = source.map(([x, y]) => bone.localToWorld({ x, y }))
@@ -421,13 +421,19 @@ export function guestInteractions(
     }
     if (current.point.destinationPriority === 'newest') {
       const order = current.overlappingDestinations ??= new Set()
+      let entered = false
       regions.forEach((region, index) => {
-        if (overlaps(region)) order.add(index)
-        else order.delete(index)
+        if (!overlaps(region)) {
+          order.delete(index)
+        } else if (!order.has(index)) {
+          order.add(index)
+          entered = true
+        }
       })
-      return [...order].at(-1) ?? -1
+      return { index: [...order].at(-1) ?? -1, entered }
     }
-    return overlaps(regions[current.destination]) ? current.destination : regions.findIndex(overlaps)
+    const index = overlaps(regions[current.destination]) ? current.destination : regions.findIndex(overlaps)
+    return { index, entered: index >= 0 && index !== current.destination }
   }
 
   function applyDrag() {
@@ -445,16 +451,16 @@ export function guestInteractions(
   }
 
   function updateDestination(current: Gesture) {
-    const next = destination(current)
+    const { index: next, entered } = destination(current)
     if (next === current.destination) return
     current.destination = next
-    current.began = now()
+    if (entered) current.began = now()
     current.loopStarted = false
     sound?.endLoop()
     player()?.animationState.addEmptyAnimation(2, 0.06, 0)
     if (next < 0) return
     if (current.point.hold?.mode) {
-      sound?.point(current.point, 'motion', next)
+      if (entered) sound?.point(current.point, 'motion', next)
     } else {
       current.complete = follow(current.point, next)
     }
