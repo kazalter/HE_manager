@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -38,14 +39,20 @@ class Bd2CatalogTests(TestCase):
         self.assertEqual(set(guest["poses"]), {"illust_dating1_1", "illust_dating1_2"})
         self.assertTrue(all(pose["runtime"] == "4.2" for pose in guest["poses"].values()))
 
-    def test_guest_and_skill_paths_must_resolve_inside_the_preview_library(self):
+    def test_preview_paths_are_limited_to_the_supported_layout(self):
         file = self.write_fixture("preview/cutscene/000201.json", "{}")
         self.assertEqual(preview_file(str(self.root), "cutscene/000201.json"), file)
         self.assertIsNone(preview_file(str(self.root), "guest/../cutscene/000201.json"))
         self.assertIsNone(preview_file(str(self.root), "index.json"))
+    def test_preview_path_rejects_a_link_outside_the_library(self):
         external_file = self.root.parent / "external.json"
         external_file.write_text("{}", encoding="utf-8")
-        (file.parent / "000202.json").symlink_to(external_file)
+        try:
+            (self.root / "preview/cutscene/000202.json").symlink_to(external_file)
+        except OSError as exc:
+            if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+                self.skipTest("Windows symbolic links require Developer Mode")
+            raise
         self.assertIsNone(preview_file(str(self.root), "cutscene/000202.json"))
 
     def test_legacy_standing_and_cutscene_use_the_same_costume(self):
@@ -67,3 +74,15 @@ class Bd2CatalogTests(TestCase):
         self.assertEqual(costume["id"], "000201")
         self.assertEqual(costume["standing"]["id"], "char:char000201")
         self.assertEqual(costume["cutscene"]["id"], "cutscene:cutscene_char000291")
+
+    def test_an_old_costume_id_from_another_character_is_not_a_duplicate(self):
+        self.write_fixture("preview/index.json", json.dumps({
+            "0002": {"englishName": "Example", "costumeIdAliases": {"001001": "000201"}},
+        }))
+        [character] = character_catalog(str(self.root), [{
+            "id": "char:char001001", "asset_id": "char001001", "kind": "char", "title": "Old entry",
+            "skeleton_url": "/old.skel", "atlas_url": "/old.atlas",
+        }])
+        self.assertEqual(character["id"], "0002")
+        self.assertEqual(character["costumes"][0]["id"], "000201")
+        self.assertEqual(character["costumes"][0]["standing"]["id"], "char:char001001")

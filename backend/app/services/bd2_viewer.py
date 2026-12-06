@@ -143,6 +143,12 @@ def character_catalog(root: str, assets: list[dict]) -> list[dict]:
     legacy = _bd2_char_rows(root)
     names = {str(character["charId"]): character for character in legacy if character.get("charId")}
     indexed = {key: entry for key, entry in index.items() if isinstance(entry, dict)}
+    canonical_ids = {
+        alias: canonical for entry in indexed.values()
+        if isinstance(aliases := entry.get("costumeIdAliases"), dict)
+        for alias, canonical in aliases.items()
+        if isinstance(canonical, str) and _COSTUME_ID.fullmatch(alias) and _COSTUME_ID.fullmatch(canonical)
+    }
     asset_by_id = {asset["asset_id"]: asset for asset in assets}
     catalog = []
     character_ids = {
@@ -167,6 +173,7 @@ def character_catalog(root: str, assets: list[dict]) -> list[dict]:
             if isinstance(asset_id := meta.get(kind), str) and asset_id
         }
         costume_ids = set(source_costumes)
+        costume_ids.update(value for value in canonical_ids.values() if value[:4] == char_id)
         costume_ids.update(
             match.group(1) for key in asset_by_id
             if (match := re.fullmatch(r"(?:cutscene_)?char(" + re.escape(char_id) + r"\d{2})(?:_c)?", key))
@@ -174,7 +181,7 @@ def character_catalog(root: str, assets: list[dict]) -> list[dict]:
         )
         for costume_id in sorted(costume_ids):
             meta = source_costumes.get(costume_id, {})
-            if costume_id in aliases and aliases[costume_id] in costume_ids and not meta:
+            if canonical_ids.get(costume_id, costume_id) != costume_id:
                 continue
             equivalents = [costume_id, *(key for key, value in aliases.items() if value == costume_id)]
             for suffix in ("", "_c"):
