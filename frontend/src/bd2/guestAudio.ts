@@ -3,7 +3,7 @@ import { bd2Url } from './spineStage'
 import type { GuestGroup, GuestPoint } from './guestScene'
 
 export type VoiceLanguage = 'ja-JP' | 'ko-KR'
-export type GuestPhase = 'click' | 'motion' | 'loop' | 'success' | 'fail'
+export type GuestPhase = 'click' | 'motion' | 'loop' | 'loop-repeat' | 'success' | 'fail'
 type SoundRow = Record<string, string[] | number[] | number>
 export interface GuestAudioData {
   points: Record<string, SoundRow>
@@ -11,6 +11,7 @@ export interface GuestAudioData {
 }
 interface Clip { hash: string; loop: boolean }
 interface Sound extends Clip { voice: boolean; fallbacks?: Clip[] }
+interface Playback { node?: AudioBufferSourceNode }
 const phases = { click: 'sound', motion: 'soundMotion', loop: 'longPressLoop', success: 'longPressSuccess', fail: 'longPressFail' }
 
 const voiceSuffix = { 'ja-JP': 'JP', 'ko-KR': 'KR' }
@@ -46,18 +47,23 @@ function resolveSound(data: GuestAudioData, name: string | undefined, voice: boo
 export function pointSounds(data: GuestAudioData, language: VoiceLanguage, point: GuestPoint, phase: GuestPhase, index: number) {
   const row = data.points[point.group + ':' + point.id]
   if (!row || index < 0) return []
+  const repeat = phase === 'loop-repeat'
+  const action = repeat ? 'loop' : phase
+  const repeatOnAnimation = action === 'loop' && point.hold?.repeatAudioOnLoop === true
+  if (repeat && !repeatOnAnimation) return []
   return ['Voice', 'FX'].flatMap(kind => {
-    const names = row[phases[phase] + kind + 'Name']
+    const names = row[phases[action] + kind + 'Name']
     if (!Array.isArray(names)) return []
-    const autoIndex = phase !== 'click' && phase !== 'motion' && row['isLongPress' + kind + 'AutoIndex']
+    const autoIndex = action !== 'click' && action !== 'motion' && row['isLongPress' + kind + 'AutoIndex']
     const raw = names[autoIndex ? 0 : index]
     if (typeof raw !== 'string' || !raw) return []
     const name = autoIndex ? raw + '_' + String(index + 1).padStart(2, '0') : raw
     const flags = row['isLoopLongPressLoop' + (kind === 'FX' ? 'Fx' : kind)]
-    const loop = phase === 'loop' && Array.isArray(flags) && flags[autoIndex ? 0 : index] === 1
-    const sounds = resolveSound(data, name, kind === 'Voice', language, loop)
-    const held = phase === 'loop' || (point.drag && phase === 'click' && index === 0)
-    if (held) return sounds
+    const repeatEnabled = action === 'loop' && Array.isArray(flags) && flags[autoIndex ? 0 : index] === 1
+    if (repeat && !repeatEnabled) return []
+    const sounds = resolveSound(data, name, kind === 'Voice', language, repeatEnabled && !repeatOnAnimation)
+    const held = action === 'loop' || (point.drag && action === 'click' && index === 0)
+    if (held && !repeatOnAnimation) return sounds
     return sounds.map(sound => ({
       ...sound, loop: false,
       ...(sound.fallbacks && { fallbacks: sound.fallbacks.map(clip => ({ ...clip, loop: false })) }),
@@ -71,10 +77,9 @@ export function guestAudio(data: GuestAudioData, language: VoiceLanguage, subtit
   const abort = new AbortController()
   const buffers = new Map<string, AudioBuffer>()
   const loading = new Map<string, Promise<AudioBuffer>>()
-  const active = new Set<AudioBufferSourceNode>()
+  const active = new Map<boolean, Playback>()
   let context: AudioContext | undefined
   let resuming: Promise<void> | undefined
-  let sequence = 0
   let preload = 0
   let loopPhase = false
   let usedBytes = 0
@@ -87,16 +92,21 @@ export function guestAudio(data: GuestAudioData, language: VoiceLanguage, subtit
     }
   }
 
+  function stopChannel(voice: boolean) {
+    const playback = active.get(voice)
+    active.delete(voice)
+    if (voice) caption.value = ''
+    const node = playback?.node
+    if (!node) return
+    node.onended = null
+    node.stop()
+    node.disconnect()
+  }
+
   function stop() {
-    sequence++
     loopPhase = false
-    caption.value = ''
-    for (const node of active) {
-      node.onended = null
-      node.stop()
-      node.disconnect()
-    }
-    active.clear()
+    stopChannel(true)
+    stopChannel(false)
   }
 
   function buffer(hash: string): Promise<AudioBuffer> {
@@ -129,10 +139,14 @@ export function guestAudio(data: GuestAudioData, language: VoiceLanguage, subtit
     return task
   }
 
-  async function playSound(sound: Sound, current: number, began: number) {
+  async function playSound(sound: Sound, began: number) {
+    stopChannel(sound.voice)
+    const playback: Playback = {}
+    active.set(sound.voice, playback)
+    const current = () => active.get(sound.voice) === playback && !abort.signal.aborted
     let decoded: { clip: AudioBuffer; variant: Clip } | undefined
     for (const variant of [sound, ...(sound.fallbacks ?? [])]) {
-      if (current !== sequence || abort.signal.aborted) return
+      if (!current()) return
       try {
         decoded = { clip: await buffer(variant.hash), variant }
         break
@@ -140,13 +154,13 @@ export function guestAudio(data: GuestAudioData, language: VoiceLanguage, subtit
         // Try the next voice configured for this action.
       }
     }
-    if (current !== sequence || abort.signal.aborted) return
+    if (!current()) return
     if (!decoded) {
       warning.value = '部分互动声音未能载入'
       return
     }
     await resuming
-    if (current !== sequence || abort.signal.aborted) return
+    if (!current()) return
     if (!context || context.state !== 'running') return
 
     const { clip, variant: { hash, loop } } = decoded
@@ -157,12 +171,13 @@ export function guestAudio(data: GuestAudioData, language: VoiceLanguage, subtit
     node.buffer = clip
     node.loop = loop
     node.connect(context.destination)
-    active.add(node)
+    playback.node = node
     if (sound.voice && typeof subtitles[hash] === 'string') caption.value = subtitles[hash]!
     node.onended = () => {
-      active.delete(node)
       node.disconnect()
-      if (sound.voice && current === sequence) caption.value = ''
+      if (!current()) return
+      active.delete(sound.voice)
+      if (sound.voice) caption.value = ''
     }
     node.start(context.currentTime, loop ? offset % duration : offset)
   }
@@ -173,7 +188,7 @@ export function guestAudio(data: GuestAudioData, language: VoiceLanguage, subtit
     warning.value = ''
     loopPhase = isLoop || sounds.some(sound => sound.loop || sound.fallbacks?.some(clip => clip.loop))
     const began = performance.now()
-    for (const sound of sounds) void playSound(sound, sequence, began)
+    for (const sound of sounds) void playSound(sound, began)
   }
 
   function gaugeSounds(voice?: string, fx?: string) {
@@ -184,7 +199,7 @@ export function guestAudio(data: GuestAudioData, language: VoiceLanguage, subtit
     const current = ++preload
     const hashes = new Set<string>()
     for (const point of points.filter(p => p.group === group.id)) {
-      for (const phase of Object.keys(phases) as GuestPhase[]) {
+      for (const phase of Object.keys(phases) as (keyof typeof phases)[]) {
         const variants = Math.max(1, point.destinations?.length ?? 0, point.animations?.length ?? 0)
         for (let i = 0; i < variants; i++)
           for (const sound of pointSounds(data, language, point, phase, i)) hashes.add(sound.hash)
@@ -207,7 +222,14 @@ export function guestAudio(data: GuestAudioData, language: VoiceLanguage, subtit
     caption, warning, prepare, unlock, stop,
     endLoop() { if (loopPhase) stop() },
     point(point: GuestPoint, phase: GuestPhase, index: number) {
-      play(pointSounds(data, language, point, phase, index), phase === 'loop')
+      const sounds = pointSounds(data, language, point, phase, index)
+      if (phase === 'loop-repeat') {
+        if (!loopPhase || abort.signal.aborted) return
+        const began = performance.now()
+        for (const sound of sounds) void playSound(sound, began)
+      } else {
+        play(sounds, phase === 'loop')
+      }
     },
     gauge(voice?: string, fx?: string) { play(gaugeSounds(voice, fx)) },
     close() {

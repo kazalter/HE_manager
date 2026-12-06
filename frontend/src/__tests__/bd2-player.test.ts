@@ -3,6 +3,14 @@ import { guestInteractions, readGuestScene, type GuestScene } from '../bd2/guest
 import { sampleSkill, skillTimeline } from '../bd2/skillTimeline'
 import type { Player, Stage } from '../bd2/spineStage'
 
+interface TestTrack {
+  animation: { name: string; duration: number }
+  trackTime: number
+  timeScale: number
+  isComplete(): boolean
+  listener?: { complete(entry: TestTrack): void }
+}
+
 function harness() {
   const fixed = {
     active: true, localToWorld: (point: { x: number; y: number }) => point,
@@ -14,11 +22,16 @@ function harness() {
   }
   const animations = ['idle1', 'idle2', 'tap', 'held', 'missed', 'drag', 'released', 'next', 'A_cut', 'B_cut']
     .map(name => ({ name, duration: 1 }))
+  const tracks = new Map<number, TestTrack>()
   const state = {
-    setAnimation: vi.fn((_: number, name: string, __: boolean) => ({ animation: { name, duration: 1 }, trackTime: 0, timeScale: 1 })),
+    setAnimation: vi.fn((track: number, name: string, loop: boolean) => {
+      const entry = { animation: { name, duration: 1 }, trackTime: 0, timeScale: 1, isComplete: () => !loop }
+      tracks.set(track, entry)
+      return entry
+    }),
     addEmptyAnimation: vi.fn(),
-    getCurrent: vi.fn(() => null),
-    clearTrack: vi.fn(),
+    getCurrent: vi.fn((track: number) => tracks.get(track) ?? null),
+    clearTrack: vi.fn((track: number) => { tracks.delete(track) }),
     apply: vi.fn(),
   }
   const stage = {
@@ -212,6 +225,38 @@ describe('BD2 guest pointer lifecycle', () => {
     expect(sound.point).not.toHaveBeenCalledWith(drag, 'success', expect.any(Number))
     session.release(2)
     expect(sound.point).toHaveBeenCalledWith(drag, 'success', 1)
+  })
+
+  it('only accepts an animation loop callback from the active hold and destination', () => {
+    const { stage, state } = harness()
+    const drag = { ...scene.points[2]!, nextGroup: 0, motions: [],
+      destinations: [100, 150].map(offset => ({
+        bone: 'fixed', corners: box.map(([x, y]): [number, number] => [x + offset, y]),
+      })),
+      hold: { mode: 2, time: 0.5, loop: ['held', 'tap'], repeatAudioOnLoop: true },
+    }
+    const sound = { point: vi.fn(), endLoop: vi.fn(), gauge: vi.fn() }
+    const session = guestInteractions({ ...scene, points: [drag] }, () => stage, vi.fn(), sound)
+    session.setGroup(scene.groups[0]!, true)
+    session.begin(1, { x: 4, y: 4 }, 'drag')
+    session.move(1, { x: 104, y: 4 })
+    session.tick(0.02)
+    const first = state.getCurrent(2)!
+    expect(sound.point).toHaveBeenCalledWith(drag, 'loop', 0)
+    first.listener!.complete(first)
+
+    session.move(1, { x: 154, y: 4 })
+    first.listener!.complete(first)
+    session.tick(0.02)
+    const second = state.getCurrent(2)!
+    expect(sound.point).toHaveBeenCalledWith(drag, 'loop', 1)
+    second.listener!.complete(second)
+    session.release(1)
+    second.listener!.complete(second)
+
+    expect(sound.point.mock.calls.filter(([, phase]) => phase === 'loop-repeat')).toEqual([
+      [drag, 'loop-repeat', 0], [drag, 'loop-repeat', 1],
+    ])
   })
 
   it('rejects a configuration whose secondary pose is absent', () => {

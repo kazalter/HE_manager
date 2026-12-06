@@ -51,7 +51,7 @@ export interface GuestPoint extends Region {
   random?: boolean
   nextGroup?: number
   resetOnRelease?: boolean
-  hold?: { mode: number; time: number; loop?: string[]; success?: string[]; fail?: string[] }
+  hold?: { mode: number; time: number; loop?: string[]; success?: string[]; fail?: string[]; repeatAudioOnLoop?: boolean }
   hidden?: { points?: string[]; duration?: number; exclusive?: boolean; reset?: boolean; closeParent?: boolean }
   gauge?: {
     IsOn: boolean
@@ -188,10 +188,17 @@ export function guestInteractions(
     skeleton.setSlotsToSetupPose()
   }
 
-  function play(name: string | undefined, track = 1, loop = false) {
+  function play(name: string | undefined, track = 1, loop = false, onComplete?: () => void) {
     const state = player()?.animationState
     if (!name || !state || !player()?.skeleton.data.findAnimation(name)) return 0
     const entry = state.setAnimation(track, name, loop)
+    if (onComplete) {
+      entry.listener = {
+        complete(completed) {
+          if (state.getCurrent(track) === completed) onComplete()
+        },
+      }
+    }
     if (!loop) state.addEmptyAnimation(track, 0.08, 0)
     return entry.animation?.duration ?? 0
   }
@@ -515,14 +522,20 @@ export function guestInteractions(
       player()?.animationState.clearTrack(2)
       return
     }
-    if (!current.point.hold?.mode) return
+    const hold = current.point.hold
+    if (!hold?.mode) return
     if (!current.loopStarted && (!player()?.animationState.getCurrent(1)?.animation || player()?.animationState.getCurrent(1)?.isComplete())) {
-      const names = current.point.hold.loop
-      play(names?.[Math.max(current.destination, 0)] ?? names?.[0], 2, true)
-      sound?.point(current.point, 'loop', Math.max(current.destination, 0))
+      const destinationIndex = current.destination
+      const index = Math.max(destinationIndex, 0)
+      const repeat = hold.repeatAudioOnLoop === true ? () => {
+        if (gesture === current && !current.complete && current.destination === destinationIndex
+          && (current.point.drag || !current.moved)) sound?.point(current.point, 'loop-repeat', index)
+      } : undefined
       current.loopStarted = true
+      play(hold.loop?.[index] ?? hold.loop?.[0], 2, true, repeat)
+      sound?.point(current.point, 'loop', index)
     }
-    if (current.point.hold.mode === 1 && now() - current.began >= current.point.hold.time) finishHold(current, true)
+    if (hold.mode === 1 && now() - current.began >= hold.time) finishHold(current, true)
   }
 
   function draw(origin: DOMRect, timestamp: number) {

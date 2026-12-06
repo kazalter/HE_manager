@@ -18,7 +18,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 function mockWebAudio() {
   const started: { when: number; clip: number; loop: boolean }[] = []
-  const nodes: { onended?: () => void }[] = []
+  const nodes: { onended?: () => void; stop: ReturnType<typeof vi.fn> }[] = []
   class Context {
     state = 'running'
     currentTime = 12.5
@@ -32,7 +32,7 @@ function mockWebAudio() {
         loop: false,
         onended: undefined,
         start: (when: number) => started.push({ when, clip: node.buffer!.clip, loop: node.loop }),
-        stop() {}, connect() {}, disconnect() {},
+        stop: vi.fn(), connect() {}, disconnect() {},
       }
       nodes.push(node)
       return node
@@ -113,6 +113,33 @@ describe('guest audio', () => {
     await vi.waitFor(() => expect(started.map(sound => sound.loop)).toEqual([true]))
     player.point(point, 'click', 1)
     await vi.waitFor(() => expect(started.map(sound => sound.loop)).toEqual([true, false]))
+    player.close()
+  })
+
+  it('repeats only the flagged one-shot channel and stops it when the hold ends', async () => {
+    const { started, nodes } = mockWebAudio()
+    const hold = { ...point, hold: { mode: 2, time: 0.5, repeatAudioOnLoop: true } }
+    const fixture = { ...data, points: {
+      '1:2': { longPressLoopVoiceName: ['Common/one'], longPressLoopFXName: ['fx'], isLoopLongPressLoopFx: [1] },
+    } }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(new Uint8Array([url.endsWith(jp + '.ogg') ? 1 : 3]))))
+    const player = guestAudio(fixture, 'ja-JP', { [jp]: '测试语音' })
+    player.point(hold, 'loop', 0)
+    await vi.waitFor(() => expect(started.map(sound => sound.clip)).toEqual([1, 3]))
+    player.point(hold, 'loop-repeat', 0)
+    await vi.waitFor(() => expect(started.map(sound => sound.clip)).toEqual([1, 3, 3]))
+    expect(started.every(sound => !sound.loop)).toBe(true)
+    expect(nodes[0]?.stop).not.toHaveBeenCalled()
+    expect(nodes[1]?.stop).toHaveBeenCalledOnce()
+    expect(player.caption.value).toBe('测试语音')
+
+    player.endLoop()
+    player.point(hold, 'loop-repeat', 0)
+    await Promise.resolve()
+    expect(nodes[0]?.stop).toHaveBeenCalledOnce()
+    expect(nodes[2]?.stop).toHaveBeenCalledOnce()
+    expect(player.caption.value).toBe('')
+    expect(started).toHaveLength(3)
     player.close()
   })
 })
