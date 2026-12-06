@@ -1,5 +1,5 @@
 import { computed, ref, shallowRef } from 'vue'
-import { findBone, type Bone, type Player, type Point, type Stage } from './spineStage'
+import { findBone, originalGuestAnimation, type Bone, type Player, type Point, type Stage } from './spineStage'
 
 import type { GuestAudioData, GuestPhase } from './guestAudio'
 
@@ -218,9 +218,11 @@ export function guestInteractions(
   function play(name: string | undefined, {
     track = 1, loop = false, keepLastFrame = false, onComplete,
   }: { track?: number; loop?: boolean; keepLastFrame?: boolean; onComplete?: () => void } = {}) {
-    const state = player()?.animationState
-    if (!name || !state || !player()?.skeleton.data.findAnimation(name)) return
-    const entry = state.setAnimation(track, name, loop)
+    const active = player()
+    const animation = name && active && originalGuestAnimation(active, name)
+    if (!active || !animation) return
+    const state = active.animationState
+    const entry = state.setAnimation(track, animation.name, loop)
     if (onComplete) {
       entry.listener = {
         complete(completed) {
@@ -668,13 +670,14 @@ function inRange(value: number, range: Range | undefined) {
 
 export function startGuestPose(player: Player, group: GuestGroup, useTransition: boolean) {
   const state = player.animationState
-  if (!player.skeleton.data.findAnimation(group.animation)) throw new Error('这组素材缺少姿势动作')
-  const enter = useTransition ? group.switchAnimation : undefined
+  const idle = originalGuestAnimation(player, group.animation)
+  if (!idle) throw new Error('这组素材缺少姿势动作')
+  const enter = useTransition && group.switchAnimation ? originalGuestAnimation(player, group.switchAnimation) : undefined
   state.clearTracks()
   player.skeleton.setToSetupPose()
-  player.setAnimation(group.animation, true)
-  if (enter && player.skeleton.data.findAnimation(enter)) {
-    state.setAnimation(0, enter, false)
-    state.addAnimation(0, group.animation, true, 0)
+  player.setAnimation(idle.name, true)
+  if (enter) {
+    state.setAnimation(0, enter.name, false)
+    state.addAnimation(0, idle.name, true, 0)
   }
 }

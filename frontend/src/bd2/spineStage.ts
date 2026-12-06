@@ -20,6 +20,12 @@ export function findBone(player: Player | undefined, name: string) {
   return player?.skeleton.findBone(name) as Bone | null | undefined
 }
 
+export function originalGuestAnimation(player: Player, name: string) {
+  const data = player.skeleton.data
+  // The standalone PC client uses _v3 for its dedicated guest animations.
+  return data.findAnimation(name + '_v3') ?? data.findAnimation(name)
+}
+
 interface GuestViewAnchor {
   view: GuestView
   keepCenter: boolean
@@ -130,7 +136,8 @@ export async function mountSpine(
           frameGuest(name, points, anchor) {
             if ('Physics' in runtime) {
               const skeleton = ready.skeleton as unknown as InstanceType<Runtime42['Skeleton']>
-              guestFrame = measureGuestFrame(runtime, skeleton, name, points)
+              const animation = originalGuestAnimation(ready, name)
+              guestFrame = animation ? measureGuestFrame(runtime, skeleton, animation.name, points) : undefined
               guestView = anchor?.view
               followGuest = Boolean(anchor && !anchor.keepCenter)
             }

@@ -7,7 +7,7 @@ import type { Bd2Mode, GuestSource, SpineSource } from './catalog'
 import { guestInteractions, readGuestScene, startGuestPose, type GuestGroup, type GuestScene } from './guestScene'
 import { guestAudio, type VoiceLanguage } from './guestAudio'
 import { sampleSkill, skillTimeline, type SkillTimeline } from './skillTimeline'
-import { bd2Url, mountSpine, type Point, type Stage } from './spineStage'
+import { bd2Url, mountSpine, originalGuestAnimation, type Point, type Stage } from './spineStage'
 
 const props = defineProps<{
   mode: Bd2Mode
@@ -202,7 +202,7 @@ function useStage(next: Stage, source: SpineSource) {
 
 function waitForMotion(name: string, current: Stage, signal: AbortSignal) {
   const { player } = current
-  const animation = player.skeleton.data.findAnimation(name)
+  const animation = originalGuestAnimation(player, name)
   if (!animation || animation.duration <= 0) return Promise.resolve()
   return new Promise<void>((resolve, reject) => {
     const entry = player.animationState.setAnimation(0, animation.name, false)

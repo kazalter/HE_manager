@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { guestInteractions, readGuestScene, type GuestScene } from '../bd2/guestScene'
+import { guestInteractions, readGuestScene, startGuestPose, type GuestScene } from '../bd2/guestScene'
 import { sampleSkill, skillTimeline } from '../bd2/skillTimeline'
 import type { Player, Stage } from '../bd2/spineStage'
 
@@ -11,7 +11,7 @@ interface TestTrack {
   listener?: { complete(entry: TestTrack): void }
 }
 
-function harness() {
+function harness(extraAnimations: string[] = []) {
   const fixed = {
     active: true, localToWorld: (point: { x: number; y: number }) => point,
     worldToLocal: (point: { x: number; y: number }) => point,
@@ -25,7 +25,7 @@ function harness() {
     ...fixed, parent, data: { x: 0, y: 0 }, x: 0, y: 0,
     localToWorld: (point: { x: number; y: number }) => parent.localToWorld({ x: point.x + bone.x, y: point.y + bone.y }),
   }
-  const animations = ['idle1', 'idle2', 'tap', 'held', 'missed', 'drag', 'released', 'next', 'A_cut', 'B_cut']
+  const animations = ['idle1', 'idle2', 'tap', 'held', 'missed', 'drag', 'released', 'next', 'A_cut', 'B_cut', ...extraAnimations]
     .map(name => ({ name, duration: 1 }))
   const tracks = new Map<number, TestTrack>()
   const state = {
@@ -35,13 +35,16 @@ function harness() {
       return entry
     }),
     addEmptyAnimation: vi.fn(),
+    addAnimation: vi.fn(),
     getCurrent: vi.fn((track: number) => tracks.get(track) ?? null),
     clearTrack: vi.fn((track: number) => { tracks.delete(track) }),
+    clearTracks: vi.fn(() => tracks.clear()),
     apply: vi.fn(),
   }
   const stage = {
     player: {
       animationState: state,
+      setAnimation: vi.fn(),
       skeleton: {
         data: { animations, findAnimation: (name: string) => animations.find(animation => animation.name === name) },
         findBone: (key: string) => key === 'moveable' ? bone : key === 'parent' ? parent : fixed,
@@ -71,6 +74,22 @@ const scene: GuestScene = {
 }
 
 describe('BD2 guest pointer lifecycle', () => {
+  it('plays the standalone PC pose, transition, and reaction and uses the base clip for shared actions', () => {
+    const { stage, state } = harness(['idle1_v2', 'idle1_v3', 'next_v3', 'tap_v2', 'tap_v3', 'held_v2'])
+    const group = { ...scene.groups[0]!, switchAnimation: 'next' }
+    startGuestPose(stage.player, group, true)
+    expect(stage.player.setAnimation).toHaveBeenCalledWith('idle1_v3', true)
+    expect(state.setAnimation).toHaveBeenCalledWith(0, 'next_v3', false)
+    expect(state.addAnimation).toHaveBeenCalledWith(0, 'idle1_v3', true, 0)
+
+    const session = guestInteractions(scene, () => stage, vi.fn())
+    session.setGroup(group, true)
+    session.activate('tap')
+    expect(state.setAnimation).toHaveBeenLastCalledWith(1, 'tap_v3', false)
+    session.activate('hold')
+    expect(state.setAnimation).toHaveBeenLastCalledWith(1, 'held', false)
+  })
+
   it('leaves a canceled tap and a moved tap uncommitted', () => {
     const { stage, state } = harness()
     const session = guestInteractions(scene, () => stage, vi.fn())
