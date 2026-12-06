@@ -26,9 +26,22 @@
 
 ## 触点表复查
 
-- 客户端 `RawDataManager.GetSpineInteractionPointTable`（`0600237B`）按 `interactionGroupId`、`groupId`、`id` 查行。`GetSpineInteractionPointTables`（`0600237C`）能按互动组查表。安装目录的 `StreamingAssets/DefaultDB.db` 没有用户表。本机 `Data/t/` 中的 88 个缓存文件都没有明文 SQLite 文件头。程序集的补丁数据库加载方法（`06002979`）走加密文件路径。两条原版数据行仍未经独立读取。
+- 客户端 `RawDataManager.GetSpineInteractionPointTable`（`0600237B`）按 `interactionGroupId`、`groupId`、`id` 查行。`GetSpineInteractionPointTables`（`0600237C`）能按互动组查表。安装目录的 `StreamingAssets/DefaultDB.db` 没有用户表。补丁路径解析（`0601A06A`）指向本机 `Data/t/`，其中 88 个缓存文件都没有明文 SQLite 文件头。数据库连接方法（`0600297C`）对加密连接先调用密钥设置方法（`06002970/06002971`）。两条原版数据行仍未经独立读取。
 - 线上已有的场景 23 预览配置把 `1:1` 关联到 `Char067592_Int_Annoy1` 和 `event:/Cinematic/Visual_Novel/Char067592/Interaction/idle1/mix1_01_1`。后一个事件已在本机 `SoundData/Patched/Sound/342271E9887477BD308B35108B7346D60DDED17E` 中用 FMOD 验证，GUID 为 `e8fa8fa6-8ac1-4302-b7cc-731555fe2966`，时间轴为 1320 毫秒，标记为单次事件。
 - 线上已有的场景 21 预览配置中，`3:2` 的 `isLongPressFXAutoIndex` 为 `1`，`isLoopLongPressLoopFx` 为 `[1]`。这份配置和已核实的 FMOD 事件名、程序集分支一致。这两个值的证据来源是 HE Manager 的现有预览配置。
+
+## 线上音频覆盖与本机资源交叉核对
+
+核对 HE Manager 线上版本 `0030d3d` 的 23 个场景。从 `/bd2/spine/viewer` 读取各场景的 `config_url`，遍历触点的点击、拖动、长按循环、成功和失败。启用自动编号的长按事件按目标数展开，统计时每个动作和目标组合算一个槽位，事件名另行去重。
+
+| 项目 | 线上覆盖 | 本机离线证据 |
+| --- | --- | --- |
+| 场景 1–22 日语 | 2,099 个槽位有韩语映射、缺日语映射，对应 487 个去重日语候选事件名。 | `SoundMaster` 中按完整事件名找到 419 个 `_JP` 事件，在 23 个已下载的 `interaction_char*.bytes` 银行中枚举到对应 GUID，覆盖 1,938 个槽位。其余 161 个槽位集中在场景 20 和 22。两场对应的本机互动银行分别有 36 和 45 个事件，均为韩语。 |
+| 场景 23 日语 | 78 个槽位有日语映射。触点 `1:1` 的日语、韩语和点击音效接口均返回 HTTP 206，前四字节为 `OggS`。 | 已分别确认该触点的三个 FMOD 事件，细节见上文。 |
+| 音效 | 缺 58 个槽位，共 30 个去重事件。场景 6、10、12、17、21 分别缺 32、1、2、1、22 个槽位。 | 30 个事件均通过 `SoundMaster` 查得 GUID，并在已下载的 `SoundData/Patched/Sound` 银行枚举到。包含尤里的 `mix3_02_loop_01` 和 `mix3_02_loop_02`。 |
+| 文件与字幕 | 2,435 个已映射的去重音频文件均有 `OggS` 文件头。场景索引里没有字幕 URL。 | 字幕原文与音频的对应关系仍未核实。 |
+
+本机比对用 FMOD 的 `Bank_GetStringInfo` 取事件名和 GUID，用 `Bank_GetEventList` 与 `EventDescription_GetID` 核对银行内容，全程使用无声输出。已确认的范围为事件定义和文件可读取性。声音首帧、实际可听时长、动画同步与循环停止时机仍缺原版运行证据。本次核对没有新增线上媒体映射。
 
 ## 自制场景手势配置
 
