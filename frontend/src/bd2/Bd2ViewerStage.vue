@@ -25,6 +25,7 @@ const controlsError = ref('')
 const playing = ref(true)
 const showMarks = ref(false)
 const fullView = ref(false)
+const fullControlsVisible = ref(false)
 const viewportOnly = ref(false)
 const hideEffects = ref(false)
 const zoom = ref(1)
@@ -45,6 +46,7 @@ let pose: SpineSource | null = null
 let poseRequest: AbortController | undefined
 let playbackTime = 0
 let publishedAt = 0
+let controlsTimer: number | undefined
 let pointer: { id: number; origin: Point; last: Point; kind: 'guest' | 'pan' | 'tap'; moved: boolean } | undefined
 
 const group = computed(() => guestController.value?.group.value ?? null)
@@ -287,13 +289,68 @@ function cancelHiddenGesture() {
   if (document.hidden) clearPointer()
 }
 
+function showFullControls() {
+  window.clearTimeout(controlsTimer)
+  controlsTimer = undefined
+  fullControlsVisible.value = true
+}
+
+function hideFullControls(delay = 700) {
+  if (!fullView.value || !fullControlsVisible.value || controlsTimer !== undefined) return
+  controlsTimer = window.setTimeout(() => {
+    controlsTimer = undefined
+    fullControlsVisible.value = false
+  }, delay)
+}
+
+function overFullControls(event: PointerEvent) {
+  return event.target instanceof Element && Boolean(event.target.closest('.bd2-camera-controls, .bd2-playback'))
+}
+
+function nearFullEdge(event: PointerEvent) {
+  const bounds = panel.value?.getBoundingClientRect()
+  if (!bounds) return false
+  const distance = Math.min(
+    event.clientX - bounds.left, bounds.right - event.clientX,
+    event.clientY - bounds.top, bounds.bottom - event.clientY,
+  )
+  return distance >= 0 && distance < 44
+}
+
+function moveInFullscreen(event: PointerEvent) {
+  if (!fullView.value || event.pointerType === 'touch' || pointer) return
+  if (overFullControls(event) || nearFullEdge(event)) showFullControls()
+  else hideFullControls()
+}
+
+function startFullscreenTouch(event: PointerEvent) {
+  if (fullView.value && event.pointerType === 'touch' && overFullControls(event)) showFullControls()
+}
+
+function finishFullscreenPointer(event: PointerEvent) {
+  if (!fullView.value) return
+  if (event.pointerType !== 'touch') {
+    moveInFullscreen(event)
+  } else if (overFullControls(event) || nearFullEdge(event)) {
+    showFullControls()
+    hideFullControls(2800)
+  }
+}
+
 function syncFullscreen() {
   const active = viewportOnly.value || (panel.value !== null && document.fullscreenElement === panel.value)
-  if (fullView.value !== active && props.mode === 'guest') {
-    clearPointer()
-    resetView()
-  }
+  if (fullView.value === active) return
+  clearPointer()
+  if (props.mode === 'guest') resetView()
   fullView.value = active
+  window.clearTimeout(controlsTimer)
+  controlsTimer = undefined
+  if (active) {
+    showFullControls()
+    hideFullControls(1100)
+  } else {
+    fullControlsVisible.value = false
+  }
 }
 
 function exitViewport(event: KeyboardEvent) {
@@ -312,6 +369,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', cancelHiddenGesture)
   document.removeEventListener('fullscreenchange', syncFullscreen)
   document.removeEventListener('keydown', exitViewport)
+  window.clearTimeout(controlsTimer)
   teardown()
 })
 
@@ -461,12 +519,8 @@ async function toggleFullscreen() {
       if (!element.requestFullscreen) throw new Error('Fullscreen unavailable')
       await element.requestFullscreen()
     } catch {
-      if (props.mode === 'guest') {
-        viewportOnly.value = true
-        syncFullscreen()
-      } else {
-        controlsError.value = '无法进入全屏预览'
-      }
+      viewportOnly.value = true
+      syncFullscreen()
     }
   }
 }
@@ -484,7 +538,12 @@ function chooseGroup(id: number) {
     <div
       ref="panel"
       class="bd2-stage-panel"
-      :class="{ 'bd2-stage-full': fullView, 'bd2-viewport-only': viewportOnly, 'bd2-stage-guest': mode === 'guest' }"
+      :class="{ 'bd2-stage-full': fullView, 'bd2-viewport-only': viewportOnly, 'bd2-full-controls-visible': fullControlsVisible }"
+      @pointermove="moveInFullscreen"
+      @pointerleave="hideFullControls()"
+      @pointerdown="startFullscreenTouch"
+      @pointerup="finishFullscreenPointer"
+      @pointercancel="hideFullControls()"
     >
       <div
         ref="shell"
@@ -632,16 +691,23 @@ function chooseGroup(id: number) {
 .bd2-stage-adjusting { cursor: grab; }
 .bd2-stage-adjusting:active { cursor: grabbing; }
 .bd2-stage-panel.bd2-stage-full { display: flex; flex-direction: column; width: 100%; height: 100%; }
-.bd2-stage-panel.bd2-stage-full .bd2-stage { height: auto; flex: 1; }
+.bd2-stage-panel.bd2-stage-full .bd2-stage { flex: 1; min-height: 0; height: 100%; }
 .bd2-stage-panel.bd2-viewport-only { position: fixed; inset: 0; z-index: 1000; }
-.bd2-stage-guest.bd2-stage-full .bd2-stage { flex: 1; min-height: 0; height: 100%; }
-.bd2-stage-guest.bd2-stage-full .bd2-playback {
+.bd2-stage-full .bd2-playback {
   position: absolute;
   z-index: 10;
   inset: auto 0 0;
   padding: 9px 12px max(9px, env(safe-area-inset-bottom));
   color: #f6f8fc;
   background: rgb(12 18 27 / 72%);
+}
+.bd2-stage-full :is(.bd2-camera-controls, .bd2-playback) { transition: opacity 160ms ease; }
+.bd2-stage-full:not(.bd2-full-controls-visible) :is(.bd2-camera-controls, .bd2-playback):not(:has(:focus-visible)) {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bd2-stage-full :is(.bd2-camera-controls, .bd2-playback) { transition: none; }
 }
 .bd2-stage-host :deep(.bd2-spine-layer),
 .bd2-stage-host :deep(.spine-player),
