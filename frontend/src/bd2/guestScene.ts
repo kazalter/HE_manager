@@ -395,15 +395,17 @@ export function guestInteractions(
 
   function destination(current: Gesture) {
     const bone = targetBone(current.point)
-    if (!bone || !current.dragPosition || !current.point.destinations?.length) return -1
+    const regions = current.point.destinations
+    if (!bone || !current.dragPosition || !regions?.length) return -1
     const collider = current.point.collider
     const source = hasRegion(collider) ? collider! : current.point.corners
     const actual = source.map(([x, y]) => bone.localToWorld({ x, y }))
-    return current.point.destinations.findIndex(region => {
+    const overlaps = (region: Region | null | undefined) => {
       const target = region && targetBone(region)
       return Boolean(region && target && hasRegion(region.corners)
         && polygonsOverlap(actual, region.corners.map(([x, y]) => target.localToWorld({ x, y }))))
-    })
+    }
+    return overlaps(regions[current.destination]) ? current.destination : regions.findIndex(overlaps)
   }
 
   function applyDrag() {

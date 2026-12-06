@@ -16,6 +16,31 @@ const data: GuestAudioData = {
 }
 afterEach(() => vi.unstubAllGlobals())
 
+function mockWebAudio() {
+  const started: { when: number; clip: number }[] = []
+  const nodes: { onended?: () => void }[] = []
+  class Context {
+    state = 'running'
+    currentTime = 12.5
+    decodeAudioData = async (bytes: ArrayBuffer) => ({
+      duration: 2, length: 48000, numberOfChannels: 1, clip: new Uint8Array(bytes)[0]!,
+    })
+    close = async () => {}
+    createBufferSource() {
+      const node = {
+        buffer: undefined as { clip: number } | undefined,
+        onended: undefined,
+        start: (when: number) => started.push({ when, clip: node.buffer!.clip }),
+        stop() {}, connect() {}, disconnect() {},
+      }
+      nodes.push(node)
+      return node
+    }
+  }
+  vi.stubGlobal('AudioContext', Context)
+  return { started, nodes }
+}
+
 describe('guest audio', () => {
   it('matches language maps, native FMOD paths, and destination-indexed loops', () => {
     expect(pointSounds(data, 'ja-JP', point, 'click', 0).map(s => s.hash)).toEqual([jp, fx])
@@ -41,27 +66,33 @@ describe('guest audio', () => {
   })
 
   it('starts both sounds together and clears the verified caption with its voice', async () => {
-    const started: number[] = []
-    const nodes: { onended?: () => void }[] = []
-    class Context {
-      state = 'running'
-      currentTime = 12.5
-      decodeAudioData = async () => ({ duration: 2, length: 48000, numberOfChannels: 1 })
-      close = async () => {}
-      createBufferSource() {
-        const node = { onended: undefined, start: (when: number) => started.push(when), stop() {}, connect() {}, disconnect() {} }
-        nodes.push(node)
-        return node
-      }
-    }
-    vi.stubGlobal('AudioContext', Context)
+    const { started, nodes } = mockWebAudio()
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1]))))
     const player = guestAudio(data, 'ja-JP', { [jp]: '测试字幕' })
     player.point(point, 'click', 0)
-    await vi.waitFor(() => expect(started).toEqual([12.5, 12.5]))
+    await vi.waitFor(() => expect(started.map(sound => sound.when)).toEqual([12.5, 12.5]))
     expect(player.caption.value).toBe('测试字幕')
     nodes[0]?.onended?.()
     expect(player.caption.value).toBe('')
+    player.close()
+  })
+
+  it('plays ready sound effects while a missing Japanese clip falls back to Korean', async () => {
+    const { started } = mockWebAudio()
+    let finishJapanese!: (response: Response) => void
+    const japanese = new Promise<Response>(resolve => { finishJapanese = resolve })
+    const request = vi.fn((url: string) => url.endsWith(jp + '.ogg')
+      ? japanese : Promise.resolve(new Response(new Uint8Array([url.endsWith(kr + '.ogg') ? 2 : 3]))))
+    vi.stubGlobal('fetch', request)
+    const player = guestAudio(data, 'ja-JP', { [jp]: '日语字幕', [kr]: '韩语字幕' })
+
+    player.point(point, 'click', 0)
+    await vi.waitFor(() => expect(started.map(sound => sound.clip)).toEqual([3]))
+    expect(player.caption.value).toBe('')
+    finishJapanese(new Response(null, { status: 404 }))
+    await vi.waitFor(() => expect(started.map(sound => sound.clip)).toEqual([3, 2]))
+    expect(player.caption.value).toBe('韩语字幕')
+    expect(player.warning.value).toBe('')
     player.close()
   })
 })

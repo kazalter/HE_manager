@@ -132,6 +132,37 @@ describe('BD2 guest pointer lifecycle', () => {
     expect(sound.point).toHaveBeenCalledWith(drag, 'success', 0)
   })
 
+  it('keeps the dwell time across overlapping targets until the collider leaves its current target', () => {
+    const { stage } = harness()
+    const drag = { ...scene.points[2]!, nextGroup: 0, motions: [],
+      destinations: [
+        { bone: 'fixed', corners: box.map(([x, y]): [number, number] => [x + 100, y]) },
+        { bone: 'fixed', corners: box.map(([x, y]): [number, number] => [x + 110, y]) },
+      ],
+      hold: { mode: 2, time: 0.5, success: ['held', 'held'], fail: ['missed', 'missed'] },
+    }
+    let time = 0
+    const sound = { point: vi.fn(), endLoop: vi.fn(), gauge: vi.fn() }
+    const session = guestInteractions({ ...scene, points: [drag] }, () => stage, vi.fn(), sound, () => time)
+    session.setGroup(scene.groups[0]!, true)
+
+    session.begin(1, { x: 4, y: 4 }, 'drag')
+    session.move(1, { x: 117, y: 4 })
+    time = 0.4
+    session.move(1, { x: 109, y: 4 })
+    time = 0.6
+    session.release(1)
+    expect(sound.point).toHaveBeenCalledWith(drag, 'success', 1)
+
+    session.begin(2, { x: 4, y: 4 }, 'drag')
+    session.move(2, { x: 117, y: 4 })
+    time = 1.4
+    session.move(2, { x: 105, y: 4 })
+    time = 1.6
+    session.release(2)
+    expect(sound.point).toHaveBeenCalledWith(drag, 'fail', 0)
+  })
+
   it('rejects a configuration whose secondary pose is absent', () => {
     expect(() => readGuestScene({
       schemaVersion: 1, sceneId: 'scene', scene: { ...scene, groups: [scene.groups[0], { ...scene.groups[1], skeleton: 'second' }] },

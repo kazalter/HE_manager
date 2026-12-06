@@ -96,6 +96,10 @@ function clearPointer() {
   if (active && shell.value?.hasPointerCapture(active.id)) shell.value.releasePointerCapture(active.id)
 }
 
+function cancelUnfocusedGuest() {
+  if (pointer?.kind === 'guest') clearPointer()
+}
+
 function toggleViewAdjustment() {
   clearPointer()
   adjustingView.value = !adjustingView.value
@@ -401,11 +405,13 @@ function exitViewport(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  window.addEventListener('blur', cancelUnfocusedGuest)
   document.addEventListener('visibilitychange', cancelHiddenGesture)
   document.addEventListener('fullscreenchange', syncFullscreen)
   document.addEventListener('keydown', exitViewport)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('blur', cancelUnfocusedGuest)
   document.removeEventListener('visibilitychange', cancelHiddenGesture)
   document.removeEventListener('fullscreenchange', syncFullscreen)
   document.removeEventListener('keydown', exitViewport)
