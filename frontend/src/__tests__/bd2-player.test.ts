@@ -142,6 +142,40 @@ describe('BD2 guest pointer lifecycle', () => {
     expect(change).toHaveBeenCalledTimes(1)
   })
 
+  it('returns from the last dragged position without jumping to the pointer-up position', () => {
+    const { stage, state, bone } = harness()
+    const change = vi.fn()
+    let time = 0
+    let displayedX = 0
+    vi.mocked(stage.updateWorld).mockImplementation(() => { displayedX = bone.x })
+    const session = guestInteractions(scene, () => stage, change, undefined, () => time)
+    session.setGroup(scene.groups[0]!, true)
+    session.begin(1, { x: 4, y: 4 }, 'drag')
+    session.move(1, { x: 54, y: 4 })
+    expect(displayedX).toBe(50)
+    expect(state.addEmptyAnimation).not.toHaveBeenCalledWith(1, 0.08, 0)
+
+    session.release(1, { x: 104, y: 4 })
+    expect(change).not.toHaveBeenCalled()
+    expect(state.setAnimation).toHaveBeenLastCalledWith(1, 'released', false)
+    expect(displayedX).toBe(50)
+
+    time = 0.09
+    session.tick(0.09)
+    expect(displayedX).toBeCloseTo(25)
+    expect(bone.x).toBe(0)
+
+    time = 0.2
+    stage.updateWorld()
+    session.tick(0.11)
+    expect(displayedX).toBe(0)
+
+    session.begin(2, { x: 4, y: 4 }, 'drag')
+    session.move(2, { x: 54, y: 4 })
+    session.cancel()
+    expect(state.getCurrent(1)).toBeNull()
+  })
+
   it.each(['fixed', 'parent'])('keeps the dragged bone in the %s target when its parent animates under a stationary pointer', targetBone => {
     const { stage, bone, parent } = harness()
     const drag = { ...scene.points[2]!, nextGroup: 0, motions: [],

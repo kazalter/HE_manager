@@ -565,8 +565,7 @@ function pointerEnd(event: PointerEvent, cancelled = false) {
   if (cancelled) guestController.value?.cancel()
   else if (current.kind === 'guest') {
     audio.value?.unlock()
-    guestController.value?.move(event.pointerId, { x: event.clientX, y: event.clientY })
-    guestController.value?.release(event.pointerId)
+    guestController.value?.release(event.pointerId, { x: event.clientX, y: event.clientY })
   }
   else if (current.kind === 'tap' && !current.moved && stage && props.mode === 'standing' && interactionAvailable.value) {
     const atStart = stage.world(current.origin.x, current.origin.y)

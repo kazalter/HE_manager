@@ -91,9 +91,11 @@ interface Gesture {
   dragWorldPosition?: Point
   dragOffset?: Point
   dragBounds?: { zone: Point[]; destinations: (Point[] | null)[] }
+  dragTrack?: ReturnType<Player['animationState']['setAnimation']>
 }
 
 const moveThreshold = 7
+const dragReturnSeconds = 0.18
 const hasRegion = (corners: Coordinates[] | undefined) =>
   Array.isArray(corners) && corners.length >= 3 && corners.every(pair =>
     Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite))
@@ -186,6 +188,7 @@ export function guestInteractions(
   const clicks = new Map<string, { count: number; time: number }>()
   const retainedPositions = new Map<string, Point>()
   let gesture: Gesture | undefined
+  let returningDrag: { point: GuestPoint; from: Point; began: number } | undefined
   let clock = 0
   let drawn = -1
   let lastClick = ''
@@ -212,9 +215,11 @@ export function guestInteractions(
     skeleton.setSlotsToSetupPose()
   }
 
-  function play(name: string | undefined, track = 1, loop = false, onComplete?: () => void) {
+  function play(name: string | undefined, {
+    track = 1, loop = false, keepLastFrame = false, onComplete,
+  }: { track?: number; loop?: boolean; keepLastFrame?: boolean; onComplete?: () => void } = {}) {
     const state = player()?.animationState
-    if (!name || !state || !player()?.skeleton.data.findAnimation(name)) return 0
+    if (!name || !state || !player()?.skeleton.data.findAnimation(name)) return
     const entry = state.setAnimation(track, name, loop)
     if (onComplete) {
       entry.listener = {
@@ -223,8 +228,8 @@ export function guestInteractions(
         },
       }
     }
-    if (!loop) state.addEmptyAnimation(track, 0.08, 0)
-    return entry.animation?.duration ?? 0
+    if (!loop && !keepLastFrame) state.addEmptyAnimation(track, 0.08, 0)
+    return entry
   }
 
   function clearDragPose() {
@@ -241,12 +246,14 @@ export function guestInteractions(
     gesture = undefined
     sound?.endLoop()
     const state = player()?.animationState
+    if (current?.dragTrack && state?.getCurrent(1) === current.dragTrack) state.clearTrack(1)
     if (state?.getCurrent(2)) state.addEmptyAnimation(2, 0.06, 0)
     if (current?.dragWorldPosition) clearDragPose()
   }
 
   function clear() {
     cancel()
+    returningDrag = undefined
     markers.value = []
     drawn = -1
     clicks.clear()
@@ -322,7 +329,7 @@ export function guestInteractions(
     clicks.set(point.key, { count: count + 1, time: clock })
     const names = point.animations ?? []
     const index = point.random ? Math.floor(Math.random() * names.length) : Math.min(count, names.length - 1)
-    const duration = play(names[index])
+    const duration = play(names[index])?.animation?.duration ?? 0
     sound?.point(point, 'click', index)
     reveal(point, duration)
     if (point.gauge?.IsOn) {
@@ -340,7 +347,7 @@ export function guestInteractions(
     sound?.endLoop()
     const names = success ? point.hold?.success : point.hold?.fail
     const destination = Math.max(current.destination, 0)
-    const duration = play(names?.[destination] ?? names?.[0])
+    const duration = play(names?.[destination] ?? names?.[0])?.animation?.duration ?? 0
     sound?.point(point, success ? 'success' : 'fail', destination)
     reveal(point, duration)
     if (point.gauge?.IsOn) addScore((success ? point.gauge.LongPressSuccessScore : point.gauge.LongPressFailScore) ?? 0)
@@ -406,9 +413,12 @@ export function guestInteractions(
     const active = stage()
     const bone = targetBone(current.point)
     if (!active || !bone?.parent) return
+    if (returningDrag?.point.bone === current.point.bone) returningDrag = undefined
     if (first) {
       current.began = now()
-      play(current.point.animations?.[0])
+      const keepLastFrame = !current.point.hold?.mode && Boolean(current.point.animations?.[1])
+      const entry = play(current.point.animations?.[0], { keepLastFrame })
+      if (keepLastFrame) current.dragTrack = entry
       sound?.point(current.point, 'click', 0)
     }
     const world = active.world(position.x, position.y)
@@ -492,6 +502,27 @@ export function guestInteractions(
     return local
   }
 
+  function applyDragReturn() {
+    if (!returningDrag) return
+    const progress = Math.min(1, (now() - returningDrag.began) / dragReturnSeconds)
+    const active = stage()
+    const bone = targetBone(returningDrag.point)
+    if (progress >= 1 || !active || !bone?.parent) {
+      returningDrag = undefined
+      return
+    }
+    const { x, y } = bone
+    const from = bone.parent.worldToLocal({ ...returningDrag.from })
+    if (!Number.isFinite(from.x) || !Number.isFinite(from.y)) return
+    const weight = 1 - progress * progress * (3 - 2 * progress)
+    bone.x += (from.x - x) * weight
+    bone.y += (from.y - y) * weight
+    active.updateWorld()
+    // Keep the animated local position as the baseline for the next frame.
+    bone.x = x
+    bone.y = y
+  }
+
   function updateDestination(current: Gesture) {
     const { index: next, entered } = destination(current)
     if (next === current.destination) return
@@ -508,15 +539,17 @@ export function guestInteractions(
     }
   }
 
-  function releaseDrag(point: GuestPoint) {
+  function releaseDrag(point: GuestPoint, from?: Point) {
+    if (from && point.resetOnRelease !== false) returningDrag = { point, from, began: now() }
     play(point.animations?.[1])
     sound?.point(point, 'click', 1)
   }
 
-  function release(pointer: number) {
+  function release(pointer: number, position?: Point) {
     const current = gesture
     if (!current || current.id !== pointer) return
     const point = current.point
+    if (!point.drag && position) move(pointer, position)
     if (!current.complete) {
       if (point.drag && current.moved && current.dragWorldPosition) {
         const local = applyDrag()
@@ -529,16 +562,19 @@ export function guestInteractions(
         if (point.hold?.mode && (current.destination >= 0 || !point.destinations?.length)) {
           finishHold(current, now() - current.began >= point.hold.time)
         } else if (current.destination >= 0 || !point.destinations?.length) {
-          if (!follow(point, Math.max(current.destination, 0))) releaseDrag(point)
+          if (!follow(point, Math.max(current.destination, 0))) releaseDrag(point, current.dragWorldPosition)
         } else {
-          releaseDrag(point)
+          releaseDrag(point, current.dragWorldPosition)
         }
       } else if (!point.drag && !current.moved) {
         if (point.hold?.mode) finishHold(current, now() - current.began >= point.hold.time)
         else tap(point)
       }
     }
-    if (gesture === current) cancel()
+    if (gesture === current) {
+      cancel()
+      applyDragReturn()
+    }
   }
 
   function tick(delta: number) {
@@ -560,6 +596,7 @@ export function guestInteractions(
       addScore(next - score.value)
     }
     applyDrag()
+    applyDragReturn()
     const current = gesture
     if (!current || current.complete) return
     if (current.point.drag) {
@@ -580,7 +617,7 @@ export function guestInteractions(
           && (current.point.drag || !current.moved)) sound?.point(current.point, 'loop-repeat', index)
       } : undefined
       current.loopStarted = true
-      play(hold.loop?.[index] ?? hold.loop?.[0], 2, true, repeat)
+      play(hold.loop?.[index] ?? hold.loop?.[0], { track: 2, loop: true, onComplete: repeat })
       sound?.point(current.point, 'loop', index)
     }
     if (hold.mode === 1 && now() - current.began >= hold.time) finishHold(current, true)
