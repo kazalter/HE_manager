@@ -29,8 +29,8 @@ COPY scripts/prepare_hermes.py ./scripts/prepare_hermes.py
 # The app derives these from cwd=/srv: .thumbnails -> /srv/.thumbnails, and
 # the external cover cache as abspath(cwd/../covers) -> /covers.
 RUN chmod -R a+rX /srv/app /srv/deploy /srv/scripts \
-    && mkdir -p /data /srv/.thumbnails /covers /srv/external_downloads \
-    && chown -R 1000:1000 /data /srv/.thumbnails /covers /srv/external_downloads
+    && mkdir -p /data /srv/.thumbnails /covers /srv/external_downloads /srv/x_archive_uploads /srv/backups \
+    && chown -R 1000:1000 /data /srv/.thumbnails /covers /srv/external_downloads /srv/x_archive_uploads /srv/backups
 
 ENV HE_DATABASE_URL=sqlite:////data/library.db \
     PYTHONUNBUFFERED=1 \
