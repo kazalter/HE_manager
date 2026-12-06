@@ -531,10 +531,10 @@ def _bd2_run_git_with_cancel(args: list[str], cwd: str) -> int:
 
 
 def _bd2_female_spine_dirs(char_info_json_text: str) -> list[str]:
-    """Parse CharInfo.json and return the list of female spine directories."""
+    """Parse the legacy CharInfo for female cutscenes and interactions."""
     import json as _json
 
-    text = char_info_json_text
+    text = char_info_json_text.lstrip("\ufeff")
     text = re.sub(
         r'("censored_spine"\s*:\s*"[^"]+")\s*("cutscene"\s*:)',
         r"\1,\n        \2",
@@ -552,11 +552,7 @@ def _bd2_female_spine_dirs(char_info_json_text: str) -> list[str]:
         if char_name in _BD2_MALE_CHARACTERS:
             continue
         for costume in char.get("costumes") or []:
-            for key in ("spine", "cutscene", "censored_spine"):
-                _add(costume.get(key))
-        ps = char.get("prestigeSkin")
-        if isinstance(ps, dict):
-            _add(ps.get("spine"))
+            _add(costume.get("cutscene"))
         for src in ("guest", "prestigeSkin"):
             obj = char.get(src)
             if not isinstance(obj, dict):
@@ -571,46 +567,28 @@ def _bd2_female_spine_dirs(char_info_json_text: str) -> list[str]:
 
 
 def _bd2_sparse_paths(female_dirs: list[str]) -> list[str]:
-    """Build the sparse-checkout include list from the female directory names.
-
-    Mapping mirrors the original zipball filter logic so the on-disk result
-    is identical.
-    """
+    """Select skill cutscenes and interactions from the legacy repository."""
     paths: set[str] = set()
     for d in female_dirs:
         if d.startswith("cutscene_"):
             paths.add(f"spine/cutscenes/{d}")
         elif d.startswith("illust_"):
             paths.add(f"spine/illust/{d}")
-        elif d.startswith("char"):
-            paths.add(f"spine/char/{d}")
     paths.add(BD2_CHARINFO_FILENAME)
     return sorted(paths)
 
 
 def _bd2_init_sparse_repo(target_dir: str, female_dirs: list[str]) -> None:
-    """Configure sparse-checkout cone mode with the female-only paths."""
+    """Apply the same exact sparse-checkout paths on clone and pull."""
     paths = _bd2_sparse_paths(female_dirs)
-    cfg = subprocess.run(
-        ["git", "config", "--local", "core.sparseCheckout", "true"],
-        cwd=target_dir,
-        capture_output=True,
-        text=True,
+    with _BD2_STATE_LOCK:
+        _BD2_DOWNLOAD_STATE["sparse_paths"] = paths
+    patterns = [f"/{p}/" if "/" in p else f"/{p}" for p in paths]
+    rc = _bd2_run_git_with_cancel(
+        ["git", "sparse-checkout", "set", "--no-cone", *patterns], cwd=target_dir,
     )
-    if cfg.returncode != 0:
-        raise RuntimeError(f"git config sparseCheckout failed: {cfg.stderr.strip()}")
-    # Write the include list (one pattern per line).
-    info_dir = os.path.join(target_dir, ".git", "info")
-    os.makedirs(info_dir, exist_ok=True)
-    sparse_file = os.path.join(info_dir, "sparse-checkout")
-    with open(sparse_file, "w", encoding="utf-8") as fh:
-        # Cone-mode prefixes (trailing slash = directory) cover the dir tree.
-        for p in paths:
-            if "/" in p:
-                fh.write(f"/{p.rsplit('/', 1)[0]}/\n")
-            else:
-                fh.write(f"/{p}\n")
-    _BD2_DOWNLOAD_STATE["sparse_paths"] = paths
+    if rc != 0 and not _BD2_DOWNLOAD_STATE.get("cancel_requested"):
+        raise RuntimeError(f"git sparse-checkout set failed (rc={rc})")
 
 
 def _bd2_clear_git_locks(repo_dir: str) -> None:
@@ -779,20 +757,7 @@ def _bd2_run_clone(repo_dir: str) -> None:
         if probe_ci.returncode == 0 and probe_ci.stdout.strip():
             ci_text = probe_ci.stdout
     if not ci_text:
-        # No CharInfo → fall back to a full checkout so the repo is at least
-        # usable, but warn the user.
-        _BD2_DOWNLOAD_STATE["step"] = "checking_out_all"
-        rc = _bd2_run_git_with_cancel(
-            ["git", "checkout", "--progress", "origin/HEAD"],
-            cwd=repo_dir,
-        )
-        if rc != 0 and not _BD2_DOWNLOAD_STATE.get("cancel_requested"):
-            raise RuntimeError(
-                f"git checkout failed (rc={rc}): "
-                + " | ".join(_BD2_DOWNLOAD_STATE.get("stderr_tail", []))
-            )
-        _BD2_DOWNLOAD_STATE["status"] = "done"
-        return
+        raise RuntimeError("Could not read BD2 CharInfo for sparse checkout")
 
     female_dirs = _bd2_female_spine_dirs(ci_text)
     _BD2_DOWNLOAD_STATE["female_dirs"] = len(female_dirs)
@@ -801,20 +766,9 @@ def _bd2_run_clone(repo_dir: str) -> None:
 
     # Configure exact female-only paths via non-cone sparse-checkout so male folders stay excluded.
     _BD2_DOWNLOAD_STATE["step"] = "sparse_checkout"
-    sparse_paths = _bd2_sparse_paths(female_dirs)
-    with _BD2_STATE_LOCK:
-        _BD2_DOWNLOAD_STATE["sparse_paths"] = sparse_paths
-    patterns = [f"/{p}/" if "/" in p else f"/{p}" for p in sparse_paths]
-
-    rc = _bd2_run_git_with_cancel(
-        ["git", "sparse-checkout", "set", "--no-cone", *patterns],
-        cwd=repo_dir,
-    )
-    if rc != 0 and not _BD2_DOWNLOAD_STATE.get("cancel_requested"):
-        raise RuntimeError(
-            f"git sparse-checkout set failed (rc={rc}): "
-            + " | ".join(_BD2_DOWNLOAD_STATE.get("stderr_tail", []))
-        )
+    _bd2_init_sparse_repo(repo_dir, female_dirs)
+    if _BD2_DOWNLOAD_STATE.get("cancel_requested"):
+        return
 
     _BD2_DOWNLOAD_STATE["step"] = "checking_out"
     rc = _bd2_run_git_with_cancel(
@@ -865,33 +819,24 @@ def _bd2_run_pull(repo_dir: str) -> None:
     if probe.returncode == 0:
         head_ref = "origin/HEAD"
 
-    rc = _bd2_run_git_with_cancel(
-        ["git", "reset", "--hard", "--progress", head_ref],
-        cwd=repo_dir,
+    info = subprocess.run(
+        ["git", "show", f"{head_ref}:{BD2_CHARINFO_FILENAME}"], cwd=repo_dir,
+        env=_bd2_git_env(), capture_output=True, text=True, encoding="utf-8",
     )
+    if info.returncode != 0 or not info.stdout.strip():
+        raise RuntimeError("Could not read upstream BD2 CharInfo for sparse checkout")
+    female_dirs = _bd2_female_spine_dirs(info.stdout)
+    _BD2_DOWNLOAD_STATE["female_dirs"] = len(female_dirs)
+    _bd2_init_sparse_repo(repo_dir, female_dirs)
+    if _BD2_DOWNLOAD_STATE.get("cancel_requested"):
+        return
+
+    rc = _bd2_run_git_with_cancel(["git", "reset", "--hard", "--progress", head_ref], cwd=repo_dir)
     if rc != 0 and not _BD2_DOWNLOAD_STATE.get("cancel_requested"):
         raise RuntimeError(
             f"git reset failed (rc={rc}): "
             + " | ".join(_BD2_DOWNLOAD_STATE.get("stderr_tail", []))
         )
-
-    # Re-read CharInfo post-pull — the female set may have changed upstream.
-    ci_text = _bd2_read_charinfo(repo_dir)
-    if ci_text:
-        female_dirs = _bd2_female_spine_dirs(ci_text)
-        _BD2_DOWNLOAD_STATE["female_dirs"] = len(female_dirs)
-        # Refresh sparse-checkout if upstream added/removed entries.
-        _bd2_init_sparse_repo(repo_dir, female_dirs)
-        rc = _bd2_run_git_with_cancel(
-            ["git", "read-tree", "-mu", "--reset", "HEAD"],
-            cwd=repo_dir,
-        )
-        if rc != 0 and not _BD2_DOWNLOAD_STATE.get("cancel_requested"):
-            raise RuntimeError(
-                f"git read-tree (post-pull) failed (rc={rc}): "
-                + " | ".join(_BD2_DOWNLOAD_STATE.get("stderr_tail", []))
-            )
-
 
 def _bd2_read_charinfo(repo_dir: str) -> str | None:
     """Return the working-tree CharInfo text, or None if not yet checked out."""

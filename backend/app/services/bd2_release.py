@@ -6,6 +6,7 @@ import gzip
 from hashlib import file_digest
 from http.client import HTTPException
 import json
+import logging
 from pathlib import Path, PurePosixPath
 import re
 from shutil import copyfile, copyfileobj
@@ -219,15 +220,15 @@ def model_plan(job, cache, dest, check_cancelled):
     return folder, model, timeline, files
 
 
-def release_jobs(release, indices, existing, installed, aliases, excluded, include_npcs=False):
+def release_jobs(release, indices, existing, installed, aliases, excluded, existing_standing_only=False):
     changed = {entry["id"] for entry in release["items"]}
     versions = {entry["id"]: entry for entry in indices["character-version-options"]["items"]}
     cutscenes = {entry["id"]: entry for entry in indices["cutscene-previews"]["items"]}
     ultimates = {entry["id"]: entry["options"] for entry in indices["ultimate-options"]["items"]}
     jobs = []
 
-    def add(owner, kind, label, original, r18, animation_aliases=None, category="character"):
-        if not original and not r18:
+    def add(owner, kind, label, original, r18, animation_aliases=None):
+        if not r18 and (kind == "standing" or not original):
             return
         canonical = aliases.get(owner, owner)
         chosen = r18 or original
@@ -242,15 +243,15 @@ def release_jobs(release, indices, existing, installed, aliases, excluded, inclu
             and existing.get(canonical, {}).get(kind)
         ):
             return
-        if not prior and existing.get(canonical, {}).get(kind) and owner not in changed and edition != "r18":
+        if (
+            kind == "cutscene" and not prior and existing.get(canonical, {}).get(kind)
+            and owner not in changed and edition != "r18"
+        ):
             return
-        jobs.append((owner, kind, label, category, chosen, edition, animation_aliases or {}))
+        jobs.append((owner, kind, label, "character", chosen, edition, animation_aliases or {}))
 
     for standing in indices["standing-previews"]["items"]:
         owner, label = standing["id"], standing["label"]
-        if standing["kind"] == "npc" and include_npcs and OWNER.fullmatch(owner):
-            add(owner, "standing", label, standing.get("catalogUrl"), None, category="npc")
-            continue
         if standing["kind"] != "character" or not re.fullmatch(r"\d{6}", owner) or label.split(": ", 1)[0] in excluded:
             continue
         version = versions.get(owner, {})
@@ -261,8 +262,16 @@ def release_jobs(release, indices, existing, installed, aliases, excluded, inclu
             key: name for key, name in (r18.get("animations") or {}).items()
             if isinstance(name, str) and (original.get("animations") or {}).get(key, key) != name
         }
-        add(owner, "standing", label, original.get("catalogUrl", standing.get("catalogUrl")),
-            r18.get("catalogUrl"), animations)
+        canonical = aliases.get(owner, owner)
+        if (
+            not existing_standing_only or existing.get(canonical, {}).get("standing")
+            or installed.get(owner, {}).get("standing")
+        ):
+            add(owner, "standing", label, original.get("catalogUrl", standing.get("catalogUrl")),
+                r18.get("catalogUrl"), animations)
+
+        if existing_standing_only:
+            continue
 
         ultimate = version.get("ultimate") or {}
         legacy = [cutscenes[option] for option in ultimates.get(owner, []) if option in cutscenes]
@@ -272,7 +281,7 @@ def release_jobs(release, indices, existing, installed, aliases, excluded, inclu
     return jobs
 
 
-def release_plan(root, cache, catalog, workers, check_cancelled, report, excluded, include_npcs):
+def release_plan(root, cache, catalog, workers, check_cancelled, report, excluded, existing_standing_only):
     preview = root / "preview"
     release = cached_document(cache, "data/content-release.json", check_cancelled=check_cancelled)
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -294,7 +303,7 @@ def release_plan(root, cache, catalog, workers, check_cancelled, report, exclude
     }
     catalog_path = preview / "release" / "catalog.json"
     installed = read_json(catalog_path).get("models", {}) if catalog_path.is_file() else {}
-    jobs = release_jobs(release, indices, existing, installed, aliases, excluded, include_npcs)
+    jobs = release_jobs(release, indices, existing, installed, aliases, excluded, existing_standing_only)
     report(step="viewer_planning", release_id=release["releaseId"], models_total=len(jobs))
     results = []
     errors = []
@@ -311,12 +320,13 @@ def release_plan(root, cache, catalog, workers, check_cancelled, report, exclude
     return release, results, errors, installed, existing, aliases
 
 
-def import_release(root, cache, *, catalog=None, workers=8, check_cancelled=_noop, report=_noop, excluded=(), include_npcs=False):
+def import_release(root, cache, *, catalog=None, workers=8, check_cancelled=_noop, report=_noop,
+                   excluded=(), existing_standing_only=False):
     library = root / "preview" / "release"
     if not library.resolve().is_relative_to(root.resolve()):
         raise ValueError("Release directory is outside the configured library")
     release, results, plan_errors, installed, existing, aliases = release_plan(
-        root, cache, catalog or {}, workers, check_cancelled, report, excluded, include_npcs,
+        root, cache, catalog or {}, workers, check_cancelled, report, excluded, existing_standing_only,
     )
     jobs = [job for job, _ in results]
     plans = [plan for _, plan in results]
@@ -325,11 +335,18 @@ def import_release(root, cache, *, catalog=None, workers=8, check_cancelled=_noo
     copies = []
     for (owner, kind, *_), (_, model, _, files) in zip(jobs, plans, strict=True):
         old_revision = installed.get(owner, {}).get(kind, {}).get("revision") or ""
+        candidates = []
+        if REVISION.fullmatch(old_revision) and old_revision != model["revision"]:
+            candidates.append(library / kind / owner / old_revision)
+        if kind == "standing":
+            asset = existing.get(aliases.get(owner, owner), {}).get(kind) or {}
+            url = asset.get("skeleton_url") or ""
+            if path := standing_source(root, url):
+                candidates.append(path)
         for source, target, checksum, size in files:
             check_cancelled()
-            prior = library / kind / owner / old_revision / target.name
-            if REVISION.fullmatch(old_revision) and old_revision != model["revision"] and valid_file(prior, checksum, size):
-                copy_verified(prior, target, checksum, size)
+            for candidate in candidates:
+                copy_verified(candidate / target.name, target, checksum, size)
             if checksum in seen:
                 if seen[checksum] != target:
                     copies.append((seen[checksum], target, checksum, size))
@@ -361,7 +378,7 @@ def import_release(root, cache, *, catalog=None, workers=8, check_cancelled=_noo
         job for job, model in published
         if not existing.get(aliases.get(job[0], job[0]), {}).get(job[1])
         or any(installed.get(job[0], {}).get(job[1], {}).get(key) != model.get(key)
-               for key in ("revision", "animationAliases"))
+               for key in ("revision", "edition", "animationAliases"))
     ]
     costumes = {aliases.get(job[0], job[0]) for job in changed if job[3] == "character"}
     failed_models = len(plan_errors) + len(jobs) - len(published)
@@ -391,21 +408,54 @@ def copy_verified(source, target, checksum, size):
         staging.unlink(missing_ok=True)
 
 
+def standing_source(root, url):
+    for prefix, subdir in (("/bd2/spine/char/", "spine/char"),
+                           ("/bd2/spine/preview/release/standing/", "preview/release/standing")):
+        if url.startswith(prefix):
+            base = root / subdir
+            folder = base / PurePosixPath(unquote(url.removeprefix(prefix))).parent
+            if folder.resolve().is_relative_to(base.resolve()) and folder.is_dir():
+                return folder
+    return None
+
+
+def discard_old_standing(root, owner, revision, active_revision):
+    if revision == active_revision or not REVISION.fullmatch(revision or ""):
+        return
+    folder = root / "standing" / owner / revision
+    if folder.resolve() != root.resolve() / "standing" / owner / revision or not folder.is_dir():
+        return
+    for file in folder.iterdir():
+        if not file.is_symlink() and file.is_file() and file.suffix.lower() in {".atlas", ".skel", ".json", ".png", ".webp", ".jpg", ".jpeg"}:
+            file.unlink()
+    if not any(folder.iterdir()):
+        folder.rmdir()
+
+
 def publish_models(root, release, jobs, plans):
     catalog = root / "catalog.json"
     models = read_json(catalog).get("models", {}) if catalog.is_file() else {}
     published = []
+    retired = []
     for job, (folder, model, timeline, files) in zip(jobs, plans, strict=True):
         if not all(valid_file(target, checksum, size) for _, target, checksum, size in files):
             continue
         owner, kind, *_ = job
         if timeline:
             write_json(folder / model["timeline"], timeline)
+        prior = models.get(owner, {}).get(kind, {})
+        if kind == "standing":
+            retired.append((owner, prior.get("revision"), model["revision"]))
         models.setdefault(owner, {})[kind] = {**model, "releaseRevision": release["revision"]}
         published.append((job, model))
     if published:
         root.mkdir(parents=True, exist_ok=True)
         write_json(catalog, {"schemaVersion": 1, "releaseId": release["releaseId"], "models": models})
+        for owner, revision, active in retired:
+            try:
+                discard_old_standing(root, owner, revision, active)
+            except OSError:
+                logging.getLogger(__name__).warning("Could not remove old standing %s/%s", owner, revision, exc_info=True)
     return published
 
 
@@ -414,15 +464,19 @@ def main():
     parser.add_argument("root", type=Path, help="BD2 library directory")
     parser.add_argument("--existing-catalog", type=Path, help="Saved JSON from GET /bd2/spine/viewer, to skip existing legacy models")
     parser.add_argument("--metadata-dir", type=Path, help="Optional download cache for this release's metadata")
+    parser.add_argument("--existing-standing-only", action="store_true", help="Migrate installed standing models only")
     parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args()
     if not (args.root / "spine").is_dir():
         parser.error("root must contain the existing spine directory")
     if not 1 <= args.workers <= 96:
         parser.error("--workers must be between 1 and 96")
+    if args.existing_standing_only and not args.existing_catalog:
+        parser.error("--existing-standing-only requires --existing-catalog")
     catalog = read_json(args.existing_catalog) if args.existing_catalog else {}
     with TemporaryDirectory(prefix="he-bd2-release-") as cache:
-        result = import_release(args.root, args.metadata_dir or Path(cache), catalog=catalog, workers=args.workers, include_npcs=True,
+        result = import_release(args.root, args.metadata_dir or Path(cache), catalog=catalog, workers=args.workers,
+                                existing_standing_only=args.existing_standing_only,
                                 report=lambda **progress: print(progress, flush=True))
     print(json.dumps(result, ensure_ascii=False), flush=True)
     if result["failed_models"]:

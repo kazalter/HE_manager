@@ -141,6 +141,13 @@ function guestViewAnchor(current: Stage | null) {
 function reloadPoseContent(next: Stage) {
   const data = next.player.skeleton.data
   clips.value = data.animations.map(animation => animation.name)
+  if (props.mode === 'standing' && props.model?.animation_aliases) {
+    const aliases = props.model.animation_aliases
+    clips.value = clips.value.filter(name => {
+      const alias = aliases[name.replace(/_v[0-9]+$/, '')]
+      return !alias || name === alias
+    })
+  }
   skins.value = data.skins.map(skin => skin.name)
   selectedSkin.value = next.player.skeleton.skin?.name ?? data.defaultSkin?.name ?? ''
   playing.value ? next.player.play() : next.player.pause()

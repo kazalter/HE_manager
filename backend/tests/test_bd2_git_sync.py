@@ -58,17 +58,13 @@ MALFORMED_CHARINFO = """
 
 
 class Bd2CharInfoParseTest(unittest.TestCase):
-    def test_female_spine_dirs_extracts_all_spine_kinds(self):
+    def test_female_spine_dirs_extracts_cutscenes_and_interactions(self):
         dirs = main_mod._bd2_female_spine_dirs(SAMPLE_CHARINFO)
         self.assertEqual(
             set(dirs),
             {
-                "char1234",
-                "char1234_c",
                 "cutscene_99",
-                "char1234_s2",
                 "cutscene_99_b",
-                "char1234_p",
                 "illust_anya_guest",
             },
         )
@@ -81,10 +77,7 @@ class Bd2CharInfoParseTest(unittest.TestCase):
     def test_malformed_json_is_patched(self):
         # Without the regex fix this would raise json.JSONDecodeError.
         dirs = main_mod._bd2_female_spine_dirs(MALFORMED_CHARINFO)
-        # The spine/cutscene/censored_spine iteration order in the parser
-        # is fixed (spine → cutscene → censored_spine) so the append order
-        # is deterministic.
-        self.assertEqual(dirs, ["char1234", "cutscene_99", "char1234_c"])
+        self.assertEqual(dirs, ["cutscene_99"])
 
 
 class Bd2SparsePathsTest(unittest.TestCase):
@@ -97,11 +90,11 @@ class Bd2SparsePathsTest(unittest.TestCase):
             ["char1234", "cutscene_99", "illust_anya_guest", "char5678"]
         )
         self.assertIn("CharInfo(Dropped).json", paths)
-        self.assertIn("spine/char/char1234", paths)
-        self.assertIn("spine/char/char5678", paths)
+        self.assertNotIn("spine/char/char1234", paths)
+        self.assertNotIn("spine/char/char5678", paths)
         self.assertIn("spine/cutscenes/cutscene_99", paths)
         self.assertIn("spine/illust/illust_anya_guest", paths)
-        self.assertEqual(len(paths), 5)
+        self.assertEqual(len(paths), 3)
 
 
 class Bd2AtlasAliasTest(unittest.TestCase):

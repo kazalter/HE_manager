@@ -139,3 +139,33 @@ class ViewerImportTests(TestCase):
         with self.assertRaises(ImportCancelled):
             self.import_fixture(check_cancelled=cancel)
         self.assertFalse((self.root / "preview" / "release" / "catalog.json").exists())
+
+    def test_unconfirmed_standing_is_skipped_while_skill_still_imports(self):
+        path = "data/character-version-options.json"
+        versions = json.loads(self.files[path])
+        del versions["items"][0]["standing"]["r18"]
+        self.record(path, versions)
+        result = self.import_fixture()
+        self.assertEqual(result["models_imported"], 1)
+        self.assertNotIn("data/standing-original.json", self.fetched)
+        self.assertIsNone(character_catalog(str(self.root), [])[0]["costumes"][0]["standing"])
+
+    def test_migration_reuses_and_retires_verified_standing_revision(self):
+        self.import_fixture()
+        library = self.root / "preview" / "release"
+        catalog_file = library / "catalog.json"
+        catalog = json.loads(catalog_file.read_text())
+        prior = catalog["models"][self.owner]["standing"]
+        old_revision = "4" * 16
+        folder = library / "standing" / self.owner / old_revision
+        folder.parent.joinpath(prior["revision"]).rename(folder)
+        prior["revision"] = old_revision
+        prior["edition"] = "original"
+        catalog_file.write_text(json.dumps(catalog))
+
+        self.fetched.clear()
+        result = self.import_fixture(existing_standing_only=True)
+        self.assertEqual(result["r18_models"], 1)
+        self.assertFalse(any(path.startswith("assets/") for path in self.fetched))
+        self.assertFalse(folder.exists())
+        self.assertTrue(catalog_file.is_file())

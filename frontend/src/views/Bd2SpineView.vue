@@ -215,7 +215,7 @@ onBeforeUnmount(() => {
           <div class="flex flex-wrap gap-2">
             <input id="bd2-download-path" v-model="targetDir" type="text" :class="[controlClass('sm'), 'min-w-40 flex-1']" :disabled="downloadBusy" :placeholder="root || '输入服务器目录'" spellcheck="false" />
             <UiButton variant="secondary" :disabled="downloadBusy || !targetDir.trim()" @click="startDownload('base')">
-              <template #icon><Download :size="15" /></template>同步基础素材
+            <template #icon><Download :size="15" /></template>同步技能和互动素材
             </UiButton>
           </div>
         </section>

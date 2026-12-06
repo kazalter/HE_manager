@@ -261,6 +261,13 @@ def character_catalog(root: str, assets: list[dict]) -> list[dict]:
         for alias, canonical in aliases.items()
         if isinstance(canonical, str) and _COSTUME_ID.fullmatch(alias) and _COSTUME_ID.fullmatch(canonical)
     }
+    censored = {
+        costume["censored_spine"] for character in legacy
+        for costume in character.get("costumes") or []
+        if isinstance(costume, dict) and isinstance(costume.get("censored_spine"), str)
+    }
+    assets = [asset for asset in assets if asset["kind"] != "char"
+              or (asset["asset_id"] not in censored and not asset["asset_id"].endswith("_c"))]
     asset_by_id = {asset["asset_id"]: asset for asset in assets}
     imported, npc = _release_models(root, canonical_ids)
     catalog = []
@@ -283,7 +290,7 @@ def character_catalog(root: str, assets: list[dict]) -> list[dict]:
         aliases = raw_aliases if isinstance(raw_aliases, dict) else {}
         claimed_ids = {
             asset_id: costume_id for costume_id, meta in source_costumes.items()
-            for kind in ("spine", "censored_spine", "cutscene")
+            for kind in ("spine", "cutscene")
             if isinstance(asset_id := meta.get(kind), str) and asset_id
         }
         costume_ids = set(source_costumes)
@@ -306,9 +313,8 @@ def character_catalog(root: str, assets: list[dict]) -> list[dict]:
                 continue
             equivalents = [costume_id, *(key for key, value in aliases.items() if value == costume_id)]
             for suffix in ("", "_c"):
-                standing_ids = [meta.get("spine")] if not suffix else [meta.get("censored_spine")]
+                standing_ids = [meta.get("spine"), *(f"char{equivalent}" for equivalent in equivalents)] if not suffix else []
                 cutscene_ids = [meta.get("cutscene")] if not suffix else []
-                standing_ids.extend(f"char{equivalent}{suffix}" for equivalent in equivalents)
                 cutscene_ids.extend(f"cutscene_char{equivalent}{suffix}" for equivalent in equivalents)
                 standing = next((asset_by_id[key] for key in standing_ids if key in asset_by_id), None)
                 cutscene = next((asset_by_id[key] for key in cutscene_ids if key in asset_by_id), None)
