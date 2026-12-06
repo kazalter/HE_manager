@@ -10,6 +10,7 @@ from .bd2_runtime import _bd2_char_rows
 
 _GUEST_ID = re.compile(r"illust_dating\d+")
 _GUEST_POSE = re.compile(r"illust_dating\d+(?:_\d+)?(?:_c)?")
+_AUDIO_HASH = re.compile(r"[a-f0-9]{64}")
 _COSTUME_ID = re.compile(r"\d{6}")
 _RELEASE_OWNER = re.compile(r"(?:[0-9]{4,6}|npc-[A-Za-z0-9_-]+)")
 _RELEASE_REVISION = re.compile(r"[a-f0-9]{16}")
@@ -23,7 +24,7 @@ def preview_file(root: str, name: str) -> Path | None:
         return None
     category, *parts = parts
     if category == "guest-audio":
-        allowed = len(parts) == 1 and re.fullmatch(r"[a-f0-9]{64}\.ogg", parts[0])
+        allowed = len(parts) == 1 and parts[0].endswith(".ogg") and _AUDIO_HASH.fullmatch(parts[0][:-4])
     elif len(parts) == 1:
         allowed = parts[0].endswith(".json") and (
             (category in {"guest", "guest-subtitles"} and _GUEST_ID.fullmatch(parts[0][:-5]))
@@ -61,6 +62,55 @@ def _json(path: Path | None) -> dict:
             return {}
         return value if isinstance(value, dict) else {}
     return {}
+
+
+def guest_config_with_audio(root: str, filename: str, target: Path) -> dict | None:
+    category, _, name = filename.partition("/")
+    scene_id = name.removesuffix(".json")
+    if category != "guest" or not name.endswith(".json") or not _GUEST_ID.fullmatch(scene_id):
+        return None
+    local = _json(Path(root) / "preview" / "guest-audio-imports" / name)
+    if local.get("schemaVersion") != 1 or local.get("sceneId") != scene_id or not isinstance(local.get("events"), dict):
+        return None
+    document = _json(target)
+    scene = document.get("scene")
+    if document.get("schemaVersion") != 1 or document.get("sceneId") != scene_id or not isinstance(scene, dict):
+        return None
+    audio = scene.get("audio")
+    if not isinstance(audio, dict) or not isinstance(audio.get("points"), dict) or not isinstance(audio.get("events"), dict):
+        return None
+
+    def available(digest: object) -> bool:
+        return (
+            isinstance(digest, str)
+            and _AUDIO_HASH.fullmatch(digest) is not None
+            and preview_file(root, f"guest-audio/{digest}.ogg") is not None
+        )
+
+    events = audio["events"]
+    updated = False
+    for name, override in local["events"].items():
+        if not name or not isinstance(override, dict):
+            continue
+        file = override.get("file")
+        languages = override.get("languages")
+        languages = languages if isinstance(languages, dict) else {}
+        verified = {locale: languages[locale] for locale in ("ja-JP", "ko-KR") if available(languages.get(locale))}
+        has_file = available(file)
+        if not verified and not has_file:
+            continue
+        existing = events.get(name)
+        entry = dict(existing) if isinstance(existing, dict) else {}
+        if verified:
+            inherited = entry.get("languages")
+            entry["languages"] = {**(inherited if isinstance(inherited, dict) else {}), **verified}
+        if has_file:
+            entry["file"] = file
+        if isinstance(override.get("loop"), bool):
+            entry["loop"] = override["loop"]
+        events[name] = entry
+        updated = True
+    return document if updated else None
 
 
 def _preview_url(path: str) -> str:

@@ -1,12 +1,12 @@
 import os
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 
 from .. import auth, models
 from ..database import get_db
-from ..services.bd2_viewer import character_catalog, preview_file
+from ..services.bd2_viewer import character_catalog, guest_config_with_audio, preview_file
 from ..services.bd2_runtime import (
     _bd2_asset_root,
     _bd2_atlas_with_spine41_aliases,
@@ -45,10 +45,15 @@ def list_bd2_characters(db: Session = Depends(get_db)):
 
 @router.get("/bd2/spine/preview/{filename:path}")
 def get_bd2_preview(filename: str, db: Session = Depends(get_db)):
-    target = preview_file(_bd2_asset_root(db), filename)
+    root = _bd2_asset_root(db)
+    target = preview_file(root, filename)
     if not target:
         raise HTTPException(status_code=404, detail="Preview file not found")
-    return FileResponse(target, headers={"Cache-Control": "private, max-age=300"})
+    headers = {"Cache-Control": "private, max-age=300"}
+    document = guest_config_with_audio(root, filename, target)
+    if document is not None:
+        return JSONResponse(document, headers={"Cache-Control": "private, no-cache"})
+    return FileResponse(target, headers=headers)
 
 
 @router.get("/bd2/spine/download/status")

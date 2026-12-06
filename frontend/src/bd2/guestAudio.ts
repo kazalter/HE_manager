@@ -7,17 +7,32 @@ export type GuestPhase = 'click' | 'motion' | 'loop' | 'success' | 'fail'
 type SoundRow = Record<string, string[] | number[] | number>
 export interface GuestAudioData {
   points: Record<string, SoundRow>
-  events: Record<string, { file: string; loop?: boolean; languages?: Partial<Record<VoiceLanguage, string>> }>
+  events: Record<string, { file?: string; loop?: boolean; languages?: Partial<Record<VoiceLanguage, string>> }>
 }
 interface Sound { hash: string; voice: boolean; loop: boolean }
 const phases = { click: 'sound', motion: 'soundMotion', loop: 'longPressLoop', success: 'longPressSuccess', fail: 'longPressFail' }
 
+const voiceSuffix = { 'ja-JP': 'JP', 'ko-KR': 'KR' }
+const validHash = (hash: string | undefined): hash is string => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
+
 function resolveSound(data: GuestAudioData, name: string | undefined, voice: boolean, language: VoiceLanguage, loop = false): Sound[] {
   if (!name) return []
-  const order = language === 'ja-JP' ? ['JP', 'KR'] : ['KR', 'JP']
-  const entry = data.events[name] ?? (voice ? order.map(code => data.events['event:/Voices/' + name + '_' + code]).find(Boolean) : undefined)
-  const hash = entry?.languages?.[language] ?? entry?.languages?.['ko-KR'] ?? entry?.file
-  return hash && /^[a-f0-9]{64}$/.test(hash) ? [{ hash, voice, loop: loop || Boolean(entry?.loop) }] : []
+  const entry = data.events[name]
+  if (voice) {
+    const localizedSound = (locale: VoiceLanguage) => {
+      const localized = data.events['event:/Voices/' + name + '_' + voiceSuffix[locale]]
+      const hash = [entry?.languages?.[locale], localized?.languages?.[locale], localized?.file].find(validHash)
+      return hash ? { hash, voice, loop: loop || Boolean(entry?.loop ?? localized?.loop) } : undefined
+    }
+    const preferred = localizedSound(language)
+    const defaultSound = validHash(entry?.file) ? { hash: entry.file, voice, loop: loop || Boolean(entry.loop) } : undefined
+    const sound = preferred ?? (language === 'ja-JP'
+      ? localizedSound('ko-KR') ?? defaultSound
+      : defaultSound ?? localizedSound('ja-JP'))
+    return sound ? [sound] : []
+  }
+  const hash = [entry?.languages?.[language], entry?.languages?.['ko-KR'], entry?.file].find(validHash)
+  return hash ? [{ hash, voice, loop: loop || Boolean(entry?.loop) }] : []
 }
 
 export function pointSounds(data: GuestAudioData, language: VoiceLanguage, point: GuestPoint, phase: GuestPhase, index: number) {

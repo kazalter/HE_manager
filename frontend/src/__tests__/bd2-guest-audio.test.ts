@@ -26,6 +26,20 @@ describe('guest audio', () => {
     expect(pointSounds(data, 'ja-JP', point, 'fail', 1)).toEqual([])
   })
 
+  it('prefers a Japanese voice alias to the default file and falls back by action', () => {
+    const legacy = { ...data, events: {
+      'Common/one': { file: kr },
+      'event:/Voices/Common/one_JP': { file: jp },
+    } }
+    expect(pointSounds(legacy, 'ja-JP', point, 'click', 0).map(sound => sound.hash)).toEqual([jp])
+    expect(pointSounds(legacy, 'ko-KR', point, 'click', 0).map(sound => sound.hash)).toEqual([kr])
+
+    const invalidJapanese = { ...legacy, events: {
+      'Common/one': { file: kr, languages: { 'ja-JP': 'invalid' } },
+    } }
+    expect(pointSounds(invalidJapanese, 'ja-JP', point, 'click', 0).map(sound => sound.hash)).toEqual([kr])
+  })
+
   it('starts both sounds together and clears the verified caption with its voice', async () => {
     const started: number[] = []
     const nodes: { onended?: () => void }[] = []

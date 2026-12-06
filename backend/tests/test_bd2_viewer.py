@@ -1,10 +1,13 @@
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from app.services.bd2_viewer import character_catalog, preview_file
+from app.services.bd2_viewer import character_catalog, guest_config_with_audio, preview_file
 
 
 class Bd2CatalogTests(TestCase):
@@ -50,6 +53,44 @@ class Bd2CatalogTests(TestCase):
         self.assertIsNone(preview_file(str(self.root), "guest-audio/unknown.ogg"))
         self.assertIsNone(preview_file(str(self.root), "index.json"))
         self.assertIsNone(preview_file(str(self.root), "release/catalog.json"))
+
+    def test_local_audio_import_survives_a_scene_config_refresh(self):
+        scene_id = "illust_dating999"
+        filename = f"guest/{scene_id}.json"
+        korean = "b" * 64
+        base = {"schemaVersion": 1, "sceneId": scene_id, "scene": {
+            "audio": {"points": {}, "events": {"test": {"file": korean, "languages": {"ko-KR": korean}}}},
+        }}
+        config = self.write_fixture(f"preview/{filename}", json.dumps(base))
+        clip = self.write_fixture("test.ogg", "OggS test fixture")
+        digest = sha256(clip.read_bytes()).hexdigest()
+        manifest = {"schemaVersion": 1, "sceneId": scene_id, "clips": [
+            {"event": "test", "file": clip.name, "language": "ja-JP", "sourceEntry": "test-ja",
+             "sourceVersion": "fixture-1", "sha256": digest},
+        ]}
+        manifest_path = self.write_fixture("manifest.json", json.dumps(manifest))
+        script = Path(__file__).resolve().parents[2] / "scripts" / "import_bd2_guest_audio.py"
+        command = [sys.executable, str(script), str(self.root), str(manifest_path)]
+        for _ in range(2):
+            result = subprocess.run(command, check=True, capture_output=True, text=True)
+            self.assertEqual(json.loads(result.stdout), {"ja-JP": 1, "ko-KR": 0, "fx": 0})
+        self.assertEqual(json.loads(config.read_text()), base)
+        sound = preview_file(str(self.root), f"guest-audio/{digest}.ogg")
+        self.assertEqual(sound.read_bytes(), clip.read_bytes())
+        self.assertIsNone(preview_file(str(self.root), f"guest-audio-imports/{scene_id}.json"))
+
+        base["scene"]["audio"]["events"]["new-event"] = {"file": korean}
+        config.write_text(json.dumps(base), encoding="utf-8")
+        manifest["clips"][0]["sha256"] = korean
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        merged = guest_config_with_audio(str(self.root), filename, config)
+        self.assertEqual(merged["scene"]["audio"]["events"], {
+            "test": {"file": korean, "languages": {"ko-KR": korean, "ja-JP": digest}},
+            "new-event": {"file": korean},
+        })
+        sound.unlink()
+        self.assertIsNone(guest_config_with_audio(str(self.root), filename, config))
 
     def test_preview_path_rejects_a_link_outside_the_library(self):
         external_file = self.root.parent / "external.json"
