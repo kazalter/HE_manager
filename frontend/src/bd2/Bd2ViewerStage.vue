@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { Crosshair, Eye, EyeOff, Focus, Hand, Loader2, Maximize, Minus, MousePointer2, Pause, Play, Plus, RotateCcw, Timer } from 'lucide-vue-next'
+import { Eye, EyeOff, Focus, Loader2, Maximize, Minimize, Minus, MousePointer2, Pause, Play, Plus, RotateCcw } from 'lucide-vue-next'
 import { UiButton, controlClass } from '../components/ui'
 import '@esotericsoftware/spine-player/dist/spine-player.css'
 import type { Bd2Mode, GuestSource, SpineSource } from './catalog'
@@ -15,6 +15,7 @@ const props = defineProps<{
   title: string
 }>()
 
+const panel = ref<HTMLElement | null>(null)
 const shell = ref<HTMLElement | null>(null)
 const host = ref<HTMLElement | null>(null)
 const loading = ref(true)
@@ -22,7 +23,9 @@ const switching = ref(false)
 const error = ref('')
 const controlsError = ref('')
 const playing = ref(true)
-const showMarks = ref(true)
+const showMarks = ref(false)
+const fullView = ref(false)
+const viewportOnly = ref(false)
 const hideEffects = ref(false)
 const zoom = ref(1)
 const clips = ref<string[]>([])
@@ -48,7 +51,6 @@ const currentTool = computed(() => guestController.value?.tool.value ?? 0)
 const gauge = computed(() => guestController.value?.gauge.value ?? null)
 const score = computed(() => Math.round(guestController.value?.score.value ?? 0))
 const markers = computed(() => showMarks.value && !switching.value ? guestController.value?.markers.value ?? [] : [])
-const targets = computed(() => showMarks.value && !switching.value ? guestController.value?.targets.value ?? [] : [])
 const skillTime = computed(() => !manualClip.value && props.mode === 'cutscene' && (timeline.value?.duration ?? 0) > 0)
 const interactionAvailable = computed(() => props.mode === 'standing' && clips.value.includes('motion') && clips.value.includes('idle'))
 const effectPattern = /(lighting|effect|glow|shine|spark|particle|flash|aura|blur|_light\b|\blight_)/i
@@ -190,6 +192,8 @@ async function changePose(next: GuestGroup, motion?: string, reset = false) {
     startGuestPose(upcoming.player, next, !reset && Boolean(previous))
     if (replacement) useStage(replacement, model)
     controller.setGroup(next, reset)
+    upcoming.frameGuest(next.animation, controller.framingPoints())
+    resetView()
   } catch (reason) {
     if (replacement && replacement !== stage) replacement.dispose()
     if (request.signal.aborted) return
@@ -275,9 +279,31 @@ function cancelHiddenGesture() {
   if (document.hidden) clearPointer()
 }
 
-onMounted(() => document.addEventListener('visibilitychange', cancelHiddenGesture))
+function syncFullscreen() {
+  const active = viewportOnly.value || (panel.value !== null && document.fullscreenElement === panel.value)
+  if (fullView.value !== active && props.mode === 'guest') {
+    clearPointer()
+    resetView()
+  }
+  fullView.value = active
+}
+
+function exitViewport(event: KeyboardEvent) {
+  if (event.key === 'Escape' && viewportOnly.value) {
+    viewportOnly.value = false
+    syncFullscreen()
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', cancelHiddenGesture)
+  document.addEventListener('fullscreenchange', syncFullscreen)
+  document.addEventListener('keydown', exitViewport)
+})
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', cancelHiddenGesture)
+  document.removeEventListener('fullscreenchange', syncFullscreen)
+  document.removeEventListener('keydown', exitViewport)
   teardown()
 })
 
@@ -409,11 +435,27 @@ function wheel(event: WheelEvent) {
   adjustZoom(Math.exp(-event.deltaY * 0.003))
 }
 
-function toggleFullscreen() {
-  const element = shell.value?.parentElement
+async function toggleFullscreen() {
+  const element = panel.value
   if (!element) return
-  const operation = document.fullscreenElement ? document.exitFullscreen() : element.requestFullscreen?.()
-  void operation?.catch(() => { controlsError.value = '无法进入全屏预览' })
+  if (viewportOnly.value) {
+    viewportOnly.value = false
+    syncFullscreen()
+  } else if (document.fullscreenElement === element) {
+    await document.exitFullscreen().catch(() => { controlsError.value = '无法退出全屏预览' })
+  } else {
+    try {
+      if (!element.requestFullscreen) throw new Error('Fullscreen unavailable')
+      await element.requestFullscreen()
+    } catch {
+      if (props.mode === 'guest') {
+        viewportOnly.value = true
+        syncFullscreen()
+      } else {
+        controlsError.value = '无法进入全屏预览'
+      }
+    }
+  }
 }
 
 function chooseGroup(id: number) {
@@ -425,129 +467,127 @@ function chooseGroup(id: number) {
 </script>
 
 <template>
-  <div class="bd2-stage-panel">
+  <Teleport to="body" :disabled="!viewportOnly">
     <div
-      ref="shell"
-      class="bd2-stage"
-      :class="{ 'bd2-stage-interactive': mode === 'guest', 'bd2-stage-standing': mode === 'standing' }"
-      :aria-label="title"
-      :data-animation="displayedAnimation"
-      :aria-busy="loading || switching"
-      @pointerdown="pointerDown"
-      @pointermove="pointerMove"
-      @pointerup="pointerEnd($event)"
-      @pointercancel="pointerEnd($event, true)"
-      @lostpointercapture="pointerEnd($event, true)"
-      @contextmenu.prevent
-      @wheel="wheel"
+      ref="panel"
+      class="bd2-stage-panel"
+      :class="{ 'bd2-stage-full': fullView, 'bd2-viewport-only': viewportOnly, 'bd2-stage-guest': mode === 'guest' }"
     >
-      <div ref="host" class="bd2-stage-host absolute inset-0" aria-hidden="true"></div>
-      <div v-if="ready" class="bd2-camera-controls" role="group" aria-label="预览视角">
-        <button type="button" title="缩小" aria-label="缩小" :disabled="zoom <= 0.75" @click="adjustZoom(1 / 1.2)"><Minus :size="16" /></button>
-        <button type="button" title="还原视角" aria-label="还原视角" @click="resetView"><Focus :size="16" /></button>
-        <button type="button" title="放大" aria-label="放大" :disabled="zoom >= 3" @click="adjustZoom(1.2)"><Plus :size="16" /></button>
-        <button type="button" title="全屏" aria-label="全屏" @click="toggleFullscreen"><Maximize :size="16" /></button>
-      </div>
-      <svg v-if="targets.length" class="bd2-guest-targets" aria-hidden="true">
-        <polygon v-for="target in targets" :key="target.index" :points="target.points" :class="{ 'bd2-target-active': target.active }" />
-      </svg>
-      <button
-        v-for="mark in markers"
-        :key="mark.key"
-        type="button"
-        class="bd2-guest-mark"
-        :class="{
-          'bd2-guest-mark-drag': mark.action === '拖动',
-          'bd2-guest-mark-hold': mark.action === '长按',
-          'bd2-guest-mark-active': mark.active,
-        }"
-        :data-guest-point="mark.key"
-        :aria-label="mark.action + '触点'"
-        :title="mark.action"
-        :style="{ left: mark.x + 'px', top: mark.y + 'px', '--progress': mark.progress * 360 + 'deg' }"
-        @click="event => { if (event.detail === 0 && playing) guestController?.activate(mark.key) }"
+      <div
+        ref="shell"
+        class="bd2-stage"
+        :class="{ 'bd2-stage-interactive': mode === 'guest', 'bd2-stage-standing': mode === 'standing' }"
+        :aria-label="title"
+        :data-animation="displayedAnimation"
+        :aria-busy="loading || switching"
+        @pointerdown="pointerDown"
+        @pointermove="pointerMove"
+        @pointerup="pointerEnd($event)"
+        @pointercancel="pointerEnd($event, true)"
+        @lostpointercapture="pointerEnd($event, true)"
+        @contextmenu.prevent
+        @wheel="wheel"
       >
-        <Hand v-if="mark.action === '拖动'" :size="14" />
-        <Timer v-else-if="mark.action === '长按'" :size="14" />
-        <span v-else class="bd2-guest-dot"></span>
-      </button>
-      <div v-if="loading || error" class="bd2-stage-overlay" role="status">
-        <Loader2 v-if="loading" :size="23" class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-        <span v-if="loading">正在载入{{ mode === 'guest' ? '互动场景' : '动画' }}</span>
+        <div ref="host" class="bd2-stage-host absolute inset-0" aria-hidden="true"></div>
+        <div v-if="ready" class="bd2-camera-controls" role="group" aria-label="预览视角">
+          <button type="button" title="缩小" aria-label="缩小" :disabled="zoom <= 0.75" @click="adjustZoom(1 / 1.2)"><Minus :size="16" /></button>
+          <button type="button" title="还原视角" aria-label="还原视角" @click="resetView"><Focus :size="16" /></button>
+          <button type="button" title="放大" aria-label="放大" :disabled="zoom >= 3" @click="adjustZoom(1.2)"><Plus :size="16" /></button>
+          <button type="button" :title="fullView ? '退出全屏' : '全屏'" :aria-label="fullView ? '退出全屏' : '全屏'" @click="toggleFullscreen"><Minimize v-if="fullView" :size="16" /><Maximize v-else :size="16" /></button>
+        </div>
+        <button
+          v-for="mark in markers"
+          :key="mark.key"
+          type="button"
+          class="bd2-guest-mark"
+          :class="{
+            'bd2-guest-mark-drag': mark.action === '拖动',
+            'bd2-guest-mark-hold': mark.action === '长按',
+            'bd2-guest-mark-active': mark.active,
+          }"
+          :data-guest-point="mark.key"
+          :aria-label="mark.action + '触点'"
+          :style="{ left: mark.x + 'px', top: mark.y + 'px', '--hold-opacity': 0.68 + mark.progress * 0.18 }"
+          @click="event => { if (event.detail === 0 && playing) guestController?.activate(mark.key) }"
+        >
+          <span class="bd2-guest-dot"></span>
+        </button>
+        <div v-if="loading || error" class="bd2-stage-overlay" role="status">
+          <Loader2 v-if="loading" :size="23" class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          <span v-if="loading">正在载入{{ mode === 'guest' ? '互动场景' : '动画' }}</span>
+          <template v-else>
+            <span>素材加载失败</span>
+            <span class="max-w-sm break-words text-caption text-white/65">{{ error }}</span>
+            <UiButton size="sm" @click="revision++">重试</UiButton>
+          </template>
+        </div>
+        <div v-else-if="switching" class="bd2-pose-status" role="status"><Loader2 :size="16" class="animate-spin motion-reduce:animate-none" /> 正在切换姿势</div>
+      </div>
+
+      <div v-if="ready" class="bd2-playback">
+        <div class="flex shrink-0 items-center gap-2">
+          <UiButton variant="secondary" size="sm" :disabled="switching" @click="togglePlay">
+            <template #icon><Pause v-if="playing" :size="16" /><Play v-else :size="16" /></template>
+            {{ playing ? '暂停' : '播放' }}
+          </UiButton>
+          <UiButton variant="ghost" size="sm" :disabled="switching" @click="restart">
+            <template #icon><RotateCcw :size="15" /></template>
+            {{ mode === 'guest' ? '重置场景' : '重播' }}
+          </UiButton>
+        </div>
+        <template v-if="mode === 'guest'">
+          <label v-if="scene && scene.groups.length > 1" class="bd2-select">
+            <span>姿势</span>
+            <select :class="controlClass('sm')" :disabled="switching" :value="group?.id" @change="chooseGroup(Number(($event.target as HTMLSelectElement).value))">
+              <option v-for="item in scene.groups" :key="item.id" :value="item.id">姿势 {{ item.id }}</option>
+            </select>
+          </label>
+          <label v-if="group && group.tools.length > 1" class="bd2-select">
+            <span>道具</span>
+            <select :class="controlClass('sm')" :disabled="switching" :value="currentTool" @change="clearPointer(); guestController?.setTool(Number(($event.target as HTMLSelectElement).value))">
+              <option v-for="item in group.tools" :key="item.id" :value="item.id">{{ item.id === 0 ? '默认' : '道具 ' + item.id }}</option>
+            </select>
+          </label>
+          <button type="button" class="bd2-hint-switch focus-ring" role="switch" :aria-checked="showMarks" @click="showMarks = !showMarks">
+            <span class="bd2-switch-track" aria-hidden="true"></span>
+            <span>触点提示</span>
+          </button>
+          <label v-if="gauge" class="bd2-meter"><span>互动进度</span><meter :min="gauge.x" :max="gauge.y" :value="score">{{ score }}</meter></label>
+        </template>
         <template v-else>
-          <span>素材加载失败</span>
-          <span class="max-w-sm break-words text-caption text-white/65">{{ error }}</span>
-          <UiButton size="sm" @click="revision++">重试</UiButton>
+          <div v-if="skillTime" class="bd2-seek">
+            <input type="range" aria-label="技能演出进度" :max="timeline?.duration || 0" :value="elapsed" min="0" step="0.01" @input="seek(Number(($event.target as HTMLInputElement).value))" />
+            <span class="shrink-0 text-caption text-muted tabular-nums">{{ elapsed.toFixed(1) }} / {{ timeline?.duration.toFixed(1) }} 秒</span>
+          </div>
+          <UiButton v-if="interactionAvailable && !manualClip" variant="ghost" size="sm" @click="tapStanding">
+            <template #icon><MousePointer2 :size="15" /></template>播放互动
+          </UiButton>
+          <details class="bd2-options">
+            <summary class="focus-ring">播放选项</summary>
+            <div class="bd2-options-body">
+              <label class="bd2-select">
+                <span>动画</span>
+                <select :class="controlClass('sm')" :value="manualClip" @change="setClip(($event.target as HTMLSelectElement).value)">
+                  <option value="">{{ mode === 'cutscene' ? (timeline?.matched ? '演出时间轴' : '演出片段顺序') : '默认立绘' }}</option>
+                  <option v-for="clip in clips" :key="clip" :value="clip">{{ clip }}</option>
+                </select>
+              </label>
+              <label v-if="skins.length > 1" class="bd2-select">
+                <span>Spine 皮肤</span>
+                <select :class="controlClass('sm')" :value="selectedSkin" @change="setSkin(($event.target as HTMLSelectElement).value)">
+                  <option v-for="skin in skins" :key="skin" :value="skin">{{ skin }}</option>
+                </select>
+              </label>
+              <UiButton variant="ghost" size="sm" :aria-pressed="hideEffects" @click="toggleEffects">
+                <template #icon><EyeOff v-if="hideEffects" :size="15" /><Eye v-else :size="15" /></template>隐藏特效层
+              </UiButton>
+            </div>
+          </details>
         </template>
       </div>
-      <div v-else-if="switching" class="bd2-pose-status" role="status"><Loader2 :size="16" class="animate-spin motion-reduce:animate-none" /> 正在切换姿势</div>
+      <p v-if="controlsError" class="border-t border-line px-4 py-2 text-caption text-danger" role="alert">{{ controlsError }}</p>
     </div>
-
-    <div v-if="ready" class="bd2-playback">
-      <div class="flex shrink-0 items-center gap-2">
-        <UiButton variant="secondary" size="sm" :disabled="switching" @click="togglePlay">
-          <template #icon><Pause v-if="playing" :size="16" /><Play v-else :size="16" /></template>
-          {{ playing ? '暂停' : '播放' }}
-        </UiButton>
-        <UiButton variant="ghost" size="sm" :disabled="switching" @click="restart">
-          <template #icon><RotateCcw :size="15" /></template>
-          {{ mode === 'guest' ? '重置场景' : '重播' }}
-        </UiButton>
-      </div>
-      <template v-if="mode === 'guest'">
-        <label v-if="scene && scene.groups.length > 1" class="bd2-select">
-          <span>姿势</span>
-          <select :class="controlClass('sm')" :disabled="switching" :value="group?.id" @change="chooseGroup(Number(($event.target as HTMLSelectElement).value))">
-            <option v-for="item in scene.groups" :key="item.id" :value="item.id">姿势 {{ item.id }}</option>
-          </select>
-        </label>
-        <label v-if="group && group.tools.length > 1" class="bd2-select">
-          <span>道具</span>
-          <select :class="controlClass('sm')" :disabled="switching" :value="currentTool" @change="clearPointer(); guestController?.setTool(Number(($event.target as HTMLSelectElement).value))">
-            <option v-for="item in group.tools" :key="item.id" :value="item.id">{{ item.id === 0 ? '默认' : '道具 ' + item.id }}</option>
-          </select>
-        </label>
-        <UiButton variant="ghost" size="sm" :aria-pressed="showMarks" @click="showMarks = !showMarks">
-          <template #icon><Crosshair :size="15" /></template>触点
-        </UiButton>
-        <label v-if="gauge" class="bd2-meter"><span>互动进度</span><meter :min="gauge.x" :max="gauge.y" :value="score">{{ score }}</meter></label>
-      </template>
-      <template v-else>
-        <div v-if="skillTime" class="bd2-seek">
-          <input type="range" aria-label="技能演出进度" :max="timeline?.duration || 0" :value="elapsed" min="0" step="0.01" @input="seek(Number(($event.target as HTMLInputElement).value))" />
-          <span class="shrink-0 text-caption text-muted tabular-nums">{{ elapsed.toFixed(1) }} / {{ timeline?.duration.toFixed(1) }} 秒</span>
-        </div>
-        <UiButton v-if="interactionAvailable && !manualClip" variant="ghost" size="sm" @click="tapStanding">
-          <template #icon><MousePointer2 :size="15" /></template>播放互动
-        </UiButton>
-        <details class="bd2-options">
-          <summary class="focus-ring">播放选项</summary>
-          <div class="bd2-options-body">
-            <label class="bd2-select">
-              <span>动画</span>
-              <select :class="controlClass('sm')" :value="manualClip" @change="setClip(($event.target as HTMLSelectElement).value)">
-                <option value="">{{ mode === 'cutscene' ? (timeline?.matched ? '演出时间轴' : '演出片段顺序') : '默认立绘' }}</option>
-                <option v-for="clip in clips" :key="clip" :value="clip">{{ clip }}</option>
-              </select>
-            </label>
-            <label v-if="skins.length > 1" class="bd2-select">
-              <span>Spine 皮肤</span>
-              <select :class="controlClass('sm')" :value="selectedSkin" @change="setSkin(($event.target as HTMLSelectElement).value)">
-                <option v-for="skin in skins" :key="skin" :value="skin">{{ skin }}</option>
-              </select>
-            </label>
-            <UiButton variant="ghost" size="sm" :aria-pressed="hideEffects" @click="toggleEffects">
-              <template #icon><EyeOff v-if="hideEffects" :size="15" /><Eye v-else :size="15" /></template>隐藏特效层
-            </UiButton>
-          </div>
-        </details>
-      </template>
-    </div>
-    <p v-if="controlsError" class="border-t border-line px-4 py-2 text-caption text-danger" role="alert">{{ controlsError }}</p>
-    <p v-else-if="ready && mode === 'guest'" class="border-t border-line px-4 py-2 text-caption text-muted">
-      实心点可点按，手形触点可拖动，计时触点需按住。
-    </p>
-  </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -563,8 +603,18 @@ function chooseGroup(id: number) {
 }
 .bd2-stage-interactive { touch-action: none; }
 .bd2-stage-standing { cursor: pointer; }
-.bd2-stage-panel:fullscreen { display: flex; flex-direction: column; }
-.bd2-stage-panel:fullscreen .bd2-stage { height: auto; flex: 1; }
+.bd2-stage-panel.bd2-stage-full { display: flex; flex-direction: column; width: 100%; height: 100%; }
+.bd2-stage-panel.bd2-stage-full .bd2-stage { height: auto; flex: 1; }
+.bd2-stage-panel.bd2-viewport-only { position: fixed; inset: 0; z-index: 1000; }
+.bd2-stage-guest.bd2-stage-full .bd2-stage { flex: 1; min-height: 0; height: 100%; }
+.bd2-stage-guest.bd2-stage-full .bd2-playback {
+  position: absolute;
+  z-index: 10;
+  inset: auto 0 0;
+  padding: 9px 12px max(9px, env(safe-area-inset-bottom));
+  color: #f6f8fc;
+  background: rgb(12 18 27 / 72%);
+}
 .bd2-stage-host :deep(.bd2-spine-layer),
 .bd2-stage-host :deep(.spine-player),
 .bd2-stage-host :deep(canvas) { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -620,42 +670,67 @@ function chooseGroup(id: number) {
   color: #f6f8fc;
   font-size: .82rem;
 }
-.bd2-guest-targets { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.bd2-guest-targets polygon { fill: #98c7ff25; stroke: #d6ebff; stroke-width: 2px; stroke-dasharray: 7 4; }
-.bd2-guest-targets .bd2-target-active { fill: #98c7ff75; stroke-dasharray: none; }
 .bd2-guest-mark {
   z-index: 1;
   position: absolute;
   translate: -50% -50%;
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
-  border: 1.5px solid #deefff;
-  color: white;
-  background: #18232de8;
-  box-shadow: 0 0 0 3px #14192380;
   cursor: pointer;
   touch-action: none;
 }
-.bd2-guest-mark:hover { background: #36536b; }
 /* Keep dedicated gesture handles above clusters of tap targets. */
 .bd2-guest-mark-drag { z-index: 2; }
 .bd2-guest-mark-hold { z-index: 3; }
-.bd2-guest-mark-active { z-index: 4; box-shadow: 0 0 0 3px #86caff; }
-.bd2-guest-mark-active::before {
-  position: absolute;
-  inset: -5px;
-  border-radius: inherit;
-  background: conic-gradient(#91d0ff var(--progress), transparent 0);
-  content: '';
-  z-index: -1;
-  mask: radial-gradient(transparent 58%, #fff 62%);
+.bd2-guest-mark-active { z-index: 4; }
+.bd2-guest-dot {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgb(239 246 255 / 48%);
+  box-shadow: 0 0 0 1px rgb(14 21 31 / 28%);
+  pointer-events: none;
 }
-.bd2-guest-dot { display: block; width: 7px; height: 7px; border-radius: 100%; background: #e4f4ff; }
+.bd2-guest-mark:is(:hover, :focus-visible, .bd2-guest-mark-active) .bd2-guest-dot {
+  background: rgb(245 250 255 / var(--hold-opacity, .78));
+}
+.bd2-hint-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 6px;
+  border-radius: 7px;
+  white-space: nowrap;
+  font-size: .8rem;
+}
+.bd2-switch-track {
+  display: inline-flex;
+  align-items: center;
+  width: 28px;
+  height: 16px;
+  padding: 2px;
+  border-radius: 10px;
+  background: #626978;
+}
+.bd2-switch-track::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+}
+.bd2-hint-switch[aria-checked='true'] .bd2-switch-track {
+  justify-content: flex-end;
+  background: rgb(var(--color-accent));
+}
 .bd2-playback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; }
 .bd2-select, .bd2-meter { display: flex; min-width: 0; align-items: center; gap: 6px; font-size: .8rem; }
+.bd2-select > span, .bd2-meter > span { white-space: nowrap; }
 .bd2-meter meter { width: 84px; }
 .bd2-seek { display: flex; flex: 1 1 220px; align-items: center; gap: 8px; min-width: 0; }
 .bd2-seek input { min-width: 60px; flex: 1; }
@@ -679,6 +754,6 @@ function chooseGroup(id: number) {
   .bd2-stage { height: clamp(300px, 52svh, 540px); }
   .bd2-camera-controls { top: 7px; right: 7px; }
   .bd2-camera-controls button { width: 35px; height: 35px; }
-  .bd2-guest-mark { width: 38px; height: 38px; }
+  .bd2-guest-mark { width: 28px; height: 28px; }
 }
 </style>

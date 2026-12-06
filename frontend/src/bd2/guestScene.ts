@@ -141,7 +141,6 @@ export function guestInteractions(
   const score = ref(0)
   const gauge = computed(() => group.value?.gauge?.IsOn ? group.value.gauge.MinMaxScore : null)
   const markers = shallowRef<Marker[]>([])
-  const targets = shallowRef<{ index: number; active: boolean; points: string }[]>([])
   const revealed = new Map<string, number>()
   const hiddenKeys = new Set(scene.points.flatMap(point => point.hidden?.points ?? []))
   const clicks = new Map<string, { count: number; time: number }>()
@@ -201,7 +200,6 @@ export function guestInteractions(
   function clear() {
     cancel()
     markers.value = []
-    targets.value = []
     drawn = -1
     clicks.clear()
     lastClick = ''
@@ -466,22 +464,6 @@ export function guestInteractions(
     const active = stage()
     if (!active || now - drawn < 24) return
     drawn = now
-    const current = gesture
-    if (current?.dragPosition) {
-      targets.value = (current.point.destinations ?? []).flatMap((region, index) => {
-        if (!region || !hasRegion(region.corners)) return []
-        const bone = targetBone(region)
-        if (!bone?.active) return []
-        const points = region.corners.map(([x, y]) => active.screen(bone.localToWorld({ x, y }), origin))
-        return [{
-          index,
-          active: current.destination === index,
-          points: points.map(point => `${point.x},${point.y}`).join(' '),
-        }]
-      })
-    } else if (targets.value.length) {
-      targets.value = []
-    }
     markers.value = currentPoints().flatMap(point => {
       const bone = targetBone(point)
       if (!bone) return []
@@ -493,6 +475,13 @@ export function guestInteractions(
         ? (current.complete ? 1 : Math.min(1, (clock - current.began) / Math.max(point.hold.time, 0.01)))
         : 0
       return [{ ...pos, key: point.key, action: point.drag ? '拖动' : point.hold?.mode ? '长按' : '点按', active: Boolean(current), progress }]
+    })
+  }
+
+  function framingPoints() {
+    return currentPoints().flatMap(point => {
+      const bone = targetBone(point)
+      return bone ? [bone.localToWorld(center(point))] : []
     })
   }
 
@@ -509,7 +498,7 @@ export function guestInteractions(
     }
   }
 
-  return { group, tool, score, gauge, markers, targets, setGroup, setTool, clear, begin, move, release, cancel, tick, draw, activate }
+  return { group, tool, score, gauge, markers, setGroup, setTool, clear, begin, move, release, cancel, tick, draw, framingPoints, activate }
 }
 
 function inRange(value: number, range: Range | undefined) {

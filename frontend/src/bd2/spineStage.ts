@@ -1,6 +1,7 @@
 import type { SpinePlayer as Player41, SpinePlayerConfig, Vector3 } from '@esotericsoftware/spine-player'
 import { API_BASE_URL } from '../config'
 import type { SpineSource } from './catalog'
+import { guestCamera, measureGuestFrame } from './guestFraming'
 
 type Runtime41 = typeof import('@esotericsoftware/spine-player')
 type Runtime42 = typeof import('@esotericsoftware/spine-player-42')
@@ -24,6 +25,7 @@ export interface Stage {
   world(clientX: number, clientY: number): Point
   screen(point: Point, origin: DOMRect): Point
   hit(point: Point): boolean
+  frameGuest(animation: string, hotspots: Point[]): void
   updateWorld(): void
   dispose(): void
 }
@@ -57,6 +59,7 @@ export async function mountSpine(
     let player: Player | undefined
     let stage: Stage | undefined
     let closed = false
+    let guestFrame: ReturnType<typeof measureGuestFrame>
     const dispose = () => {
       if (closed) return
       closed = true
@@ -94,11 +97,19 @@ export async function mountSpine(
       backgroundColor: '00000000',
       fullScreenBackgroundColor: '101216',
       viewport: {
+        // Guests use a measured camera below. A valid initial viewport skips
+        // Spine's full-animation framing pass over oversized backdrop meshes.
+        ...(animation ? { x: -800, y: -800, width: 1600, height: 1600 } : {}),
         padLeft: '7%', padRight: '7%', padTop: '7%', padBottom: '7%', transitionTime: 0,
       },
       success: (ready: Player) => {
         if (closed) return
-        stage = createStage(ready, runtime, layer, dispose)
+        stage = createStage(ready, runtime, layer, dispose, (name, hotspots) => {
+          if ('Physics' in runtime) {
+            const skeleton = ready.skeleton as unknown as InstanceType<Runtime42['Skeleton']>
+            guestFrame = measureGuestFrame(runtime, skeleton, name, hotspots)
+          }
+        })
         resolve(stage)
       },
       error: (_player: Player, message: string) => {
@@ -112,6 +123,12 @@ export async function mountSpine(
       update: (current: Player, delta: number) => {
         if (hooks.camera) {
           const camera = current.sceneRenderer.camera
+          if (guestFrame && current.canvas.width && current.canvas.height) {
+            const fit = guestCamera(guestFrame, current.canvas.width, current.canvas.height)
+            camera.zoom = fit.zoom
+            camera.position.x = fit.x
+            camera.position.y = fit.y
+          }
           camera.zoom /= hooks.camera.zoom
           camera.position.x += hooks.camera.x
           camera.position.y += hooks.camera.y
@@ -131,12 +148,13 @@ export async function mountSpine(
   })
 }
 
-function createStage(player: Player, runtime: Runtime, layer: HTMLElement, dispose: () => void): Stage {
+function createStage(player: Player, runtime: Runtime, layer: HTMLElement, dispose: () => void, frameGuest: (animation: string, hotspots: Point[]) => void): Stage {
   const vertices: number[] = []
   const quad = [0, 1, 2, 2, 3, 0]
   const vector = (x: number, y: number) => new runtime.Vector3(x, y, 0) as Vector3
   return {
     player,
+    frameGuest,
     show() { layer.style.visibility = '' },
     world(clientX, clientY) {
       const rect = player.canvas.getBoundingClientRect()
