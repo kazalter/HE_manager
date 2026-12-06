@@ -456,7 +456,11 @@ function chooseGroup(id: number) {
         :key="mark.key"
         type="button"
         class="bd2-guest-mark"
-        :class="{ 'bd2-guest-mark-active': mark.active }"
+        :class="{
+          'bd2-guest-mark-drag': mark.action === '拖动',
+          'bd2-guest-mark-hold': mark.action === '长按',
+          'bd2-guest-mark-active': mark.active,
+        }"
         :data-guest-point="mark.key"
         :aria-label="mark.action + '触点'"
         :title="mark.action"
@@ -568,7 +572,7 @@ function chooseGroup(id: number) {
 .bd2-stage-host :deep(.spine-player-error) { display: none; }
 .bd2-camera-controls {
   position: absolute;
-  z-index: 2;
+  z-index: 5;
   top: 12px;
   right: 12px;
   display: flex;
@@ -636,7 +640,10 @@ function chooseGroup(id: number) {
   touch-action: none;
 }
 .bd2-guest-mark:hover { background: #36536b; }
-.bd2-guest-mark-active { box-shadow: 0 0 0 3px #86caff; }
+/* Keep dedicated gesture handles above clusters of tap targets. */
+.bd2-guest-mark-drag { z-index: 2; }
+.bd2-guest-mark-hold { z-index: 3; }
+.bd2-guest-mark-active { z-index: 4; box-shadow: 0 0 0 3px #86caff; }
 .bd2-guest-mark-active::before {
   position: absolute;
   inset: -5px;
