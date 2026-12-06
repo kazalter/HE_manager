@@ -51,6 +51,7 @@ export interface GuestPoint extends Region {
   random?: boolean
   nextGroup?: number
   resetOnRelease?: boolean
+  stopPreviousAudioOnLoop?: boolean
   hold?: { mode: number; time: number; loop?: string[]; success?: string[]; fail?: string[]; repeatAudioOnLoop?: boolean }
   hidden?: { points?: string[]; duration?: number; exclusive?: boolean; reset?: boolean; closeParent?: boolean }
   gauge?: {
@@ -96,11 +97,14 @@ const hasRegion = (corners: Coordinates[] | undefined) =>
   Array.isArray(corners) && corners.length >= 3 && corners.every(pair =>
     Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite))
 
-const publishedInputDefaults: Partial<Record<string, {
+const publishedInteractionDefaults: Partial<Record<string, {
   pointKey: string
-  options: Pick<GuestPoint, 'tapTrigger' | 'destinationPriority'>
+  options: Pick<GuestPoint, 'tapTrigger' | 'destinationPriority' | 'stopPreviousAudioOnLoop'>
 }>> = {
-  illust_dating21: { pointKey: '-3086921495439732494', options: { destinationPriority: 'newest' } },
+  illust_dating21: {
+    pointKey: '-3086921495439732494',
+    options: { destinationPriority: 'newest', stopPreviousAudioOnLoop: true },
+  },
   illust_dating23: { pointKey: '-3211027075416700391', options: { tapTrigger: 'press' } },
 }
 
@@ -117,10 +121,10 @@ export function readGuestScene(value: unknown, expectedId: string, poseIds: stri
   }
   const points = scene.points.filter(point => point && typeof point.key === 'string'
     && typeof point.bone === 'string' && hasRegion(point.corners))
-  const input = publishedInputDefaults[expectedId]
+  const defaults = publishedInteractionDefaults[expectedId]
   return {
     ...scene,
-    points: input ? points.map(point => point.key === input.pointKey ? { ...input.options, ...point } : point) : points,
+    points: defaults ? points.map(point => point.key === defaults.pointKey ? { ...defaults.options, ...point } : point) : points,
   }
 }
 

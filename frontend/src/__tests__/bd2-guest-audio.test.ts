@@ -116,6 +116,31 @@ describe('guest audio', () => {
     player.close()
   })
 
+  it('clears the previous audio on an explicitly silent hold loop and still plays success', async () => {
+    const { started, nodes } = mockWebAudio()
+    const fixture = {
+      ...data,
+      points: { '1:2': { ...data.points['1:2'], longPressSuccessFXName: ['done'] } },
+      events: { ...data.events, done_01: { file: fx } },
+    }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(new Uint8Array([url.endsWith(jp + '.ogg') ? 1 : 3]))))
+    const player = guestAudio(fixture, 'ja-JP', { [jp]: '测试语音' })
+    player.point(point, 'click', 0)
+    await vi.waitFor(() => expect(started).toHaveLength(2))
+
+    player.point(point, 'loop', 0)
+    expect(nodes.every(node => node.stop.mock.calls.length === 0)).toBe(true)
+    player.point({ ...point, stopPreviousAudioOnLoop: true }, 'loop', 0)
+    expect(nodes.every(node => node.stop.mock.calls.length === 1)).toBe(true)
+    expect(player.caption.value).toBe('')
+    expect(started).toHaveLength(2)
+
+    player.point(point, 'success', 0)
+    await vi.waitFor(() => expect(started).toHaveLength(3))
+    expect(started.at(-1)).toMatchObject({ clip: 3, loop: false })
+    player.close()
+  })
+
   it('repeats only the flagged one-shot channel and stops it when the hold ends', async () => {
     const { started, nodes } = mockWebAudio()
     const hold = { ...point, hold: { mode: 2, time: 0.5, repeatAudioOnLoop: true } }

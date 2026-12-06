@@ -305,7 +305,9 @@ describe('BD2 guest pointer lifecycle', () => {
       readGuestScene({ schemaVersion: 1, sceneId, scene: { ...scene, points } }, sceneId, ['pose']).points
 
     expect(read('illust_dating23', [tap, drag])).toEqual([{ ...tap, tapTrigger: 'press' }, drag])
-    expect(read('illust_dating21', [tap, drag])).toEqual([tap, { ...drag, destinationPriority: 'newest' }])
+    expect(read('illust_dating21', [tap, drag])).toEqual([tap, {
+      ...drag, destinationPriority: 'newest', stopPreviousAudioOnLoop: true,
+    }])
     expect(read('local-scene', [tap, drag])).toEqual([tap, drag])
     const explicitTap = { ...tap, tapTrigger: 'release' as const }
     expect(read('illust_dating23', [explicitTap])).toEqual([explicitTap])

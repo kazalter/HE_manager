@@ -227,6 +227,8 @@ export function guestAudio(data: GuestAudioData, language: VoiceLanguage, subtit
         if (!loopPhase || abort.signal.aborted) return
         const began = performance.now()
         for (const sound of sounds) void playSound(sound, began)
+      } else if (phase === 'loop' && point.stopPreviousAudioOnLoop && !sounds.length) {
+        stop()
       } else {
         play(sounds, phase === 'loop')
       }
