@@ -244,8 +244,8 @@ def release_jobs(release, indices, existing, installed, aliases, excluded, exist
         ):
             return
         if (
-            kind == "cutscene" and not prior and existing.get(canonical, {}).get(kind)
-            and owner not in changed and edition != "r18"
+            not prior and existing.get(canonical, {}).get(kind) and owner not in changed
+            and edition != "r18" and not existing_standing_only
         ):
             return
         jobs.append((owner, kind, label, "character", chosen, edition, animation_aliases or {}))

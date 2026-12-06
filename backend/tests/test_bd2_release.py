@@ -181,3 +181,18 @@ class ViewerImportTests(TestCase):
         result = self.import_fixture(catalog, existing_standing_only=True)
         self.assertEqual(result["r18_models"], 1)
         self.assertFalse(any(path.startswith("assets/") for path in self.fetched))
+
+    def test_regular_import_skips_an_existing_shared_standing_outside_the_release(self):
+        path = "data/character-version-options.json"
+        versions = json.loads(self.files[path])
+        views = versions["items"][0]["standing"]
+        views["r18"] = views["original"]
+        self.record(path, versions)
+        self.release["items"] = []
+        self.record("data/content-release.json", self.release)
+        catalog = {"characters": [{"id": "0675", "costumes": [{
+            "id": self.owner, "standing": {"skeleton_url": "/legacy-model.skel"},
+        }]}]}
+        result = self.import_fixture(catalog)
+        self.assertEqual(result["models_imported"], 1)
+        self.assertNotIn("data/standing-original.json", self.fetched)
