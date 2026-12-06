@@ -77,6 +77,12 @@
 
 本机比对用 FMOD 的 `Bank_GetStringInfo` 取事件名和 GUID，用 `Bank_GetEventList` 与 `EventDescription_GetID` 核对银行内容。
 
+### 可复用媒体盘点
+
+服务器当前使用 `/mnt/hdd/hhh/BD2`。资源根目录只发现预览库的 2,435 个 Ogg，没有场景音频补充清单。Windows 的 BD2 安装、下载缓存和 HE Manager 原检出目录未发现独立的 Ogg、WAV 或 FLAC 文件，配置中的 Windows 资源目录和备用检出目录均不存在。
+
+将当前 23 个网页场景的 2,433 个完整音频事件名按本机 `SoundMaster` 的 GUID 分组，核对已在 PC 文件确认的 419 个缺映射日语事件，以及场景 17 的 `mix2_12_1`。这些 GUID 在已有网页音频映射中均无匹配。接入这些事件需要可用于网页且与事件对应的音频文件，可按[本地音频导入](bd2-guest-audio-import.md)登记语言、来源条目、源版本和文件哈希。
+
 ## FMOD 无声运行复查
 
 在独立的 FMOD Studio 系统加载 3 个 `SoundMaster` 银行、卢班希亚和尤里的互动语音银行，以及本机 `Sound`、`BundleInteractionVoice` 共 66 个银行。选择无硬件输出模式，对目标事件请求加载样本并调用 `EventInstance_Start`。每约 5 毫秒查询事件状态、时间轴和活动声道，最多观察 5 秒。
