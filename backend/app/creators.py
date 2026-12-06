@@ -27,7 +27,11 @@ from sqlalchemy.orm import Session
 from . import models
 
 HIDDEN_DUP_STATUSES = ("dedup_excluded",)
+import threading
+
 CREATOR_CACHE_TTL_SECONDS = 30.0
+CREATOR_CACHE_MAX_SIZE = 32
+_CREATOR_CACHE_LOCK = threading.Lock()
 _CREATOR_LIST_CACHE: dict[tuple[int, str], tuple[float, list[dict]]] = {}
 
 
@@ -308,12 +312,20 @@ def _base_creators(db: Session, media_type: str) -> list:
 def _cached_base_creators(db: Session, media_type: str) -> list:
     cache_key = _creator_cache_key(db, media_type)
     now = time.monotonic()
-    cached = _CREATOR_LIST_CACHE.get(cache_key)
-    if cached and now - cached[0] < CREATOR_CACHE_TTL_SECONDS:
-        return _copy_creators(cached[1])
+    with _CREATOR_CACHE_LOCK:
+        cached = _CREATOR_LIST_CACHE.get(cache_key)
+        if cached and now - cached[0] < CREATOR_CACHE_TTL_SECONDS:
+            return _copy_creators(cached[1])
 
     creators = _base_creators(db, media_type)
-    _CREATOR_LIST_CACHE[cache_key] = (now, _copy_creators(creators))
+    with _CREATOR_CACHE_LOCK:
+        if len(_CREATOR_LIST_CACHE) >= CREATOR_CACHE_MAX_SIZE:
+            expired = [k for k, (ts, _) in _CREATOR_LIST_CACHE.items() if now - ts >= CREATOR_CACHE_TTL_SECONDS]
+            for k in expired:
+                _CREATOR_LIST_CACHE.pop(k, None)
+            while len(_CREATOR_LIST_CACHE) >= CREATOR_CACHE_MAX_SIZE:
+                _CREATOR_LIST_CACHE.pop(next(iter(_CREATOR_LIST_CACHE)), None)
+        _CREATOR_LIST_CACHE[cache_key] = (now, _copy_creators(creators))
     return creators
 
 
@@ -324,6 +336,8 @@ def list_creators(
     media_type: Optional[str] = None,
 ) -> list:
     mt = (media_type or "").strip().lower()
+    if mt not in {"", "manga", "image", "video"}:
+        mt = "" 
     creators = _cached_base_creators(db, mt)
 
     if search:

@@ -61,6 +61,8 @@ def import_model(skin_id: str, archive: UploadFile = File(...), _user=Depends(au
                 if len(entries) > 10000 or sum(i.file_size for i in entries) > 1024**3:
                     raise ValueError("Archive too large")
                 seen = set()
+                total_written = 0
+                max_bytes = 1024 ** 3
                 for item in entries:
                     parts = item.filename.split('/')
                     if (not item.filename or '\\' in item.filename or any(p in ('', '.', '..') for p in parts)
@@ -70,7 +72,14 @@ def import_model(skin_id: str, archive: UploadFile = File(...), _user=Depends(au
                     dest = stage.joinpath(*parts)
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     with z.open(item) as source, dest.open('xb') as out:
-                        shutil.copyfileobj(source, out)
+                        while True:
+                            chunk = source.read(256 * 1024)
+                            if not chunk:
+                                break
+                            total_written += len(chunk)
+                            if total_written > max_bytes:
+                                raise ValueError("Archive exceeds decompressed size limit")
+                            out.write(chunk)
                 if f"{skin_id}.model3.json" not in seen or f"{skin_id}.moc3" not in seen:
                     raise ValueError("Incomplete model")
                 json.loads((stage / f"{skin_id}.model3.json").read_text(encoding="utf-8"))
@@ -132,7 +141,7 @@ def list_live2d_models():
 
     models = []
     for character in root.iterdir():
-        if not character.is_dir():
+        if not character.is_dir() or character.name.startswith("."):
             continue
         for skin in character.iterdir():
             if not skin.is_dir():

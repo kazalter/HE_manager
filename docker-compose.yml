@@ -7,6 +7,7 @@
 # by nginx directly on the LAN (default port 8011); no host-name mapping needed.
 services:
   backend:
+    user: "1000:1000"
     build:
       context: .
       dockerfile: Dockerfile
@@ -24,6 +25,7 @@ services:
       HE_ENABLE_DOCS: "0"           # keep /docs /redoc /openapi.json closed on the public net
       # HE_ALLOWED_ORIGINS: "https://<your-sakura-subdomain>"  # only if you ever expose the web UI
       HE_REQUIRE_STORAGE_MOUNT: "1"
+      HE_BACKUP_DIR: "/mnt/hdd/backups/he-manager-system-migration/automatic"
       HE_DATABASE_URL: "sqlite:////data/library.db"
       HE_PAWCHIVE_ENABLED: "${HE_PAWCHIVE_ENABLED:-0}"
       # Legacy migration fallback; use Settings → 外部收藏代理 after upgrading.

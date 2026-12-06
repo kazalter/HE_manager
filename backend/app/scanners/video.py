@@ -55,6 +55,7 @@ def get_video_thumbnail(video_path, thumb_path, semaphore=None, cv2_module=None)
     cv2_lib = cv2_module if cv2_module is not None else cv2
 
     with sem:
+        cap = None
         try:
             cap = cv2_lib.VideoCapture(video_path)
             if not cap.isOpened():
@@ -83,7 +84,6 @@ def get_video_thumbnail(video_path, thumb_path, semaphore=None, cv2_module=None)
 
                 if valid:
                     cv2_lib.imwrite(thumb_path, frame)
-                    cap.release()
                     return True, int(t_ms), "first_valid_frame"
 
             # If no valid frame found in 8s, try fallback at 10% duration
@@ -93,18 +93,20 @@ def get_video_thumbnail(video_path, thumb_path, semaphore=None, cv2_module=None)
                 success, frame = cap.read()
                 if success and frame is not None:
                     cv2_lib.imwrite(thumb_path, frame)
-                    cap.release()
                     return True, int(fallback_ms), "fallback_10_percent"
 
             # Ultimate fallback: use the first frame we encountered
             if best_fallback_frame is not None:
                 cv2_lib.imwrite(thumb_path, best_fallback_frame)
-                cap.release()
                 return True, int(best_fallback_time), "fallback_initial"
-
-            cap.release()
         except Exception as e:
             logger.warning("Error generating video thumbnail for %s: %s", video_path, e)
+        finally:
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
 
     return False, 0, "failed"
 
@@ -158,6 +160,7 @@ def _probe_video_metadata_ffprobe(video_path):
 
 def get_video_metadata(video_path):
     metadata = {"duration": None, "width": None, "height": None}
+    cap = None
     try:
         cap = cv2.VideoCapture(video_path)
         fps = cap.get(cv2.CAP_PROP_FPS)
@@ -172,9 +175,14 @@ def get_video_metadata(video_path):
             metadata["width"] = width
         if height > 0:
             metadata["height"] = height
-        cap.release()
     except Exception as e:
         logger.warning("Error reading video metadata for %s: %s", video_path, e)
+    finally:
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
 
     if not metadata["duration"] or not metadata["width"] or not metadata["height"]:
         probed = _probe_video_metadata_ffprobe(video_path)
@@ -185,24 +193,22 @@ def get_video_metadata(video_path):
 
 
 def _generate_sprite_vtt(video_path, base_name, thumbnail_dir, interval=2):
+    cap = None
     try:
         cap = cv2.VideoCapture(video_path)
         fps = cap.get(cv2.CAP_PROP_FPS)
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         if fps <= 0 or total_frames <= 0:
-            cap.release()
             return False
 
         duration = total_frames / fps
         if duration < interval:
-            cap.release()
             return False
 
         width = 160
         orig_w = cap.get(cv2.CAP_PROP_FRAME_WIDTH)
         orig_h = cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
         if orig_w == 0 or orig_h == 0:
-            cap.release()
             return False
 
         height = int(orig_h * (width / orig_w))
@@ -210,9 +216,12 @@ def _generate_sprite_vtt(video_path, base_name, thumbnail_dir, interval=2):
         rows_per_sheet = 10
         sprites_per_sheet = cols * rows_per_sheet
 
-        total_thumbnails = int(duration / interval)
+        # Cap sprite count so corrupt metadata or very long videos cannot write unbounded sheets.
+        max_sprites = 600
+        effective_interval = max(float(interval), duration / max_sprites) if duration / max(interval, 0.1) > max_sprites else float(interval)
+        interval = effective_interval
+        total_thumbnails = min(max_sprites, int(duration / interval))
         if total_thumbnails == 0:
-            cap.release()
             return False
 
         vtt_content = ["WEBVTT\n"]
@@ -267,11 +276,16 @@ def _generate_sprite_vtt(video_path, base_name, thumbnail_dir, interval=2):
         with open(os.path.join(thumbnail_dir, vtt_name), "w", encoding="utf-8") as f:
             f.write("\n".join(vtt_content))
 
-        cap.release()
         return True
     except Exception as e:
         logger.warning("Error generating sprite vtt for %s: %s", video_path, e)
         return False
+    finally:
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
 
 
 def generate_sprite_vtt(video_path, base_name, thumbnail_dir, interval=2):

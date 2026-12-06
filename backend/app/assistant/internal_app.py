@@ -38,20 +38,38 @@ class ToolRequest(schemas.DTO):
 
 def bounded_result(name, result):
     result = schemas.RESULT_TYPES[name].model_validate(result).model_dump(mode="json")
-    while len(canonical_json(result).encode("utf-8")) > 48 * 1024:
-        if isinstance(result.get("items"), list) and result["items"]:
-            result["items"].pop()
-            if "has_more" in result:
-                result["has_more"] = True
-            else:
-                result["truncated"] = True
-            if "offset" in result:
-                result["next_offset"] = result["offset"] + len(result["items"])
-            elif "next_cursor" in result:
-                result["next_cursor"] = result["items"][-1]["cursor"] if result["items"] else result.get("cursor")
+    max_bytes = 48 * 1024
+    if len(canonical_json(result).encode("utf-8")) <= max_bytes:
+        return result
+    items = result.get("items")
+    if not isinstance(items, list) or not items:
+        raise HTTPException(413, "assistant_content_too_large")
+
+    def _apply_len(n: int) -> dict:
+        candidate = dict(result)
+        candidate["items"] = items[:n]
+        if "has_more" in candidate:
+            candidate["has_more"] = True
         else:
-            raise HTTPException(413, "assistant_content_too_large")
-    return result
+            candidate["truncated"] = True
+        if "offset" in candidate:
+            candidate["next_offset"] = candidate["offset"] + n
+        elif "next_cursor" in candidate:
+            candidate["next_cursor"] = candidate["items"][-1]["cursor"] if n else candidate.get("cursor")
+        return candidate
+
+    lo, hi, best = 0, len(items), None
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        cand = _apply_len(mid)
+        if len(canonical_json(cand).encode("utf-8")) <= max_bytes:
+            best = cand
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    if best is None:
+        raise HTTPException(413, "assistant_content_too_large")
+    return best
 
 
 def record_tool_result(db, principal, context, name, result):
@@ -97,7 +115,8 @@ def execute_and_record(db, token, body, name):
         payload = {"context": body.context.model_dump(mode="json")}
         if name == "manage_library":
             payload["args"] = body.args
-        request = urllib.request.Request("http://backend:8010/assistant/internal/" + target, data=canonical_json(payload).encode(), headers={"Authorization":"Bearer "+token, "Content-Type":"application/json"})
+        backend_base = os.getenv("HE_TOOLS_BACKEND_URL", "http://backend:8010").rstrip("/")
+        request = urllib.request.Request(backend_base + "/assistant/internal/" + target, data=canonical_json(payload).encode(), headers={"Authorization":"Bearer "+token, "Content-Type":"application/json"})
         try:
             with urllib.request.urlopen(request, timeout=20 if name == "manage_library" else 5) as response:
                 raw=response.read(131073)

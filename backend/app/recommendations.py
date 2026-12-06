@@ -54,18 +54,22 @@ def _safe_json_object(text: str) -> dict:
 
 
 def call_deepseek(messages: list[dict], temperature: float = 0.2, max_tokens: int = 1200) -> str:
-    api_key = ai_config.get_deepseek_config()["api_key"]
+    from .services.url_guard import validate_outbound_http_url
+
+    cfg = ai_config.get_deepseek_config()
+    api_key = cfg["api_key"]
     if not api_key:
         raise RuntimeError("DEEPSEEK_API_KEY is not configured")
+    safe_base = validate_outbound_http_url(cfg["base_url"], label="DeepSeek base_url")
 
     payload = {
-        "model": deepseek_model(),
+        "model": cfg["model"],
         "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
     request = Request(
-        f"{deepseek_base_url()}/chat/completions",
+        f"{safe_base}/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {api_key}",

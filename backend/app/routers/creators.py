@@ -3,10 +3,17 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from .. import creators as creators_mod
+from .. import creators as creators_mod, schemas
 from ..database import get_db
 
 router = APIRouter()
+
+
+def _serialize_creator_detail(detail: dict) -> dict:
+    return {
+        "creator": detail["creator"],
+        "media": [schemas.Media.model_validate(m).model_dump() for m in detail["media"]],
+    }
 
 
 @router.get("/creators")
@@ -24,7 +31,7 @@ def creator_detail_by_sn(screen_name: str, db: Session = Depends(get_db)):
     detail = creators_mod.creator_detail(db, f"x:{screen_name}")
     if detail is None:
         raise HTTPException(status_code=404, detail="creator not found")
-    return detail
+    return _serialize_creator_detail(detail)
 
 
 @router.get("/mobile/creators")
@@ -43,4 +50,4 @@ def mobile_creator_detail(key: str, db: Session = Depends(get_db)):
     detail = creators_mod.creator_detail(db, key)
     if detail is None:
         raise HTTPException(status_code=404, detail="creator not found")
-    return detail
+    return _serialize_creator_detail(detail)

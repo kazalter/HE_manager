@@ -171,13 +171,16 @@ def recheck_library_dedup(db: Session = Depends(get_db)):
         models.Media.duplicate_status != "dedup_excluded",
         models.Media.media_type.in_(["image", "manga", "video", "audio"]),
     ).order_by(models.Media.id.asc()).all()
-    db.query(models.Media).filter(
-        models.Media.id.in_([item.id for item in media]),
-        models.Media.duplicate_status != "dedup_excluded",
-    ).update({"duplicate_status": case(
-        (models.Media.duplicate_status.in_(["checking", "strong_duplicate", "suspected_duplicate"]), "checking"),
-        else_="dedup_pending",
-    )}, synchronize_session="fetch")
+    media_ids = [item.id for item in media]
+    for start in range(0, len(media_ids), 500):
+        chunk = media_ids[start : start + 500]
+        db.query(models.Media).filter(
+            models.Media.id.in_(chunk),
+            models.Media.duplicate_status != "dedup_excluded",
+        ).update({"duplicate_status": case(
+            (models.Media.duplicate_status.in_(["checking", "strong_duplicate", "suspected_duplicate"]), "checking"),
+            else_="dedup_pending",
+        )}, synchronize_session=False)
     db.commit()
     queued = dedup_worker.enqueue(item.id for item in media)
     return {"queued": queued, "total": len(media)}

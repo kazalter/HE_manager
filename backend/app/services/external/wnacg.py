@@ -96,13 +96,24 @@ def _extract_wnacg_zip_archive(archive_path: str, item_dir: str) -> dict:
             image_members.sort(key=lambda info: _natural_path_key(info.filename))
             if not image_members:
                 raise RuntimeError("压缩包里没有可用图片")
+            if len(image_members) > 5000:
+                raise RuntimeError("压缩包图片数量超过安全上限")
 
             staged_paths = []
+            total_extracted = 0
+            max_extract_bytes = 2 * 1024 ** 3
             for index, info in enumerate(image_members, start=1):
                 ext = os.path.splitext(info.filename)[1].lower()
                 staged_path = os.path.join(temp_dir, f"{index:03d}{ext}")
                 with archive.open(info, "r") as src, open(staged_path, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
+                    while True:
+                        chunk = src.read(256 * 1024)
+                        if not chunk:
+                            break
+                        total_extracted += len(chunk)
+                        if total_extracted > max_extract_bytes:
+                            raise RuntimeError("压缩包解压体积超过安全上限")
+                        dst.write(chunk)
                 staged_paths.append(staged_path)
 
         downloaded = 0

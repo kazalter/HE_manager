@@ -149,6 +149,39 @@ def remove_manga_page_thumbnails(media_id: int) -> None:
         pass
 
 
+def remove_thumbnails_batch(cover_paths: list[str | None], media_ids: list[int]) -> None:
+    """Remove cover, sprite/vtt, and manga page thumbnails in a single directory scan."""
+    if not os.path.isdir(THUMBNAIL_DIR):
+        return
+    exact_names: set[str] = set()
+    prefixes: list[str] = []
+    for cover_path in cover_paths:
+        if not cover_path:
+            continue
+        exact_names.add(cover_path)
+        thumb_base = cover_path.rsplit(".", 1)[0]
+        exact_names.add(f"{thumb_base}.vtt")
+        prefixes.append(f"{thumb_base}_")
+    for mid in media_ids:
+        prefixes.append(f"manga_page_{mid}_")
+    if not exact_names and not prefixes:
+        return
+    prefix_tuple = tuple(prefixes)
+    try:
+        with os.scandir(THUMBNAIL_DIR) as entries:
+            for entry in entries:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                name = entry.name
+                if name in exact_names or (prefix_tuple and name.startswith(prefix_tuple)):
+                    try:
+                        os.remove(entry.path)
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+
+
 def _is_valid_thumbnail(filename: str, valid_bases: set[str], valid_manga_ids: set[int]) -> bool:
     manga_match = _MANGA_PAGE_THUMB_RE.match(filename)
     if manga_match:

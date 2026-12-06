@@ -150,7 +150,7 @@ class ThumbnailAccelRedirectTest(unittest.TestCase):
                     )
                     self.assertEqual(
                         page_thumb.headers.get("cache-control"),
-                        "public, max-age=604800, immutable",
+                        "private, max-age=604800, immutable",
                     )
 
                     # 0600 thumbnails are promoted to world-readable before X-Accel-Redirect;

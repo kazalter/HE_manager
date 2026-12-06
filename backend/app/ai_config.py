@@ -1,7 +1,14 @@
 import json
 import os
 import shutil
+import tempfile
+import threading
 from typing import Optional
+
+from .services.url_guard import validate_outbound_http_url
+
+_CONFIG_LOCK = threading.Lock()
+_CONFIG_CACHE: tuple[str, int | None, dict] | None = None
 
 
 DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
@@ -28,24 +35,45 @@ def _migrate_legacy_config() -> None:
 
 
 def _read_file_config() -> dict:
+    global _CONFIG_CACHE
     _migrate_legacy_config()
+    try:
+        mtime_ns = os.stat(CONFIG_PATH).st_mtime_ns
+    except OSError:
+        mtime_ns = None
+    with _CONFIG_LOCK:
+        if _CONFIG_CACHE is not None and _CONFIG_CACHE[0] == CONFIG_PATH and _CONFIG_CACHE[1] == mtime_ns:
+            return dict(_CONFIG_CACHE[2])
     try:
         with open(CONFIG_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
-            return data if isinstance(data, dict) else {}
+            parsed = data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError):
-        return {}
+        parsed = {}
+    with _CONFIG_LOCK:
+        _CONFIG_CACHE = (CONFIG_PATH, mtime_ns, dict(parsed))
+    return parsed
 
 
 def _write_file_config(data: dict) -> None:
+    global _CONFIG_CACHE
     config_dir = os.path.dirname(CONFIG_PATH) or "."
     os.makedirs(config_dir, mode=0o700, exist_ok=True)
-    temp_path = f"{CONFIG_PATH}.tmp"
-    with open(temp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    if os.name != "nt":
-        os.chmod(temp_path, 0o600)
-    os.replace(temp_path, CONFIG_PATH)
+    with _CONFIG_LOCK:
+        fd, temp_path = tempfile.mkstemp(prefix=".deepseek-", suffix=".tmp", dir=config_dir)
+        try:
+            if os.name != "nt":
+                os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(temp_path, CONFIG_PATH)
+        finally:
+            if os.path.exists(temp_path):
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
+        _CONFIG_CACHE = None
 
 
 def get_deepseek_config() -> dict:
@@ -83,6 +111,8 @@ def update_deepseek_config(
 
     if base_url is not None:
         value = base_url.strip().rstrip("/")
+        if value:
+            value = validate_outbound_http_url(value, label="DeepSeek base_url")
         config["base_url"] = value or DEFAULT_DEEPSEEK_BASE_URL
 
     _write_file_config(config)

@@ -227,6 +227,10 @@ def _run_wnacg(source_id: int) -> None:
             logger.warning("WNACG auto-sync opportunistic metadata catch-up failed: %s", catchup_exc)
 
     except Exception as exc:
+        try:
+            db.rollback()
+        except Exception:
+            pass
         status = "failed"
         message = f"自动同步失败：{exc}"
         traceback.print_exc()
@@ -245,9 +249,12 @@ def _run_wnacg(source_id: int) -> None:
                 source.auto_sync_last_message = message
                 source.auto_sync_last_run_at = started_at
                 interval = source.auto_sync_interval_hours or 24
-                source.auto_sync_next_run_at = _next_run_after_status(
-                    db, "wnacg", source_id, status, finished_at, interval
-                )
+                if source.auto_sync_enabled:
+                    source.auto_sync_next_run_at = _next_run_after_status(
+                        db, "wnacg", source_id, status, finished_at, interval
+                    )
+                else:
+                    source.auto_sync_next_run_at = None
                 db.commit()
 
             log = models.AutoSyncLog(
@@ -270,7 +277,6 @@ def _run_wnacg(source_id: int) -> None:
             logger.exception("Error saving auto-sync log for wnacg #%s: %s", source_id, exc)
         finally:
             db.close()
-            _release_source("wnacg", source_id)
             logger.info(
                 "  [auto-sync] wnacg #%s finished: %s — synced=%s downloaded=%s failed=%s (%ss)",
                 source_id,

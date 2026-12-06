@@ -12,6 +12,7 @@ LOCK_DIR = os.getenv("HE_AUTO_SYNC_LOCK_DIR", "/tmp/he-manager-auto-sync")
 _lock = threading.Lock()
 _active: Set[str] = set()
 _source_lock_files: dict[str, IO[str]] = {}
+_source_tokens: dict[str, object] = {}
 _scheduler_lock_file: Optional[IO[str]] = None
 
 
@@ -114,13 +115,23 @@ def _try_acquire_source(source_type: str, source_id: int) -> bool:
             return False
         _active.add(key)
         _source_lock_files[key] = lock_file
+        _source_tokens[key] = object()
         return True
 
 
-def _release_source(source_type: str, source_id: int) -> None:
+def _get_source_token(source_type: str, source_id: int) -> object | None:
     key = _source_key(source_type, source_id)
     with _lock:
+        return _source_tokens.get(key)
+
+
+def _release_source(source_type: str, source_id: int, *, owner_token: object | None = None) -> None:
+    key = _source_key(source_type, source_id)
+    with _lock:
+        if owner_token is not None and _source_tokens.get(key) is not owner_token:
+            return
         _active.discard(key)
+        _source_tokens.pop(key, None)
         lock_file = _source_lock_files.pop(key, None)
     if lock_file:
         _release_lock_file(lock_file)

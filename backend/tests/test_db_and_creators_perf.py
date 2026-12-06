@@ -34,7 +34,7 @@ class DbAndCreatorsPerfTest(unittest.TestCase):
                 cache_size = conn.execute(text("PRAGMA cache_size")).scalar()
                 temp_store = conn.execute(text("PRAGMA temp_store")).scalar()
                 mmap_size = conn.execute(text("PRAGMA mmap_size")).scalar()
-                self.assertEqual(cache_size, -32768)
+                self.assertEqual(cache_size, -8192)
                 self.assertEqual(temp_store, 2)
                 self.assertGreaterEqual(mmap_size, 0)
 

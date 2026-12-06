@@ -65,10 +65,19 @@ def _disk_root() -> Path | None:
     return ARTWORK_ROOT
 
 
+_MAX_INFLIGHT_LOCKS = 1024
+
+
 def _key_lock(key: tuple[str, str, str]) -> threading.Lock:
     with _inflight_guard:
         lock = _inflight_locks.get(key)
         if lock is None:
+            if len(_inflight_locks) >= _MAX_INFLIGHT_LOCKS:
+                for k, existing_lock in list(_inflight_locks.items()):
+                    if not existing_lock.locked():
+                        _inflight_locks.pop(k, None)
+                        if len(_inflight_locks) < _MAX_INFLIGHT_LOCKS // 2:
+                            break
             lock = threading.Lock()
             _inflight_locks[key] = lock
         return lock

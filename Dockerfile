@@ -28,7 +28,8 @@ COPY scripts/prepare_hermes.py ./scripts/prepare_hermes.py
 # Pre-create the mount targets so first boot works even before a bind exists.
 # The app derives these from cwd=/srv: .thumbnails -> /srv/.thumbnails, and
 # the external cover cache as abspath(cwd/../covers) -> /covers.
-RUN mkdir -p /data /srv/.thumbnails /covers /srv/external_downloads
+RUN mkdir -p /data /srv/.thumbnails /covers /srv/external_downloads \
+    && chown -R 1000:1000 /data /srv/.thumbnails /covers /srv/external_downloads
 
 ENV HE_DATABASE_URL=sqlite:////data/library.db \
     PYTHONUNBUFFERED=1 \

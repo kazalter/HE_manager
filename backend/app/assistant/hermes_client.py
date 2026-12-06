@@ -114,8 +114,8 @@ class HermesClient:
         )
         self.stream_http = httpx.AsyncClient(
             transport=transport,
-            timeout=httpx.Timeout(10, read=15),
-            limits=httpx.Limits(max_connections=2, max_keepalive_connections=2),
+            timeout=httpx.Timeout(10, read=120),
+            limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
             follow_redirects=False,
             trust_env=False,
         )

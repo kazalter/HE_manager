@@ -25,6 +25,7 @@ from ..services.thumbnails import (
     THUMBNAIL_DIR,
     remove_cover_thumbnails,
     remove_manga_page_thumbnails,
+    remove_thumbnails_batch,
     serve_thumbnail_file,
 )
 
@@ -143,10 +144,9 @@ def delete_folder(folder_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Folder not found")
 
     associated_media = db.query(models.Media).filter(models.Media.folder_id == folder_id).all()
-    media_cleanup.detach_media_references(db, [media.id for media in associated_media])
-    for media in associated_media:
-        remove_cover_thumbnails(media.cover_path)
-        remove_manga_page_thumbnails(media.id)
+    media_ids = [media.id for media in associated_media]
+    media_cleanup.detach_media_references(db, media_ids)
+    remove_thumbnails_batch([media.cover_path for media in associated_media], media_ids)
 
     db.delete(db_folder)
     db.commit()
@@ -221,7 +221,7 @@ def _apply_media_search_filter(query, search: Optional[str], db: Optional[Sessio
         fts_expr = media_fts.build_fts_match_expression(raw)
         if fts_expr:
             query = query.filter(
-                text("media.id IN (SELECT media_id FROM media_fts WHERE media_fts MATCH :fts_expr)")
+                text("media.id IN (SELECT rowid FROM media_fts WHERE media_fts MATCH :fts_expr)")
                 .bindparams(fts_expr=fts_expr)
             )
     terms = [t for t in raw.split() if t][:6]
@@ -880,7 +880,7 @@ def get_manga_page(
             thumb_path,
             request=request,
             media_type="image/jpeg",
-            cache_control="public, max-age=604800, immutable",
+            cache_control="private, max-age=604800, immutable",
         )
 
     try:
@@ -902,9 +902,15 @@ def get_manga_page(
 
         if book.extension == ".dir":
             img_path = files[page_index]
+            mime, _ = mimetypes.guess_type(img_path)
+            if not thumbnail:
+                return FileResponse(
+                    img_path,
+                    media_type=mime or "application/octet-stream",
+                    headers={"Cache-Control": "private, max-age=86400"},
+                )
             with open(img_path, "rb") as f:
                 content = f.read()
-            mime, _ = mimetypes.guess_type(img_path)
         else:
             with zipfile.ZipFile(book.absolute_path, "r") as archive:
                 filename = files[page_index]
@@ -935,20 +941,20 @@ def get_manga_page(
                     thumb_path,
                     request=request,
                     media_type="image/jpeg",
-                    cache_control="public, max-age=604800, immutable",
+                    cache_control="private, max-age=604800, immutable",
                 )
             except Exception as e:
                 logger.warning("Failed to generate thumbnail for manga %s page %s: %s", media_id, page_index, e)
                 return Response(
                     content=content,
                     media_type=mime or "application/octet-stream",
-                    headers={"Cache-Control": "public, max-age=86400"},
+                    headers={"Cache-Control": "private, max-age=86400"},
                 )
 
         return Response(
             content=content,
             media_type=mime or "application/octet-stream",
-            headers={"Cache-Control": "public, max-age=86400"},
+            headers={"Cache-Control": "private, max-age=86400"},
         )
     except HTTPException:
         raise

@@ -67,10 +67,14 @@ def invalidate_auth_cache() -> None:
         _basic_auth_cache.clear()
 
 
-def invalidate_token_hash(token_hash: str) -> None:
-    """Evict a single token hash from the request auth cache."""
+def invalidate_token_hash(token_hash: str, *, user_id: int | None = None) -> None:
+    """Evict a single token hash (and any associated Basic auth snapshot) from cache."""
     with _auth_cache_lock:
-        _auth_cache.pop(token_hash, None)
+        entry = _auth_cache.pop(token_hash, None)
+        target_uid = user_id if user_id is not None else (entry.user.id if entry is not None else None)
+        if target_uid is not None:
+            for bkey in [k for k, (u, _) in _basic_auth_cache.items() if u.id == target_uid]:
+                _basic_auth_cache.pop(bkey, None)
 
 
 def invalidate_user_auth_cache(user_id: int) -> None:
@@ -407,10 +411,24 @@ def revoke_access_token(db: Session, raw_token: str) -> bool:
     if not db_token:
         invalidate_token_hash(token_hash)
         return False
+    user_id = db_token.user_id
     db_token.revoked = True
     db.commit()
-    invalidate_token_hash(token_hash)
+    invalidate_token_hash(token_hash, user_id=user_id)
     return True
+
+
+def revoke_user_tokens(db: Session, user_id: int) -> int:
+    """Revoke all active access tokens belonging to a user (e.g. on password reset)."""
+    updated = (
+        db.query(models.AccessToken)
+        .filter(models.AccessToken.user_id == user_id, models.AccessToken.revoked == False)
+        .update({models.AccessToken.revoked: True}, synchronize_session=False)
+    )
+    if updated:
+        db.commit()
+    invalidate_user_auth_cache(user_id)
+    return int(updated or 0)
 
 
 def get_current_user(

@@ -24,6 +24,7 @@ TERMINAL_STATUSES = {"completed", "failed", "canceled", "interrupted"}
 
 _MEMORY_TIMESTAMPS: dict[tuple[str, str], datetime] = {}
 _LOCK = threading.Lock()
+_LAST_HISTORY_CLEANUP: float = 0.0
 
 
 class JobCapacityError(RuntimeError):
@@ -87,11 +88,20 @@ def record_job(kind: str, job: Any, *, finished: bool = False) -> None:
         db.close()
     with _LOCK:
         _MEMORY_TIMESTAMPS[(kind, job_id)] = now
-    if persisted:
-        try:
-            cleanup_job_history()
-        except Exception as exc:
-            logger.warning("[jobs] cleanup failed: %s", exc)
+    if persisted and (finished or status in TERMINAL_STATUSES):
+        import time as _time
+        global _LAST_HISTORY_CLEANUP
+        now_mono = _time.monotonic()
+        should_clean = False
+        with _LOCK:
+            if now_mono - _LAST_HISTORY_CLEANUP >= 60.0:
+                _LAST_HISTORY_CLEANUP = now_mono
+                should_clean = True
+        if should_clean:
+            try:
+                cleanup_job_history()
+            except Exception as exc:
+                logger.warning("[jobs] cleanup failed: %s", exc)
 
 
 def get_job_snapshot(kind: str, job_id: str) -> Optional[dict]:

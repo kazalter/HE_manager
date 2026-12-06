@@ -427,13 +427,16 @@ def scan_folder(folder_id: int, reservation: object | None = None) -> bool:
             db.commit()
 
             if pending_dedup_paths:
-                checking_ids = [
-                    row[0]
-                    for row in db.query(models.Media.id)
-                    .filter(models.Media.absolute_path.in_(pending_dedup_paths))
-                    .filter(models.Media.duplicate_status.in_(["checking", "dedup_pending"]))
-                    .all()
-                ]
+                checking_ids = []
+                for start in range(0, len(pending_dedup_paths), 500):
+                    chunk = pending_dedup_paths[start : start + 500]
+                    checking_ids.extend(
+                        row[0]
+                        for row in db.query(models.Media.id)
+                        .filter(models.Media.absolute_path.in_(chunk))
+                        .filter(models.Media.duplicate_status.in_(["checking", "dedup_pending"]))
+                        .all()
+                    )
                 if checking_ids:
                     dedup_worker.enqueue(checking_ids)
                     logger.info("--- Queued %d item(s) for dedup analysis ---", len(checking_ids))
@@ -443,9 +446,18 @@ def scan_folder(folder_id: int, reservation: object | None = None) -> bool:
     except Exception as e:
         __import__("app.services.assistant_runtime_logs",fromlist=["emit_event"]).emit_event("scan","ERROR","scan_failed",folder_id)
         logger.exception("Scan error: %s", e)
-        if folder:
-            folder.status = "error"
-            db.commit()
+        if db is not None:
+            try:
+                db.rollback()
+                err_folder = db.query(models.Folder).filter(models.Folder.id == folder_id).first()
+                if err_folder:
+                    err_folder.status = "error"
+                    db.commit()
+            except Exception:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
         return False
     finally:
         if db is not None:

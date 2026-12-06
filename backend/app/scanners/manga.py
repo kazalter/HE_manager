@@ -42,11 +42,10 @@ def get_manga_thumbnail(manga_path: str, thumb_path: str) -> bool:
 
 def get_image_thumbnail(image_path: str, thumb_path: str) -> bool:
     try:
-        img = Image.open(image_path)
-        if img.mode in ('RGBA', 'P'):
-            img = img.convert('RGB')
-        img.thumbnail((400, 600))
-        img.save(thumb_path, "JPEG")
+        with Image.open(image_path) as raw_img:
+            img = raw_img.convert('RGB') if raw_img.mode in ('RGBA', 'P') else raw_img
+            img.thumbnail((400, 600))
+            img.save(thumb_path, "JPEG")
         return True
     except Exception as e:
         logger.warning("Error generating image thumbnail for %s: %s", image_path, e)

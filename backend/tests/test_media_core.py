@@ -591,7 +591,7 @@ class MediaCoreTest(unittest.TestCase):
                     # Request thumbnail
                     res = media_routes.get_manga_page(media.id, 0, thumbnail=True, db=db)
                     self.assertIsInstance(res, FileResponse)
-                    self.assertEqual(res.headers.get("Cache-Control"), "public, max-age=604800, immutable")
+                    self.assertEqual(res.headers.get("Cache-Control"), "private, max-age=604800, immutable")
                     self.assertEqual(res.media_type, "image/jpeg")
 
                     expected_thumb = os.path.join(tmp_thumb, f"manga_page_{media.id}_0_v2.jpg")
@@ -609,7 +609,7 @@ class MediaCoreTest(unittest.TestCase):
                     # Full image call returns standard Response (not thumbnail FileResponse)
                     full_res = media_routes.get_manga_page(media.id, 0, thumbnail=False, db=db)
                     self.assertIsInstance(full_res, Response)
-                    self.assertEqual(full_res.headers.get("Cache-Control"), "public, max-age=86400")
+                    self.assertEqual(full_res.headers.get("Cache-Control"), "private, max-age=86400")
 
                     # Test thumbnail cleanup
                     thumbnails.remove_manga_page_thumbnails(media.id)

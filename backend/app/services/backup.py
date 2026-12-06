@@ -1,8 +1,9 @@
 import glob
 import logging
 import os
-import re
 import sqlite3
+import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -11,14 +12,19 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_BACKUP_KEEP = 7
 DEFAULT_MAX_AGE_HOURS = 24.0
+_BACKUP_LOCK = threading.Lock()
 
 
 def get_default_backup_dir(db_path: Optional[str] = None) -> str:
     """
     Derives standard backup directory:
+    - HE_BACKUP_DIR if explicitly configured
     - If db is in /data/library.db -> /data/backups
     - Otherwise -> <db_dir>/../backups or <db_dir>/backups
     """
+    override = os.getenv("HE_BACKUP_DIR", "").strip()
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
     if db_path:
         db_dir = os.path.dirname(os.path.abspath(db_path))
         if os.path.basename(db_dir) == "data" or db_dir == "/data":
@@ -34,8 +40,8 @@ def backup_database(
     *, rotate: bool = True,
 ) -> Dict[str, Any]:
     """
-    Performs a live, transaction-consistent SQLite hot backup using SQLite's
-    online backup API, then rotates older backups.
+    Performs an atomic, integrity-verified SQLite hot backup using a 0600
+    temporary file and os.replace, then rotates older backups.
     """
     if not db_path or not os.path.isfile(db_path):
         raise FileNotFoundError(f"Database file not found at: {db_path}")
@@ -48,61 +54,92 @@ def backup_database(
         except OSError:
             pass
 
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    dest_filename = f"library-{stamp}.db"
-    dest_path = os.path.join(target_backup_dir, dest_filename)
+    with _BACKUP_LOCK:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+        dest_filename = f"library-{stamp}.db"
+        dest_path = os.path.join(target_backup_dir, dest_filename)
 
-    logger.info("Starting online SQLite hot backup: %s -> %s", db_path, dest_path)
-    
-    # Use standard sqlite3 online backup API
-    src_conn = sqlite3.connect(db_path, timeout=30.0)
-    dst_conn = sqlite3.connect(dest_path)
-    try:
-        with dst_conn:
-            src_conn.backup(dst_conn, pages=100)
-    finally:
-        dst_conn.close()
-        src_conn.close()
+        logger.info("Starting online SQLite hot backup: %s -> %s", db_path, dest_path)
 
-    if os.name != "nt":
+        fd, temp_path = tempfile.mkstemp(prefix=".library-bak-", suffix=".tmp", dir=target_backup_dir)
         try:
-            os.chmod(dest_path, 0o600)
-        except OSError:
-            pass
+            if os.name != "nt":
+                try:
+                    os.fchmod(fd, 0o600)
+                except OSError:
+                    pass
+            os.close(fd)
 
-    size_bytes = os.path.getsize(dest_path) if os.path.exists(dest_path) else 0
+            src_conn = sqlite3.connect(db_path, timeout=30.0)
+            dst_conn = sqlite3.connect(temp_path)
+            try:
+                with dst_conn:
+                    src_conn.backup(dst_conn, pages=100)
+                dst_conn.execute("PRAGMA journal_mode=DELETE")
+                check = dst_conn.execute("PRAGMA integrity_check").fetchall()
+                if check != [("ok",)]:
+                    raise RuntimeError(f"Backup integrity check failed: {check}")
+            finally:
+                dst_conn.close()
+                src_conn.close()
 
-    # Rotate old backups
-    cleanup_result = rotate_backups(target_backup_dir, keep_count=keep_count) if rotate else {"removed_count":0,"kept_count":len(list_backups(target_backup_dir))}
+            if os.name != "nt":
+                try:
+                    os.chmod(temp_path, 0o600)
+                except OSError:
+                    pass
+            os.replace(temp_path, dest_path)
+        finally:
+            if os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
 
-    logger.info(
-        "Backup completed: %s (%.2f MB). Rotated %d old backups.",
-        dest_filename,
-        size_bytes / (1024 * 1024),
-        cleanup_result["removed_count"],
-    )
+        size_bytes = os.path.getsize(dest_path) if os.path.exists(dest_path) else 0
 
-    return {
-        "success": True,
-        "backup_name": dest_filename,
-        "backup_path": dest_path,
-        "size_bytes": size_bytes,
-        "timestamp": stamp,
-        "kept_backups": cleanup_result["kept_count"],
-    }
+        cleanup_result = (
+            rotate_backups(target_backup_dir, keep_count=keep_count)
+            if rotate
+            else {"removed_count": 0, "kept_count": len(list_backups(target_backup_dir))}
+        )
+
+        logger.info(
+            "Backup completed: %s (%.2f MB). Rotated %d old backups.",
+            dest_filename,
+            size_bytes / (1024 * 1024),
+            cleanup_result["removed_count"],
+        )
+
+        return {
+            "success": True,
+            "backup_name": dest_filename,
+            "backup_path": dest_path,
+            "size_bytes": size_bytes,
+            "timestamp": stamp,
+            "kept_backups": cleanup_result["kept_count"],
+        }
 
 
 def list_backups(backup_dir: str) -> List[Dict[str, Any]]:
-    """Returns a list of backup files sorted newest first."""
+    """Returns a list of backup files (in-app and cron snapshots) sorted newest first."""
     if not os.path.isdir(backup_dir):
         return []
 
-    pattern = os.path.join(backup_dir, "library-*.db")
-    files = glob.glob(pattern)
+    files = list(set(
+        glob.glob(os.path.join(backup_dir, "library-*.db"))
+        + glob.glob(os.path.join(backup_dir, "he-library-*.db"))
+    ))
     results = []
     now = time.time()
 
-    for path in sorted(files, reverse=True):
+    def _mtime_key(p: str) -> tuple[float, str]:
+        try:
+            return (os.stat(p).st_mtime, os.path.basename(p))
+        except OSError:
+            return (0.0, os.path.basename(p))
+
+    for path in sorted(files, key=_mtime_key, reverse=True):
         try:
             stat = os.stat(path)
             raw_age_hours = max(0.0, (now - stat.st_mtime) / 3600.0)

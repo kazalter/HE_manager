@@ -223,10 +223,12 @@ class MangaPagesTest(unittest.TestCase):
                 result = routes.get_manga_pages_count(media.id, db=self.db, include_dimensions=True)
                 self.assertEqual(result, {"total_pages": 2, "page_dimensions": [(24, 36), (48, 60)]})
                 first = routes.get_manga_page(media.id, 0, db=self.db)
-                with Image.open(BytesIO(first.body)) as image:
+                first_bytes = Path(first.path).read_bytes() if hasattr(first, "path") else first.body
+                with Image.open(BytesIO(first_bytes)) as image:
                     self.assertEqual(image.convert("RGB").getpixel((0, 0)), (255, 0, 0))
                 last = routes.get_manga_page(media.id, 1, db=self.db, track_progress=True)
-                with Image.open(BytesIO(last.body)) as image:
+                last_bytes = Path(last.path).read_bytes() if hasattr(last, "path") else last.body
+                with Image.open(BytesIO(last_bytes)) as image:
                     self.assertEqual(image.size, (48, 60))
                 self.assertEqual(media.view_status, "viewed")
                 with self.assertRaises(HTTPException) as error:

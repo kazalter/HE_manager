@@ -13,30 +13,27 @@ _DEFAULT_DATABASE_URL = f"sqlite:///{os.path.join(BASE_DIR, 'library.db')}"
 SQLALCHEMY_DATABASE_URL = os.getenv("HE_DATABASE_URL", _DEFAULT_DATABASE_URL)
 
 engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, 
-    connect_args={"check_same_thread": False},
-    pool_size=20,
-    max_overflow=30,
-    pool_timeout=60
+    SQLALCHEMY_DATABASE_URL,
+    connect_args={"check_same_thread": False, "timeout": 15.0},
+    pool_size=8,
+    max_overflow=8,
+    pool_timeout=60,
+    pool_pre_ping=True,
 )
 
 @event.listens_for(engine, "connect")
 def set_sqlite_pragma(dbapi_connection, connection_record):
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
-    # WAL lets readers and the writer run concurrently. Without it, the long-running
-    # X-import thread blocks unrelated writes (login token INSERTs, etc.) and they
-    # fail instantly with "database is locked".
+    # WAL lets readers and the writer run concurrently.
     cursor.execute("PRAGMA journal_mode=WAL")
-    # If two writers do collide, wait up to 5s instead of failing immediately.
-    cursor.execute("PRAGMA busy_timeout=5000")
+    # Wait up to 15s on write contention before failing with database is locked.
+    cursor.execute("PRAGMA busy_timeout=15000")
     cursor.execute("PRAGMA synchronous=NORMAL")
-    # WAL 自动 checkpoint 阈值：默认 1000 页（≈4MB）才合并回主库。我们调到 200
-    # 页（≈800KB），缩短「WAL 里有未合并写入」的风险窗口——异常退出时丢失/损
-    # 坏的可能数据量小一个数量级。代价是更频繁的小批量 I/O，对 SSD 微不足道。
+    # WAL auto-checkpoint at 200 pages (~800KB) keeps WAL bounded.
     cursor.execute("PRAGMA wal_autocheckpoint=200")
-    # 32 MiB page cache, 64 MiB mmap, and in-memory temp tables for small SQLite DBs.
-    cursor.execute("PRAGMA cache_size=-32768")
+    # 8 MiB per-connection page cache (bounded across pooled connections), 64 MiB mmap, RAM temp tables.
+    cursor.execute("PRAGMA cache_size=-8192")
     cursor.execute("PRAGMA mmap_size=67108864")
     cursor.execute("PRAGMA temp_store=MEMORY")
     cursor.close()
@@ -65,6 +62,8 @@ def secure_data_permissions(database_url: str | None = None) -> None:
             os.path.join(data_dir, "external_config.json"),
             os.path.join(data_dir, "pawchive_stream.key"),
             os.getenv("HE_AI_CONFIG_PATH", os.path.join(data_dir, "deepseek.json")),
+            os.path.join(data_dir, "assistant", "profiles.json"),
+            os.path.join(data_dir, "assistant", "hermes-model.json"),
         }
         for path in sensitive_paths:
             if path and os.path.isfile(path):

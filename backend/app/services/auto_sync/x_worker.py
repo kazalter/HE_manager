@@ -66,6 +66,8 @@ def _run_x(source_id: int) -> None:
         sync_job = x_sync.start_sync(
             source_id=source.id, cookie=source.cookie
         )
+        # Release pooled SQLite connection while polling long-running background jobs.
+        db.rollback()
 
         # Wait for sync to complete (poll every 2s, timeout 10min)
         timeout = 600
@@ -116,6 +118,7 @@ def _run_x(source_id: int) -> None:
             post_ids=post_ids,
             cookie=source.cookie,
         )
+        db.rollback()
 
         # Wait for import to complete (poll every 5s, timeout 4h for large backlogs)
         timeout = 14400
@@ -157,6 +160,10 @@ def _run_x(source_id: int) -> None:
             x_importer.request_cancel(job_id)
 
     except Exception as exc:
+        try:
+            db.rollback()
+        except Exception:
+            pass
         status = "failed"
         message = f"自动同步失败：{exc}"
         traceback.print_exc()
@@ -174,9 +181,12 @@ def _run_x(source_id: int) -> None:
                 source.auto_sync_last_message = message
                 source.auto_sync_last_run_at = started_at
                 interval = source.auto_sync_interval_hours or 24
-                source.auto_sync_next_run_at = _next_run_after_status(
-                    db, "x", source_id, status, finished_at, interval
-                )
+                if source.auto_sync_enabled:
+                    source.auto_sync_next_run_at = _next_run_after_status(
+                        db, "x", source_id, status, finished_at, interval
+                    )
+                else:
+                    source.auto_sync_next_run_at = None
                 source.last_sync_at = datetime.utcnow()
                 db.commit()
 
@@ -200,7 +210,6 @@ def _run_x(source_id: int) -> None:
             logger.exception("Error saving auto-sync log for x #%s: %s", source_id, exc)
         finally:
             db.close()
-            _release_source("x", source_id)
             logger.info(
                 "  [auto-sync] x #%s finished: %s — synced=%s downloaded=%s failed=%s (%ss)",
                 source_id,

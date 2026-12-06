@@ -450,9 +450,9 @@ class MediaDiscardTest(unittest.TestCase):
         source = models.ExternalFavoriteSource(source_type='wnacg')
         item = models.ExternalFavoriteItem(source=source, source_type='wnacg', external_id='99', title='Book', url='https://wnacg.test/photos-index-aid-99.html')
         self.db.add(item); self.db.commit(); self.discard('external', item.id)
-        with patch.object(downloader, 'HE_CALLBACK_TOKEN', None), patch.object(downloader, 'upsert_external_downloaded_media') as upsert:
+        with patch.object(downloader, 'HE_CALLBACK_TOKEN', 'test-cb-token'), patch.object(downloader, 'upsert_external_downloaded_media') as upsert:
             with self.assertRaises(HTTPException) as exc:
-                downloader.downloader_callback({'event':'complete'}, item.id, db=self.db)
+                downloader.downloader_callback({'event':'complete'}, item.id, token='test-cb-token', db=self.db)
             self.assertEqual(exc.exception.status_code, 409); upsert.assert_not_called()
 
     def test_wnacg_auto_sync_does_not_schedule_discarded_favorite(self):

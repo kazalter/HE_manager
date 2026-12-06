@@ -615,6 +615,9 @@ def fetch_file(url: str, timeout: int = 90, retries: int = 3, backoff: float = 1
     """Download one media file. The CDN URLs are pre-authorised, so no bearer
     token is sent (passing one can break a signed URL). Retries transient 5xx
     / network blips like the JSON path does."""
+    from .services.url_guard import validate_http_scheme
+
+    url = validate_http_scheme(url, label="ASMR file URL")
     headers = {
         "User-Agent": "HE-Manager/1.0 local ASMR sync",
         "Accept": "*/*",
@@ -650,6 +653,9 @@ def open_file_stream(url: str, timeout: int = 90):
     Caller is responsible for closing the response (use `with` / try-finally)
     and for translating transport errors. No retries here: a partial write to
     disk has to be cleaned up by the caller anyway."""
+    from .services.url_guard import validate_http_scheme
+
+    url = validate_http_scheme(url, label="ASMR stream URL")
     headers = {
         "User-Agent": "HE-Manager/1.0 local ASMR sync",
         "Accept": "*/*",

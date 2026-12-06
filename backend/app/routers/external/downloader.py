@@ -33,12 +33,8 @@ def _external_downloader_callback_url(item_id: int, source_type: str) -> Optiona
 
 
 def _download_root_from_item_dir(item_dir: str, source: models.ExternalFavoriteSource) -> Optional[str]:
-    if not item_dir:
-        return source.download_root_path
-    expected_bucket = "audio" if (source.source_type or "") == "asmr" else "manga"
-    parent = os.path.dirname(os.path.abspath(item_dir))
-    if os.path.basename(parent).lower() == expected_bucket:
-        return os.path.dirname(parent)
+    # Never derive the trust boundary from untrusted callback payload input;
+    # always anchor validation strictly to the configured source.download_root_path.
     return source.download_root_path
 
 
@@ -89,7 +85,9 @@ def downloader_callback(
     token: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
-    if HE_CALLBACK_TOKEN and token != HE_CALLBACK_TOKEN:
+    import hmac
+
+    if not HE_CALLBACK_TOKEN or not token or not hmac.compare_digest(token, HE_CALLBACK_TOKEN):
         raise HTTPException(status_code=401, detail="Unauthorized callback token")
 
     event = (payload or {}).get("event")
@@ -109,10 +107,14 @@ def downloader_callback(
     if not download_root_path:
         raise HTTPException(status_code=400, detail="未设置下载位置")
 
-    # Path traversal validation: ensure item_dir is within download_root_path
-    real_root = os.path.realpath(download_root_path).lower()
-    real_dir = os.path.realpath(item_dir).lower()
-    if not (real_dir.startswith(real_root + os.sep) or real_dir == real_root):
+    # Path traversal validation: ensure item_dir is strictly within configured download_root_path
+    real_root = os.path.realpath(download_root_path)
+    real_dir = os.path.realpath(item_dir)
+    try:
+        inside = os.path.commonpath([real_root, real_dir]) == real_root
+    except ValueError:
+        inside = False
+    if not inside:
         raise HTTPException(status_code=400, detail="非法下载路径 (Path Traversal Detected)")
 
     if (source.source_type or source_type or "") == "asmr":

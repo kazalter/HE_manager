@@ -124,8 +124,10 @@ def update_paths(local,changes,direction):
         for key,value in item[direction].items():setattr(row,key,value)
 
 def clear_path_caches():
-    from ..services.manga_pages import _MANGA_FILES_CACHE,_PAGE_DIMENSIONS_CACHE
-    _MANGA_FILES_CACHE.clear();_PAGE_DIMENSIONS_CACHE.clear()
+    from ..services.manga_pages import _CACHE_LOCK, _MANGA_FILES_CACHE, _PAGE_DIMENSIONS_CACHE
+    with _CACHE_LOCK:
+        _MANGA_FILES_CACHE.clear()
+        _PAGE_DIMENSIONS_CACHE.clear()
     from ..creators import clear_creator_cache
     clear_creator_cache()
 

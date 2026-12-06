@@ -288,19 +288,35 @@ def execute_read_tool(db, principal, context, name, args):
             models.DuplicateCandidate.status == "pending"
         )
         total = rows.count()
-        items = []
-        for row in (
+        page_rows = (
             rows.order_by(models.DuplicateCandidate.id)
             .offset(query.offset)
             .limit(query.limit)
-        ):
+            .all()
+        )
+        all_media_ids = list(
+            {
+                mid
+                for r in page_rows
+                for mid in (r.existing_media_id, r.candidate_media_id)
+                if mid is not None
+            }
+        )
+        title_map = (
+            {
+                mid: (title or "")[:500]
+                for mid, title in db.query(models.Media.id, models.Media.title)
+                .filter(models.Media.id.in_(all_media_ids))
+                .all()
+            }
+            if all_media_ids
+            else {}
+        )
+        items = []
+        for row in page_rows:
             media_ids = [row.existing_media_id, row.candidate_media_id]
             titles = [
-                (
-                    (db.get(models.Media, i).title or "")[:500]
-                    if db.get(models.Media, i)
-                    else "已移除条目"
-                )
+                title_map[i] if i in title_map else "已移除条目"
                 for i in media_ids
             ]
             items.append(

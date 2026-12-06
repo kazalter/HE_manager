@@ -13,6 +13,7 @@ from .locks import (
     _lock,
     _release_lock_file,
     _release_scheduler_lock,
+    _get_source_token,
     _release_source,
     _scheduler_lock_path,
     _source_key,
@@ -30,14 +31,14 @@ _running = False
 _ticker_thread: Optional[threading.Thread] = None
 
 
-def _run_source_worker(source_type: str, source_id: int) -> None:
+def _run_source_worker(source_type: str, source_id: int, owner_token: object | None = None) -> None:
     try:
         if source_type == "wnacg":
             _run_wnacg(source_id)
         elif source_type == "x":
             _run_x(source_id)
     finally:
-        _release_source(source_type, source_id)
+        _release_source(source_type, source_id, owner_token=owner_token)
 
 
 def _tick() -> None:
@@ -61,9 +62,10 @@ def _tick() -> None:
                 continue
             if not _try_acquire_source("wnacg", source.id):
                 continue
+            token = _get_source_token("wnacg", source.id)
             threading.Thread(
                 target=_run_source_worker,
-                args=("wnacg", source.id),
+                args=("wnacg", source.id, token),
                 daemon=True,
                 name=f"auto-sync-wnacg-{source.id}",
             ).start()
@@ -79,9 +81,10 @@ def _tick() -> None:
                 continue
             if not _try_acquire_source("x", source.id):
                 continue
+            token = _get_source_token("x", source.id)
             threading.Thread(
                 target=_run_source_worker,
-                args=("x", source.id),
+                args=("x", source.id, token),
                 daemon=True,
                 name=f"auto-sync-x-{source.id}",
             ).start()
@@ -123,10 +126,16 @@ def init() -> None:
 
 
 def stop() -> None:
-    """Stop the scheduler."""
-    global _running
-    _running = False
-    _release_scheduler_lock()
+    """Stop the scheduler and wait briefly for its ticker thread."""
+    global _running, _ticker_thread
+    with _lock:
+        _running = False
+        thread = _ticker_thread
+        _ticker_thread = None
+    if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+        thread.join(timeout=3.0)
+    with _lock:
+        _release_scheduler_lock()
 
 
 def is_running() -> bool:
@@ -148,17 +157,18 @@ def trigger_now(source_type: str, source_id: int) -> bool:
     """Immediately trigger an auto-sync run for the given source."""
     if not _try_acquire_source(source_type, source_id):
         return False
+    token = _get_source_token(source_type, source_id)
     if source_type == "wnacg":
         threading.Thread(
             target=_run_source_worker,
-            args=("wnacg", source_id),
+            args=("wnacg", source_id, token),
             daemon=True,
             name=f"auto-sync-wnacg-{source_id}-manual",
         ).start()
     elif source_type == "x":
         threading.Thread(
             target=_run_source_worker,
-            args=("x", source_id),
+            args=("x", source_id, token),
             daemon=True,
             name=f"auto-sync-x-{source_id}-manual",
         ).start()

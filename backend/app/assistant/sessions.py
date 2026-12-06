@@ -205,6 +205,7 @@ async def create_session(db, user_id, title="新对话", *, client=None):
     store.require_admin(db, user_id)
     profile = config.get_profile(user_id)
     row = store.create_session(db, user_id, title)
+    _notify_background()
     try:
         upstream = await (client or get_client()).create_session(profile, UUID(row.id))
         if upstream != row.upstream_session_id:
@@ -262,6 +263,7 @@ async def submit_run(db, user_id, session_id, request, *, client=None):
     row = store.reserve_run(
         db, user_id, sid, request.client_request_id, digest, envelope
     )
+    _notify_background()
     if row.executor_exited_at is not None:
         return run_dto(row)
     envelope = schemas.SubmissionEnvelope.model_validate_json(
@@ -506,7 +508,18 @@ async def repair_session(db, user_id, session_id, *, client=None):
             row.updated_at = store.utcnow()
 
 
-async def background_tick(*, client=None):
+_BG_WAKE_EVENT: asyncio.Event | None = None
+_WD_WAKE_EVENT: asyncio.Event | None = None
+
+
+def _notify_background() -> None:
+    if _BG_WAKE_EVENT is not None:
+        _BG_WAKE_EVENT.set()
+    if _WD_WAKE_EVENT is not None:
+        _WD_WAKE_EVENT.set()
+
+
+def _query_background_work():
     with database.SessionLocal() as db:
         rows = [
             (r.user_id, r.id, r.status)
@@ -514,6 +527,25 @@ async def background_tick(*, client=None):
                 AssistantRun.executor_exited_at.is_(None)
             )
         ]
+        pending = [
+            (s.user_id, s.id)
+            for s in db.query(AssistantSession).filter(
+                AssistantSession.state == "deleting"
+            )
+        ]
+        creating = [
+            (r.user_id, r.id)
+            for r in db.query(AssistantSession).filter(
+                AssistantSession.state == "creating"
+            )
+        ]
+    return rows, pending, creating
+
+
+async def background_tick(*, client=None):
+    from starlette.concurrency import run_in_threadpool
+
+    rows, pending, creating = await run_in_threadpool(_query_background_work)
     for user_id, rid, status in rows:
         try:
             with database.SessionLocal() as db:
@@ -527,41 +559,43 @@ async def background_tick(*, client=None):
                 )
         except (UpstreamError, HTTPException, httpx.HTTPError, TimeoutError):
             pass
-    with database.SessionLocal() as db:
-        pending = [
-            (s.user_id, s.id)
-            for s in db.query(AssistantSession).filter(
-                AssistantSession.state == "deleting"
-            )
-        ]
     for user_id, sid in pending:
         try:
             with database.SessionLocal() as db:
                 await finish_delete(db, user_id, sid, client=client)
         except (UpstreamError, HTTPException, httpx.HTTPError, TimeoutError):
             pass
-    with database.SessionLocal() as db:
-        creating = [
-            (r.user_id, r.id)
-            for r in db.query(AssistantSession).filter(
-                AssistantSession.state == "creating"
-            )
-        ]
     for user_id, sid in creating:
         try:
             with database.SessionLocal() as db:
                 await repair_session(db, user_id, sid, client=client)
         except (UpstreamError, HTTPException, httpx.HTTPError, TimeoutError):
             pass
+    return bool(rows or pending or creating)
+
+
+async def _sleep_or_wake(ev: asyncio.Event | None, seconds: float) -> None:
+    if ev is None:
+        await asyncio.sleep(seconds)
+        return
+    try:
+        await asyncio.wait_for(ev.wait(), timeout=seconds)
+    except asyncio.TimeoutError:
+        pass
 
 
 async def _background_loop():
     while True:
+        if _BG_WAKE_EVENT is not None:
+            _BG_WAKE_EVENT.clear()
+        has_work = False
         try:
-            await background_tick()
+            has_work = bool(await background_tick())
         except Exception:
+            has_work = True
             logger.error("assistant recovery unavailable; admission fence retained")
-        await asyncio.sleep(1)
+        idle_sleep = 15.0 if config.enabled() else 60.0
+        await _sleep_or_wake(_BG_WAKE_EVENT, 1.0 if has_work else idle_sleep)
 
 
 async def _deadline_operation(user_id, rid):
@@ -569,8 +603,13 @@ async def _deadline_operation(user_id, rid):
         await reconcile_run(db, user_id, rid, force_stop=True, internal=True)
 
 
-async def _watchdog_tick():
+def _query_watchdog_state():
     with database.SessionLocal() as db:
+        active_count = db.query(AssistantRun.id).filter(
+            AssistantRun.executor_exited_at.is_(None)
+        ).count()
+        if not active_count:
+            return [], False
         expired = [
             (r.user_id, r.id)
             for r in db.query(AssistantRun).filter(
@@ -578,6 +617,13 @@ async def _watchdog_tick():
                 AssistantRun.deadline_at <= store.utcnow(),
             )
         ]
+        return expired, True
+
+
+async def _watchdog_tick():
+    from starlette.concurrency import run_in_threadpool
+
+    expired, has_active = await run_in_threadpool(_query_watchdog_state)
     for user_id, rid in expired:
         with database.SessionLocal() as db:
             trusted_stop(db, user_id, rid)
@@ -586,7 +632,7 @@ async def _watchdog_tick():
             if previous is not None:
                 try:
                     previous.result()
-                except (UpstreamError, HTTPException, httpx.HTTPError, TimeoutError):
+                except Exception:
                     pass
             _DEADLINE_TASKS[rid] = asyncio.create_task(
                 _deadline_operation(user_id, rid)
@@ -596,23 +642,31 @@ async def _watchdog_tick():
             task = _DEADLINE_TASKS.pop(rid)
             try:
                 task.result()
-            except (UpstreamError, HTTPException, httpx.HTTPError, TimeoutError):
+            except Exception:
                 pass
+    return has_active or bool(_DEADLINE_TASKS)
 
 
 async def _watchdog_loop():
     while True:
+        if _WD_WAKE_EVENT is not None:
+            _WD_WAKE_EVENT.clear()
+        has_active = False
         try:
-            await _watchdog_tick()
+            has_active = bool(await _watchdog_tick())
         except Exception:
+            has_active = True
             logger.error(
                 "assistant watchdog persistence unavailable; admission fence retained"
             )
-        await asyncio.sleep(0.25)
+        idle_sleep = 10.0 if config.enabled() else 60.0
+        await _sleep_or_wake(_WD_WAKE_EVENT, 0.25 if has_active else idle_sleep)
 
 
 def start_background():
-    global _CLIENT, _BACKGROUND, _WATCHDOG
+    global _CLIENT, _BACKGROUND, _WATCHDOG, _BG_WAKE_EVENT, _WD_WAKE_EVENT
+    if _BACKGROUND is not None and not _BACKGROUND.done():
+        return _BACKGROUND
     prepare_recovery()
     try:
         _CLIENT = get_client()
@@ -620,13 +674,15 @@ def start_background():
         logger.error(
             "assistant upstream configuration unavailable; HE startup continues"
         )
+    _BG_WAKE_EVENT = asyncio.Event()
+    _WD_WAKE_EVENT = asyncio.Event()
     _BACKGROUND = asyncio.create_task(_background_loop())
     _WATCHDOG = asyncio.create_task(_watchdog_loop())
     return _BACKGROUND
 
 
 async def stop_background():
-    global _CLIENT, _BACKGROUND, _WATCHDOG
+    global _CLIENT, _BACKGROUND, _WATCHDOG, _BG_WAKE_EVENT, _WD_WAKE_EVENT
     tasks = [
         t for t in (_BACKGROUND, _WATCHDOG, *_DEADLINE_TASKS.values()) if t is not None
     ]
@@ -639,6 +695,8 @@ async def stop_background():
     _CLIENT = None
     _BACKGROUND = None
     _WATCHDOG = None
+    _BG_WAKE_EVENT = None
+    _WD_WAKE_EVENT = None
 
 
 def event(row, kind, data, event_id="he-state"):

@@ -117,11 +117,12 @@ def upload_x_archive(
     try:
         likes = x_archive.parse_likes_from_zip(saved_path)
     except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"解析归档失败：{exc}")
+    finally:
         try:
             os.remove(saved_path)
         except OSError:
             pass
-        raise HTTPException(status_code=400, detail=f"解析归档失败：{exc}")
 
     new_count = 0
     existing_count = 0

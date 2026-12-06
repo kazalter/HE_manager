@@ -1,6 +1,7 @@
+import threading
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
 from .. import auth, models, schemas
@@ -8,6 +9,8 @@ from ..database import get_db
 from ..services import login_throttle
 
 router = APIRouter()
+_BOOTSTRAP_LOCK = threading.Lock()
+_DUMMY_PASSWORD_HASH = auth.hash_password("he-manager-dummy-timing-equalizer")
 
 
 @router.get("/auth/status", response_model=schemas.AuthStatus)
@@ -17,53 +20,60 @@ def auth_status(db: Session = Depends(get_db)):
 
 @router.post("/auth/bootstrap", response_model=schemas.AuthToken)
 def bootstrap_first_user(payload: schemas.UserCreate, db: Session = Depends(get_db)):
-    if db.query(models.User).first():
-        raise HTTPException(status_code=409, detail="Users already exist")
+    with _BOOTSTRAP_LOCK:
+        if db.query(models.User).first():
+            raise HTTPException(status_code=409, detail="Users already exist")
 
-    user = models.User(
-        username=payload.username.strip(),
-        password_hash=auth.hash_password(payload.password),
-        is_admin=True,
-        is_active=True,
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-    token = auth.create_access_token(db, user)
-    return {"access_token": token, "user": user}
+        user = models.User(
+            username=payload.username.strip(),
+            password_hash=auth.hash_password(payload.password),
+            is_admin=True,
+            is_active=True,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        token = auth.create_access_token(db, user)
+        return {"access_token": token, "user": user}
 
 
 @router.post("/auth/login", response_model=schemas.AuthToken)
 def login(payload: schemas.UserLogin, request: Request, db: Session = Depends(get_db)):
     failure_key = login_throttle._login_failure_key(request, payload.username)
     user_key = f"user:{payload.username.strip().lower()}"
+    ip_key = login_throttle._ip_failure_key(request)
     if (
         len(login_throttle._pruned_login_failures(failure_key)) >= login_throttle.LOGIN_MAX_FAILURES
-        or len(login_throttle._pruned_login_failures(user_key))
-        >= login_throttle.LOGIN_MAX_FAILURES_PER_USER
+        or len(login_throttle._pruned_login_failures(user_key)) >= login_throttle.LOGIN_MAX_FAILURES_PER_USER
+        or len(login_throttle._pruned_login_failures(ip_key)) >= login_throttle.LOGIN_MAX_FAILURES_PER_IP
     ):
         raise HTTPException(status_code=429, detail="登录失败次数过多，请稍后再试")
 
     user = db.query(models.User).filter(models.User.username == payload.username.strip()).first()
-    if not user or not user.is_active or not auth.verify_password(payload.password, user.password_hash):
+    password_ok = auth.verify_password(
+        payload.password,
+        user.password_hash if user else _DUMMY_PASSWORD_HASH,
+    )
+    if not user or not user.is_active or not password_ok:
         login_throttle._record_login_failure(failure_key)
         login_throttle._record_login_failure(user_key)
+        login_throttle._record_login_failure(ip_key)
         raise HTTPException(status_code=401, detail="用户名或密码错误")
 
-    login_throttle.LOGIN_FAILURES.pop(failure_key, None)
-    login_throttle.LOGIN_FAILURES.pop(user_key, None)
+    login_throttle.clear_login_failures(failure_key, user_key)
     token = auth.create_access_token(db, user)
     return {"access_token": token, "user": user}
 
 
 @router.post("/auth/logout")
-def logout(request: Request, db: Session = Depends(get_db)):
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     raw_token = auth.extract_token(
         authorization=request.headers.get("authorization"),
-        query_token=request.query_params.get("token"),
-    )
+        query_token=None,
+    ) or request.cookies.get("he_l2d_token")
     if raw_token:
         auth.revoke_access_token(db, raw_token)
+    response.delete_cookie("he_l2d_token", path="/l2d/models/")
     return {"message": "Logged out"}
 
 
@@ -117,8 +127,10 @@ def update_user(
             raise HTTPException(status_code=409, detail="用户名已存在")
         user.username = username
 
+    password_changed = False
     if payload.password is not None:
         user.password_hash = auth.hash_password(payload.password)
+        password_changed = True
 
     if payload.is_admin is not None:
         if current_user.id == user_id and payload.is_admin is False:
@@ -131,7 +143,10 @@ def update_user(
         user.is_active = payload.is_active
 
     db.commit()
-    auth.invalidate_user_auth_cache(user_id)
+    if password_changed:
+        auth.revoke_user_tokens(db, user_id)
+    else:
+        auth.invalidate_user_auth_cache(user_id)
     db.refresh(user)
     return user
 

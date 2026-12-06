@@ -56,11 +56,10 @@ def get_work_cover_path(work_root: str) -> Optional[str]:
 def make_work_thumbnail(cover_path: str, thumb_path: str) -> bool:
     """Copy/resize an existing cover file into the thumbnail cache."""
     try:
-        img = Image.open(cover_path)
-        if img.mode in ("RGBA", "P"):
-            img = img.convert("RGB")
-        img.thumbnail((400, 600))
-        img.save(thumb_path, "JPEG")
+        with Image.open(cover_path) as raw_img:
+            img = raw_img.convert("RGB") if raw_img.mode in ("RGBA", "P") else raw_img
+            img.thumbnail((400, 600))
+            img.save(thumb_path, "JPEG")
         return True
     except Exception as exc:  # noqa: BLE001
         logger.error("Error generating work thumbnail: %s", exc)

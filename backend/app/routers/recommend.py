@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from .. import ai_config, manga_metadata, manga_profiles, models, recommendations, schemas
+from .. import ai_config, auth, manga_metadata, manga_profiles, models, recommendations, schemas
 from ..database import get_db
 from ..services import job_lifecycle
 from ..services.media_access import get_media_or_404
@@ -30,13 +30,19 @@ def ai_recommendation_status():
 
 
 @router.put("/ai/recommendations/config", response_model=schemas.AiRecommendationStatus)
-def update_ai_recommendation_config(payload: schemas.DeepSeekConfigUpdate):
-    config = ai_config.update_deepseek_config(
-        api_key=payload.api_key,
-        model=payload.model,
-        base_url=payload.base_url,
-        clear_api_key=payload.clear_api_key,
-    )
+def update_ai_recommendation_config(
+    payload: schemas.DeepSeekConfigUpdate,
+    _: models.User = Depends(auth.require_admin),
+):
+    try:
+        config = ai_config.update_deepseek_config(
+            api_key=payload.api_key,
+            model=payload.model,
+            base_url=payload.base_url,
+            clear_api_key=payload.clear_api_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
         "deepseek_configured": bool(config["api_key"]),
         "model": config["model"],
@@ -55,6 +61,7 @@ def manga_profile_stats(db: Session = Depends(get_db)):
 def analyze_manga_profiles(
     payload: schemas.MangaProfileAnalyzeRequest,
     background_tasks: BackgroundTasks,
+    _: models.User = Depends(auth.require_admin),
     db: Session = Depends(get_db),
 ):
     if payload.media_id:
@@ -111,6 +118,7 @@ def manga_metadata_stats(db: Session = Depends(get_db)):
 def analyze_manga_metadata(
     payload: schemas.MangaMetadataAnalyzeRequest,
     background_tasks: BackgroundTasks,
+    _: models.User = Depends(auth.require_admin),
     db: Session = Depends(get_db),
 ):
     if payload.media_id:

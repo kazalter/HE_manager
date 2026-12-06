@@ -425,9 +425,9 @@ def start_job(
     cookie: Optional[str] = None,
 ) -> ImportJob:
     with JOB_LOCK:
-        existing = JOBS.get(job_id)
-        if existing and existing.status in {"queued", "preparing", "running", "paused"}:
-            return existing
+        for existing in JOBS.values():
+            if existing.source_id == source_id and existing.status in {"queued", "preparing", "running", "paused"}:
+                return existing
         job_lifecycle.admit_new_job("x_import", JOBS)
         job = ImportJob(
             job_id=job_id,
@@ -449,10 +449,15 @@ def get_job(job_id: str) -> Optional[ImportJob]:
 
 
 def latest_job_for_source(source_id: int) -> Optional[ImportJob]:
-    candidates = [job for job in JOBS.values() if job.source_id == source_id]
+    with JOB_LOCK:
+        candidates = [job for job in JOBS.values() if job.source_id == source_id]
     if not candidates:
         return None
-    return max(candidates, key=lambda j: j.started_at or "")
+    active_statuses = {"queued", "preparing", "running", "paused"}
+    return max(
+        candidates,
+        key=lambda j: (1 if j.status in active_statuses else 0, j.started_at or "", j.finished_at or ""),
+    )
 
 
 def request_pause(job_id: str) -> Optional[ImportJob]:

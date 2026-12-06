@@ -270,10 +270,14 @@ def get_sync(job_id: str) -> Optional[SyncJob]:
 
 
 def latest_sync_for_source(source_id: int) -> Optional[SyncJob]:
-    candidates = [j for j in SYNC_JOBS.values() if j.source_id == source_id]
+    with SYNC_JOB_LOCK:
+        candidates = [j for j in SYNC_JOBS.values() if j.source_id == source_id]
     if not candidates:
         return None
-    return max(candidates, key=lambda j: j.started_at or "")
+    return max(
+        candidates,
+        key=lambda j: (1 if j.status in ("queued", "running") else 0, j.started_at or "", j.finished_at or ""),
+    )
 
 
 def request_cancel(job_id: str) -> Optional[SyncJob]:

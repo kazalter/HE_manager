@@ -20,6 +20,7 @@ _XPOST_SEARCH_ATTRS = ("author_screen_name", "author_name", "full_text")
 
 _HOOKS_INSTALLED = False
 _FTS_ENGINES: WeakSet = WeakSet()
+_FTS_READY_ENGINES: WeakSet = WeakSet()
 
 
 def _has_fts_table(bind) -> bool:
@@ -225,7 +226,7 @@ def _session_has_fts_table(session: Session) -> bool:
 
 
 def sync_media_fts(db: Session, media_ids: Iterable[int]) -> None:
-    """Update or remove FTS5 entries for the given media IDs."""
+    """Update or remove FTS5 entries keyed by native FTS5 rowid == media.id."""
     ids = sorted({int(mid) for mid in media_ids if mid is not None})
     if not ids or not _session_has_fts_table(db):
         return
@@ -234,25 +235,35 @@ def sync_media_fts(db: Session, media_ids: Iterable[int]) -> None:
         chunk = ids[start : start + 200]
         docs = _documents_for_media_ids(db, chunk)
         for mid in chunk:
-            db.execute(text("DELETE FROM media_fts WHERE media_id = :mid"), {"mid": mid})
+            db.execute(text("DELETE FROM media_fts WHERE rowid = :mid"), {"mid": mid})
             content = docs.get(mid)
             if content is not None:
                 db.execute(
-                    text("INSERT INTO media_fts(media_id, content) VALUES (:mid, :content)"),
+                    text("INSERT INTO media_fts(rowid, media_id, content) VALUES (:mid, :mid, :content)"),
                     {"mid": mid, "content": content},
                 )
+    bind = db.get_bind()
+    if bind is not None:
+        _FTS_READY_ENGINES.add(bind)
 
 
 def rebuild_media_fts(db: Session, *, force: bool = False) -> int:
-    """Ensure media_fts exists and matches all rows in media."""
+    """Ensure media_fts exists, uses rowid == media_id, and matches all rows in media."""
     bind = db.get_bind()
     ensure_fts_table(bind)
     if not force:
         media_count = db.execute(text("SELECT COUNT(*) FROM media")).scalar() or 0
         fts_count = db.execute(text("SELECT COUNT(*) FROM media_fts")).scalar() or 0
-        if media_count == fts_count:
+        misaligned = db.execute(
+            text("SELECT 1 FROM media_fts WHERE rowid != media_id LIMIT 1")
+        ).first()
+        if media_count == fts_count and misaligned is None:
+            if bind is not None and (fts_count > 0 or media_count == 0):
+                _FTS_READY_ENGINES.add(bind)
             return 0
 
+    if bind is not None:
+        _FTS_READY_ENGINES.discard(bind)
     db.execute(text("DELETE FROM media_fts"))
     all_ids = [row[0] for row in db.query(models.Media.id).order_by(models.Media.id.asc()).all()]
     for start in range(0, len(all_ids), 200):
@@ -262,10 +273,12 @@ def rebuild_media_fts(db: Session, *, force: bool = False) -> int:
             content = docs.get(mid)
             if content is not None:
                 db.execute(
-                    text("INSERT INTO media_fts(media_id, content) VALUES (:mid, :content)"),
+                    text("INSERT INTO media_fts(rowid, media_id, content) VALUES (:mid, :mid, :content)"),
                     {"mid": mid, "content": content},
                 )
     db.commit()
+    if bind is not None:
+        _FTS_READY_ENGINES.add(bind)
     return len(all_ids)
 
 
@@ -283,12 +296,20 @@ def rebuild_media_fts_background(session_factory) -> None:
 
 
 def fts_is_ready(db: Session) -> bool:
-    """True when media_fts exists and appears populated."""
+    """True when media_fts exists and appears populated (cached per engine)."""
     if not _session_has_fts_table(db):
         return False
+    bind = db.get_bind()
+    if bind is not None and bind in _FTS_READY_ENGINES:
+        return True
     try:
         has_fts_rows = db.execute(text("SELECT 1 FROM media_fts LIMIT 1")).first() is not None
         if has_fts_rows:
+            misaligned = db.execute(text("SELECT 1 FROM media_fts WHERE rowid != media_id LIMIT 1")).first()
+            if misaligned is not None:
+                return False
+            if bind is not None:
+                _FTS_READY_ENGINES.add(bind)
             return True
         has_media_rows = db.execute(text("SELECT 1 FROM media LIMIT 1")).first() is not None
         return not has_media_rows
@@ -372,11 +393,12 @@ def install_fts_session_hooks() -> None:
                     dirty_ids.add(mid)
 
         # Collection appends/removals (e.g. media.tags.append(existing_tag)) can
-        # mark `media` as having attribute history without putting it in dirty if
-        # only the association table changed; check dirty collections via identity_map.
-        for obj in list(session.identity_map.values()):
-            if isinstance(obj, models.Media) and _has_attr_changes(obj, ("tags",)):
-                mark_media(obj)
+        # mark `media` as having attribute history without putting it in dirty.
+        # Only inspect Media entries in identity_map when the session is non-empty.
+        if session.identity_map:
+            for (cls, _pk, _tok), obj in list(session.identity_map._dict.items()):
+                if cls is models.Media and _has_attr_changes(obj, ("tags",)):
+                    mark_media(obj)
 
     @event.listens_for(Session, "after_flush_postexec")
     def _flush_fts_dirty_ids(session: Session, _flush_context) -> None:

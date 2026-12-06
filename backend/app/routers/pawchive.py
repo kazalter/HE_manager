@@ -233,7 +233,7 @@ async def _in_media_threads(iterator):
     finally:
         close = getattr(iterator, "close", None)
         if close is not None:
-            close()
+            await anyio.to_thread.run_sync(close, limiter=_MEDIA_THREADS)
 
 
 # Pawchive file paths are content hashes, so an image URL never changes content.

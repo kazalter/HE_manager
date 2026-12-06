@@ -582,9 +582,15 @@ def fetch_likes_page(
     return tweets, next_cursor
 
 
+_MAX_X_MEDIA_BYTES = 512 * 1024 * 1024  # 512 MiB cap
+
+
 def download_media(url: str, *, timeout: int = 60, retries: int = 2) -> Tuple[bytes, str]:
     """Returns (content_bytes, content_type). Retries transient failures with linear backoff."""
     from app.external_config import get_external_favorites_proxy
+    from app.services.url_guard import validate_http_scheme
+
+    url = validate_http_scheme(url, label="X media URL")
     proxy = get_external_favorites_proxy()
     last_error: Optional[Exception] = None
     for attempt in range(retries + 1):
@@ -602,9 +608,16 @@ def download_media(url: str, *, timeout: int = 60, retries: int = 2) -> Tuple[by
             response_ctx = opener.open(request, timeout=timeout)
 
             with response_ctx as response:
-                content = response.read()
+                chunks = bytearray()
+                while True:
+                    part = response.read(256 * 1024)
+                    if not part:
+                        break
+                    chunks.extend(part)
+                    if len(chunks) > _MAX_X_MEDIA_BYTES:
+                        raise TweetUnavailable(f"Media exceeds size cap: {url}")
                 content_type = response.headers.get("Content-Type", "application/octet-stream")
-                return content, content_type
+                return bytes(chunks), content_type
         except HTTPError as exc:
             if exc.code in (404, 403, 410):
                 raise TweetUnavailable(f"Media unavailable (HTTP {exc.code}): {url}") from exc
