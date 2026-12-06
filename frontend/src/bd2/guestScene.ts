@@ -88,8 +88,9 @@ interface Gesture {
   destination: number
   overlappingDestinations?: Set<number>
   loopStarted: boolean
-  dragPosition?: Point
+  dragWorldPosition?: Point
   dragOffset?: Point
+  dragBounds?: { zone: Point[]; destinations: (Point[] | null)[] }
 }
 
 const moveThreshold = 7
@@ -146,6 +147,10 @@ function inside(polygon: Coordinates[], pt: Point) {
 function center(point: Region): Point {
   const sum = point.corners.reduce((pos, [x, y]) => ({ x: pos.x + x, y: pos.y + y }), { x: 0, y: 0 })
   return { x: sum.x / point.corners.length, y: sum.y / point.corners.length }
+}
+
+function worldCorners(region: Region, bone: Bone) {
+  return region.corners.map(([x, y]) => bone.localToWorld({ x, y }))
 }
 
 function polygonsOverlap(first: Point[], second: Point[]) {
@@ -237,7 +242,7 @@ export function guestInteractions(
     sound?.endLoop()
     const state = player()?.animationState
     if (state?.getCurrent(2)) state.addEmptyAnimation(2, 0.06, 0)
-    if (current?.dragPosition) clearDragPose()
+    if (current?.dragWorldPosition) clearDragPose()
   }
 
   function clear() {
@@ -364,8 +369,20 @@ export function guestInteractions(
     const current: Gesture = { point: nearest, id: pointer, start: position, began: now(), tolerance, moved: false, complete: false, destination: -1, loopStarted: false }
     gesture = current
     if (nearest.drag) {
-      const root = targetBone(nearest)?.localToWorld({ x: 0, y: 0 })
+      const bone = targetBone(nearest)
+      const root = bone?.localToWorld({ x: 0, y: 0 })
       if (root) gesture.dragOffset = { x: root.x - world.x, y: root.y - world.y }
+      const zone = nearest.zone
+      const parent = bone?.parent
+      if (parent && zone?.corners.length === 4 && targetBone(zone) === parent && nearest.destinations) {
+        // A drag animation can move the shared parent of the handle, zone and
+        // target. Judge that surface from where it was when picked up.
+        current.dragBounds = {
+          zone: worldCorners(zone, parent),
+          destinations: nearest.destinations.map(region =>
+            region?.bone === zone.bone && hasRegion(region.corners) ? worldCorners(region, parent) : null),
+        }
+      }
     } else if (nearest.hold?.mode) {
       play(nearest.animations?.[0])
       sound?.point(nearest, 'click', 0)
@@ -397,24 +414,25 @@ export function guestInteractions(
     const world = active.world(position.x, position.y)
     world.x += current.dragOffset?.x ?? 0
     world.y += current.dragOffset?.y ?? 0
-    current.dragPosition = bone.parent.worldToLocal(constrain(current.point, bone, world))
+    current.dragWorldPosition = constrain(current, bone, world)
     applyDrag()
     updateDestination(current)
   }
 
-  function constrain(point: GuestPoint, bone: Bone, world: Point): Point {
+  function constrain(current: Gesture, bone: Bone, world: Point): Point {
+    const { point, dragBounds } = current
     const zone = point.zone
     const zoneBone = zone && targetBone(zone)
     if (zone && zoneBone && zone.corners.length === 4) {
-      const local = zoneBone.worldToLocal({ ...world })
-      const [a, c, , b] = zone.corners
+      const [a, c, , b] = dragBounds?.zone ?? worldCorners(zone, zoneBone)
       if (a && b && c) {
-        const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - a[0], vy = c[1] - a[1]
+        const ux = b.x - a.x, uy = b.y - a.y, vx = c.x - a.x, vy = c.y - a.y
         const det = ux * vy - uy * vx
         if (Math.abs(det) > 0.000001) {
-          const u = Math.max(0, Math.min(1, ((local.x - a[0]) * vy - (local.y - a[1]) * vx) / det))
-          const v = Math.max(0, Math.min(1, ((local.y - a[1]) * ux - (local.x - a[0]) * uy) / det))
-          return zoneBone.localToWorld({ x: a[0] + u * ux + v * vx, y: a[1] + u * uy + v * vy })
+          const dx = world.x - a.x, dy = world.y - a.y
+          const u = Math.max(0, Math.min(1, (dx * vy - dy * vx) / det))
+          const v = Math.max(0, Math.min(1, (dy * ux - dx * uy) / det))
+          return { x: a.x + u * ux + v * vx, y: a.y + u * uy + v * vy }
         }
       }
     }
@@ -429,20 +447,20 @@ export function guestInteractions(
   function destination(current: Gesture) {
     const bone = targetBone(current.point)
     const regions = current.point.destinations
-    if (!bone || !current.dragPosition || !regions?.length) return { index: -1, entered: false }
+    if (!bone || !current.dragWorldPosition || !regions?.length) return { index: -1, entered: false }
     const collider = current.point.collider
     const source = hasRegion(collider) ? collider! : current.point.corners
     const actual = source.map(([x, y]) => bone.localToWorld({ x, y }))
-    const overlaps = (region: Region | null | undefined) => {
+    const overlaps = (region: Region | null | undefined, index: number) => {
       const target = region && targetBone(region)
       return Boolean(region && target && hasRegion(region.corners)
-        && polygonsOverlap(actual, region.corners.map(([x, y]) => target.localToWorld({ x, y }))))
+        && polygonsOverlap(actual, current.dragBounds?.destinations[index] ?? worldCorners(region, target)))
     }
     if (current.point.destinationPriority === 'newest') {
       const order = current.overlappingDestinations ??= new Set()
       let entered = false
       regions.forEach((region, index) => {
-        if (!overlaps(region)) {
+        if (!overlaps(region, index)) {
           order.delete(index)
         } else if (!order.has(index)) {
           order.add(index)
@@ -451,7 +469,7 @@ export function guestInteractions(
       })
       return { index: [...order].at(-1) ?? -1, entered }
     }
-    const index = overlaps(regions[current.destination]) ? current.destination : regions.findIndex(overlaps)
+    const index = overlaps(regions[current.destination], current.destination) ? current.destination : regions.findIndex(overlaps)
     return { index, entered: index >= 0 && index !== current.destination }
   }
 
@@ -462,11 +480,16 @@ export function guestInteractions(
       const bone = active.player.skeleton.findBone(name)
       if (bone) Object.assign(bone, position)
     }
-    if (gesture?.dragPosition) {
-      const bone = targetBone(gesture.point)
-      if (bone) Object.assign(bone, gesture.dragPosition)
-    }
-    if (retainedPositions.size || gesture?.dragPosition) active.updateWorld()
+    if (retainedPositions.size) active.updateWorld()
+    if (!gesture?.dragWorldPosition) return
+    const bone = targetBone(gesture.point)
+    if (!bone?.parent) return
+    // The animation can move the parent even when the pointer is still.
+    const local = bone.parent.worldToLocal({ ...gesture.dragWorldPosition })
+    if (!Number.isFinite(local.x) || !Number.isFinite(local.y)) return
+    Object.assign(bone, local)
+    active.updateWorld()
+    return local
   }
 
   function updateDestination(current: Gesture) {
@@ -495,14 +518,14 @@ export function guestInteractions(
     if (!current || current.id !== pointer) return
     const point = current.point
     if (!current.complete) {
-      if (point.drag && current.moved && current.dragPosition) {
-        applyDrag()
+      if (point.drag && current.moved && current.dragWorldPosition) {
+        const local = applyDrag()
         updateDestination(current)
         if (current.complete) {
           if (gesture === current) cancel()
           return
         }
-        if (point.resetOnRelease === false) retainedPositions.set(point.bone, current.dragPosition)
+        if (point.resetOnRelease === false && local) retainedPositions.set(point.bone, local)
         if (point.hold?.mode && (current.destination >= 0 || !point.destinations?.length)) {
           finishHold(current, now() - current.began >= point.hold.time)
         } else if (current.destination >= 0 || !point.destinations?.length) {
@@ -540,7 +563,7 @@ export function guestInteractions(
     const current = gesture
     if (!current || current.complete) return
     if (current.point.drag) {
-      if (!current.dragPosition) return
+      if (!current.dragWorldPosition) return
       updateDestination(current)
       if (current.complete || (current.point.destinations?.length && current.destination < 0)) return
     } else if (current.moved) {
@@ -575,7 +598,7 @@ export function guestInteractions(
         || pos.x > origin.width || pos.y > origin.height) return []
       const current = gesture?.point === point ? gesture : undefined
       const holding = point.drag
-        ? current?.dragPosition && (!point.destinations?.length || current.destination >= 0)
+        ? current?.dragWorldPosition && (!point.destinations?.length || current.destination >= 0)
         : !current?.moved
       const progress = current && point.hold?.mode && holding
         ? (current.complete ? 1 : Math.min(1, (now() - current.began) / Math.max(point.hold.time, 0.01)))

@@ -16,9 +16,14 @@ function harness() {
     active: true, localToWorld: (point: { x: number; y: number }) => point,
     worldToLocal: (point: { x: number; y: number }) => point,
   }
+  const parent = {
+    ...fixed, x: 0, y: 0,
+    localToWorld: (point: { x: number; y: number }) => ({ x: point.x + parent.x, y: point.y + parent.y }),
+    worldToLocal: (point: { x: number; y: number }) => ({ x: point.x - parent.x, y: point.y - parent.y }),
+  }
   const bone = {
-    ...fixed, parent: fixed, data: { x: 0, y: 0 }, x: 0, y: 0,
-    localToWorld: (point: { x: number; y: number }) => ({ x: point.x + bone.x, y: point.y + bone.y }),
+    ...fixed, parent, data: { x: 0, y: 0 }, x: 0, y: 0,
+    localToWorld: (point: { x: number; y: number }) => parent.localToWorld({ x: point.x + bone.x, y: point.y + bone.y }),
   }
   const animations = ['idle1', 'idle2', 'tap', 'held', 'missed', 'drag', 'released', 'next', 'A_cut', 'B_cut']
     .map(name => ({ name, duration: 1 }))
@@ -39,7 +44,7 @@ function harness() {
       animationState: state,
       skeleton: {
         data: { animations, findAnimation: (name: string) => animations.find(animation => animation.name === name) },
-        findBone: (key: string) => key === 'moveable' ? bone : fixed,
+        findBone: (key: string) => key === 'moveable' ? bone : key === 'parent' ? parent : fixed,
         setToSetupPose: () => { bone.x = 0; bone.y = 0 },
         setSlotsToSetupPose: vi.fn(),
         setSkin: vi.fn(),
@@ -48,7 +53,7 @@ function harness() {
     world: (x: number, y: number) => ({ x, y }),
     updateWorld: vi.fn(),
   } as unknown as Stage
-  return { stage, state }
+  return { stage, state, bone, parent }
 }
 
 const box: [number, number][] = [[0, 0], [0, 8], [8, 8], [8, 0]]
@@ -135,6 +140,34 @@ describe('BD2 guest pointer lifecycle', () => {
     expect(change).toHaveBeenCalledExactlyOnceWith(scene.groups[1], 'next')
     session.release(2)
     expect(change).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['fixed', 'parent'])('keeps the dragged bone in the %s target when its parent animates under a stationary pointer', targetBone => {
+    const { stage, bone, parent } = harness()
+    const drag = { ...scene.points[2]!, nextGroup: 0, motions: [],
+      zone: { bone: targetBone, corners: [[0, -40], [0, 40], [200, 40], [200, -40]] as [number, number][] },
+      destinations: scene.points[2]!.destinations!.map(region => region && { ...region, bone: targetBone }),
+      hold: { mode: 2, time: 0.5, success: ['held'], fail: ['missed'] } }
+    const sound = { point: vi.fn(), endLoop: vi.fn(), gauge: vi.fn() }
+    let time = 0
+    const session = guestInteractions({ ...scene, points: [drag] }, () => stage, vi.fn(), sound, () => time)
+    session.setGroup(scene.groups[0]!, true)
+    session.begin(1, { x: 4, y: 4 }, 'drag')
+    session.move(1, { x: 104, y: 4 })
+
+    for (const [elapsed, x, y] of [[0.3, -70, 60], [0.8, 30, -15]] as const) {
+      time = elapsed
+      parent.x = x
+      parent.y = y
+      session.tick(0.016)
+      expect(bone.localToWorld({ x: 0, y: 0 })).toEqual({ x: 100, y: 0 })
+    }
+
+    expect(sound.point).not.toHaveBeenCalledWith(drag, 'success', 0)
+    session.move(1, { x: 104, y: 4 })
+    session.release(1)
+    expect(sound.point).toHaveBeenCalledWith(drag, 'success', 0)
+    expect(bone.localToWorld({ x: 0, y: 0 })).toEqual({ x: 30, y: -15 })
   })
 
   it('restarts a destination hold after leaving and resolves success only on release', () => {
