@@ -297,6 +297,19 @@ describe('BD2 guest pointer lifecycle', () => {
       schemaVersion: 1, sceneId: 'scene', scene: { ...scene, groups: [scene.groups[0], { ...scene.groups[1], skeleton: 'second' }] },
     }, 'scene', ['pose'])).toThrow('姿势素材')
   })
+
+  it('loads the verified input options on the matching published point without overriding local configuration', () => {
+    const tap = { ...scene.points[0]!, key: '-3211027075416700391' }
+    const drag = { ...scene.points[2]!, key: '-3086921495439732494' }
+    const read = (sceneId: string, points: GuestScene['points']) =>
+      readGuestScene({ schemaVersion: 1, sceneId, scene: { ...scene, points } }, sceneId, ['pose']).points
+
+    expect(read('illust_dating23', [tap, drag])).toEqual([{ ...tap, tapTrigger: 'press' }, drag])
+    expect(read('illust_dating21', [tap, drag])).toEqual([tap, { ...drag, destinationPriority: 'newest' }])
+    expect(read('local-scene', [tap, drag])).toEqual([tap, drag])
+    const explicitTap = { ...tap, tapTrigger: 'release' as const }
+    expect(read('illust_dating23', [explicitTap])).toEqual([explicitTap])
+  })
 })
 
 describe('BD2 skill cut sequencing', () => {

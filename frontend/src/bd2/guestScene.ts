@@ -96,6 +96,14 @@ const hasRegion = (corners: Coordinates[] | undefined) =>
   Array.isArray(corners) && corners.length >= 3 && corners.every(pair =>
     Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite))
 
+const publishedInputDefaults: Partial<Record<string, {
+  pointKey: string
+  options: Pick<GuestPoint, 'tapTrigger' | 'destinationPriority'>
+}>> = {
+  illust_dating21: { pointKey: '-3086921495439732494', options: { destinationPriority: 'newest' } },
+  illust_dating23: { pointKey: '-3211027075416700391', options: { tapTrigger: 'press' } },
+}
+
 export function readGuestScene(value: unknown, expectedId: string, poseIds: string[]): GuestScene {
   const document = value as { schemaVersion?: number; sceneId?: string; scene?: GuestScene } | null
   const scene = document?.scene
@@ -107,10 +115,12 @@ export function readGuestScene(value: unknown, expectedId: string, poseIds: stri
     )) {
     throw new Error('场景配置与已安装的姿势素材不匹配')
   }
+  const points = scene.points.filter(point => point && typeof point.key === 'string'
+    && typeof point.bone === 'string' && hasRegion(point.corners))
+  const input = publishedInputDefaults[expectedId]
   return {
     ...scene,
-    points: scene.points.filter(point => point && typeof point.key === 'string'
-      && typeof point.bone === 'string' && hasRegion(point.corners)),
+    points: input ? points.map(point => point.key === input.pointKey ? { ...input.options, ...point } : point) : points,
   }
 }
 
