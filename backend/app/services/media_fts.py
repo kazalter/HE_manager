@@ -392,14 +392,6 @@ def install_fts_session_hooks() -> None:
                 for (mid,) in linked:
                     dirty_ids.add(mid)
 
-        # Collection appends/removals (e.g. media.tags.append(existing_tag)) can
-        # mark `media` as having attribute history without putting it in dirty.
-        # Only inspect Media entries in identity_map when the session is non-empty.
-        if session.identity_map:
-            for (cls, _pk, _tok), obj in list(session.identity_map._dict.items()):
-                if cls is models.Media and _has_attr_changes(obj, ("tags",)):
-                    mark_media(obj)
-
     @event.listens_for(Session, "after_flush_postexec")
     def _flush_fts_dirty_ids(session: Session, _flush_context) -> None:
         if session.info.get("_fts_syncing"):

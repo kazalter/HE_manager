@@ -57,6 +57,19 @@ class SearchAndTagFiltersTest(unittest.TestCase):
         self.db.refresh(media)
         return media
 
+    def test_existing_tag_link_updates_search_index(self):
+        media = self._add_media("Tagged later")
+        tag = models.Tag(name="BackfillMarker", namespace="general")
+        self.db.add(tag)
+        self.db.commit()
+        media.tags.append(tag)
+        self.db.commit()
+        matches = media_routes.list_media(Response(), search="BackfillMarker", db=self.db)
+        self.assertEqual([item.id for item in matches], [media.id])
+        media.tags.remove(tag)
+        self.db.commit()
+        self.assertEqual(media_routes.list_media(Response(), search="BackfillMarker", db=self.db), [])
+
     def test_multi_tag_and_or_exclude_and_namespace_filters(self):
         m1 = self._add_media("Book One", tags=[("純愛", "general"), ("巨乳", "general"), ("Alice", "artist")])
         m2 = self._add_media("Book Two", tags=[("纯爱", "general"), ("NTR", "general"), ("Bob", "artist")])
