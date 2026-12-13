@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vCoverPreview } from '../directives/coverPreview'
 import { computed, ref, watch } from 'vue'
 import { Book, Check, Film, Headphones, Image as ImageIcon, Star } from 'lucide-vue-next'
 import { thumbnailUrl } from '../config'
@@ -145,6 +146,7 @@ const frameStyle = computed(() => {
         class="he-media-card__backdrop absolute inset-0 h-full w-full object-cover"
       />
       <img
+        v-cover-preview="media"
         :src="coverSrc"
         :alt="media.title"
         :loading="imageLoading"

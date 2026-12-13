@@ -40,7 +40,7 @@ beforeEach(() => {
     if (url.includes('/messages')) return Response.json(page([reply('保留这条回复')]))
     if (url.endsWith('/runs/' + runId)) return Response.json({
       id: runId, session_id: current, final_message_id: 'reply', status: 'completed',
-      usage: { input_tokens: 15, output_tokens: 4, total_tokens: 19 }, output: '保留这条回复',
+      usage: { input_tokens: 15, output_tokens: 4, total_tokens: 19, cache_read_tokens: 6 }, output: '保留这条回复',
     })
     return Response.json(page([]))
   }))
@@ -83,6 +83,7 @@ describe('assistant reader', () => {
       await flushPromises()
       if (mode === 'sidebar') await wrapper.get('.history-toggle').trigger('click')
       expect(wrapper.get('[aria-label="本轮用量"]').text()).toContain('输入 15 · 输出 4 · 合计 19')
+      expect(wrapper.get('details[aria-label="本轮用量"]').text()).toContain('缓存命中 6 · 未命中 9')
       const remove = wrapper.get('nav button[aria-label="删除对话「旧对话」"]')
       await remove.trigger('click')
       await flushPromises()

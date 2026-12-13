@@ -171,6 +171,12 @@ const usageText = computed(() => {
   return counts.filter(([, n]) => n != null).map(([label, n]) =>
     label + ' ' + n!.toLocaleString('zh-CN')).join(' · ')
 })
+const cacheBreakdown = computed(() => {
+  const usage = run.value?.usage
+  const input = usage?.input_tokens, cached = usage?.cache_read_tokens
+  if (input == null || cached == null || cached > input) return null
+  return { hit: cached.toLocaleString('zh-CN'), miss: (input - cached).toLocaleString('zh-CN') }
+})
 const historyExpanded = ref(false)
 const inputId = computed(() => isSidebar.value ? 'assistant-sidebar-input' : 'assistant-input')
 const messagesBodyRef = ref<HTMLElement | null>(null)
@@ -421,7 +427,12 @@ onBeforeUnmount(() => {
                 <UiButton size="sm" variant="ghost" @click="chat.loadOlder">更早的消息</UiButton>
               </div>
               <ChatMessages v-if="messages.length || !loading" :messages="messages" :disabled="!availability.enabled || sending" @suggest="useSuggestion" />
-              <p v-if="usageText" class="text-xs tabular-nums text-subtle" aria-label="本轮用量">{{ usageText }} token</p>
+              <details v-if="usageText && cacheBreakdown" class="text-xs tabular-nums text-subtle" aria-label="本轮用量">
+                <summary class="w-fit cursor-pointer rounded hover:text-ink focus-ring">{{ usageText }} token</summary>
+                <p class="mt-2 text-muted">输入中，缓存命中 {{ cacheBreakdown.hit }} · 未命中 {{ cacheBreakdown.miss }}</p>
+                <p class="mt-1 leading-relaxed">输入包含系统说明、工具参数、对话历史和查询结果，按本轮所有模型调用合计。</p>
+              </details>
+              <p v-else-if="usageText" class="text-xs tabular-nums text-subtle" aria-label="本轮用量">{{ usageText }} token</p>
               <MediaResults :results="results" :compact="isSidebar" @open="openMedia" />
               <ProjectResultCard :results="results" />
               <p v-if="truncated" class="text-xs text-muted">结果过多，仅展示部分作品。可以缩小查询范围。</p>

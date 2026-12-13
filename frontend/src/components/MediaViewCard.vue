@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vCoverPreview } from '../directives/coverPreview'
 import { computed, ref, watch } from 'vue'
 import { Book, Check, Film, Headphones, Image as ImageIcon, Play, Star } from 'lucide-vue-next'
 import { thumbnailUrl } from '../config'
@@ -87,8 +88,9 @@ const progressPercent = computed(() => {
       :aria-label="media.title"
       @click="emit('open')"
     ></button>
-    <div class="relative h-[72px] w-12 shrink-0 overflow-hidden rounded-xl bg-surface-2 ring-1 ring-inset ring-white/10 sm:h-20 sm:w-[54px]">
-      <img :src="coverUrl" alt="" loading="lazy" decoding="async" class="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105" @error="onImageError" />
+    <div class="relative h-[72px] shrink-0 overflow-hidden rounded-xl bg-surface-2 ring-1 ring-inset ring-white/10 sm:h-20"
+      :class="media.media_type === 'video' ? 'w-12 sm:w-[54px] md:w-[142px]' : 'w-12 sm:w-[54px]'">
+      <img v-cover-preview.row="media" :src="coverUrl" alt="" loading="lazy" decoding="async" class="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105" @error="onImageError" />
       <div v-if="progressPercent" class="absolute inset-x-0 bottom-0 h-[3px] bg-black/50">
         <div class="h-full bg-gradient-to-r from-accent to-accent-glow" :style="{ width: `${progressPercent}%` }"></div>
       </div>
@@ -122,9 +124,9 @@ const progressPercent = computed(() => {
     @click="emit('open')"
   >
     <div class="relative aspect-video w-full overflow-hidden rounded-2xl bg-surface-2 shadow-[var(--he-shadow-card)] transition-[transform,box-shadow] duration-200 ease-out group-hover:-translate-y-1 group-hover:shadow-[var(--he-shadow-card-hover)] group-focus-visible:ring-2 group-focus-visible:ring-accent group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-background">
-      <img :src="coverUrl" alt="" loading="lazy" decoding="async" class="h-full w-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.035]" @error="onImageError" />
+      <img v-cover-preview="media" :src="coverUrl" alt="" loading="lazy" decoding="async" class="h-full w-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.035]" @error="onImageError" />
       <div class="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/12 transition-colors group-hover:ring-accent/45"></div>
-      <div class="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
+      <div class="he-preview-play absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
         <span class="he-glass-capsule grid size-12 place-items-center rounded-full text-white"><Play :size="20" fill="currentColor" aria-hidden="true" /></span>
       </div>
       <span v-if="media.duration" class="he-glass-pill absolute bottom-2.5 right-2 inline-flex min-h-5 items-center rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums text-white/95">{{ formatDuration(media.duration) }}</span>

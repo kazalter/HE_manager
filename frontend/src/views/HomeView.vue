@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vCoverPreview } from '../directives/coverPreview'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
@@ -1761,6 +1762,7 @@ onMounted(async () => {
                 @click="openMedia(featuredContinue)"
               >
                 <img
+                  v-cover-preview="featuredContinue"
                   :src="featuredContinue.cover_path ? thumbnailUrl(featuredContinue.cover_path) : mediaPlaceholderUrl"
                   :alt="featuredContinue.title"
                   fetchpriority="high"
@@ -1847,7 +1849,7 @@ onMounted(async () => {
                       @blur="hoveredAmbientCover = null"
                     ></button>
                     <div class="relative h-11 shrink-0 overflow-hidden rounded-lg bg-surface-2 ring-1 ring-inset ring-white/10 sm:h-14 sm:rounded-xl" :class="continueThumbClass(item)">
-                      <img :src="item.cover_path ? thumbnailUrl(item.cover_path) : mediaPlaceholderUrl" alt="" class="h-full w-full object-cover" />
+                      <img v-cover-preview.row="item" :src="item.cover_path ? thumbnailUrl(item.cover_path) : mediaPlaceholderUrl" alt="" class="h-full w-full object-cover" />
                     </div>
                     <div class="min-w-0 flex-1">
                       <h3 class="overflow-hidden whitespace-nowrap text-clip pr-6 text-[11.5px] font-medium leading-snug text-ink pointer-coarse:pr-7 sm:line-clamp-2 sm:whitespace-normal sm:text-ellipsis sm:text-caption sm:pointer-coarse:pr-8" :title="item.title">{{ item.title }}</h3>
