@@ -78,6 +78,7 @@ class MediaBase(BaseModel):
     created_at: datetime
 
 class Media(MediaBase):
+    viewing: dict | None = None
     id: int
     tags: List[Tag] = []
     model_config = ConfigDict(from_attributes=True)

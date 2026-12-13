@@ -28,6 +28,7 @@ interface MoreLinkItem {
 }
 const links: MoreLinkItem[] = [
   { to: '/downloads', label: '下载任务', hint: '查看服务器下载进度', icon: Download, group: 'tools' },
+  { to: '/?worth=1&sort=watch_days', label: '值得收藏', hint: '多次回看但尚未收藏的作品', icon: Sparkles, group: 'library' },
   { to: '/creators', label: '作者', hint: '浏览关注的创作者', icon: Book, group: 'library' },
   { to: '/tags', label: '标签', hint: '按标签整理媒体', icon: Tags, group: 'library' },
   { to: '/stats', label: '数据看板', hint: '查看媒体库概览', icon: BarChart3, group: 'tools' },

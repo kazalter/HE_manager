@@ -654,14 +654,14 @@ const onWebtoonImageLoad = async (event: Event) => {
 // Observe the actual displayed image after a paint, including cache hits.
 const openedIdentity = authIdentity()
 let visibleRaf: number | null = null, visibleDisposed = false, lastVisible = ''
-function reportVisiblePage() {
-  if (!desktopBridge || props.imagePages || visibleDisposed || document.hidden || authIdentity() !== openedIdentity) return
+function visiblePages(): number[] {
+  if (props.imagePages || visibleDisposed || document.hidden || authIdentity() !== openedIdentity) return []
   const container = readMode.value === 'webtoon' ? webtoonContainerRef.value : pagerRef.value
-  if (!container?.isConnected) return
+  if (!container?.isConnected) return []
   const rect = container.getBoundingClientRect()
   const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom)
   const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right)
-  if (bottom <= top || right <= left) return
+  if (bottom <= top || right <= left) return []
   let candidates = canvasPages.value
   if (readMode.value === 'webtoon') {
     const pages = [...container.querySelectorAll<HTMLElement>('.he-reader-page')]
@@ -672,7 +672,7 @@ function reportVisiblePage() {
     })
     candidates = page ? [Number(page.dataset.page)] : []
   }
-  const visible = candidates.filter(page => {
+  return candidates.filter(page => {
     const holder = container.querySelector<HTMLElement>(`[data-page="${page}"]`)
     const image = holder?.querySelector('img')
     if (!holder || !image?.complete || !image.naturalWidth) return false
@@ -681,6 +681,11 @@ function reportVisiblePage() {
     const box = image.getBoundingClientRect()
     return box.width > 0 && box.height > 0 && box.bottom > top && box.top < bottom && box.right > left && box.left < right
   })
+}
+
+function reportVisiblePage() {
+  if (!desktopBridge) return
+  const visible = visiblePages()
   if (!visible.length) return
   const page = Math.max(...visible), key = `${props.media.id}:${page}`
   if (key === lastVisible) return
@@ -699,7 +704,7 @@ watch([() => props.currentPage, readMode, () => props.totalPages,
 watch(() => [props.totalPages, readMode.value, props.imagePages?.map(item => item.id).join(',')], () => { preloadAdjacentPages(); void nextTick(() => preloadAdjacentPages()) })
 watch(() => props.showControls, visible => { if (!visible) showShortcutGuide.value = false })
 watch(currentSlotKey, syncSlideRefs, { flush: 'post' })
-defineExpose({ nextPage, previousPage, stepSize, flushVisiblePage: reportVisiblePage })
+defineExpose({ nextPage, previousPage, stepSize, visiblePages, flushVisiblePage: reportVisiblePage })
 
 watch(() => props.currentPage, page => {
   // A page that does not start a spread of the current pairing starts a new pairing.

@@ -34,8 +34,27 @@ FIELDS = {
 }
 
 
+WATCH_FIELDS = {
+    "watch_history": "media_id started_at last_at active_seconds watch_day",
+    "watch_stats": "media_id view_count watch_days total_seconds first_watched_at last_watched_at views_30d",
+}
+
+
+def _prepare_history(db, user_id):
+    # Materialize only the caller's rows before the read-only authorizer is installed.
+    db.execute("""CREATE TEMP TABLE watch_history AS
+        SELECT media_id, started_at, last_at, active_ms/1000.0 AS active_seconds,
+               date(started_at, '+8 hours') AS watch_day
+        FROM main.viewing_sessions WHERE user_id=?""", (user_id,))
+    db.execute("""CREATE TEMP TABLE watch_stats AS
+        SELECT media_id, count(*) AS view_count, count(DISTINCT watch_day) AS watch_days,
+               sum(active_seconds) AS total_seconds, min(started_at) AS first_watched_at,
+               max(last_at) AS last_watched_at, sum(started_at >= datetime('now','-30 days')) AS views_30d
+        FROM temp.watch_history GROUP BY media_id""")
+
+
 def describe():
-    return "\n".join(f"{t}({', '.join(fields.split())})" for t, fields in FIELDS.items())
+    return "\n".join(f"{t}({', '.join(fields.split())})" for t, fields in (FIELDS | WATCH_FIELDS).items())
 
 
 def _guard(db):
@@ -63,6 +82,8 @@ def _guard(db):
                 return sqlite3.SQLITE_OK
             if table in ("json_each", "json_tree"):
                 return sqlite3.SQLITE_OK
+            if database in (None, "temp") and table in WATCH_FIELDS and column in ("", *WATCH_FIELDS[table].split()):
+                return sqlite3.SQLITE_OK
             if database in (None, "main") and column in allowed.get(table, ()):
                 return sqlite3.SQLITE_OK
         return sqlite3.SQLITE_DENY
@@ -82,21 +103,23 @@ def _error(message):
     return {"columns": [], "rows": [], "has_more": False, "error": message}
 
 
-def query(path, sql):
+def query(path, sql, user_id=None):
     """Execute exactly one SELECT with a fresh OS-level read-only handle."""
     if not path or path == ":memory:":
         return _error("只读数据库不可用")
     if not sql or not sql.strip():
-        return {"columns": ["table", "columns"], "rows": [[k, v] for k, v in FIELDS.items()],
+        return {"columns": ["table", "columns"], "rows": [[k, v] for k, v in (FIELDS | (WATCH_FIELDS if user_id else {})).items()],
                 "has_more": False, "error": ""}
     if not re.match(r"^\s*(SELECT|WITH|VALUES)\b", sql, re.I):
         return _error("仅支持单条 SQLite SELECT、WITH 或 VALUES 查询")
     try:
         uri = Path(path).resolve(strict=True).as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True, timeout=1, cached_statements=0)) as db:
-            db.execute("PRAGMA query_only=ON")
             db.execute("PRAGMA trusted_schema=OFF")
             db.execute("PRAGMA temp_store=MEMORY")
+            if user_id and re.search(r"watch_(stats|history)", sql, re.I):
+                _prepare_history(db, user_id)
+            db.execute("PRAGMA query_only=ON")
             db.execute("PRAGMA cache_size=-2048")
             if hasattr(db, "setlimit"):
                 for category, value in (

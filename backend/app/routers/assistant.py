@@ -224,7 +224,10 @@ def internal_project_state(body: ProjectStateRequest, authorization: str = Heade
 def media_cards(ids: list[int] = Query(default=[]), user=Depends(auth.require_admin), db=Depends(get_db)):
     from ..assistant.readonly import media_cards as load_cards
     store.require_admin(db,user.id)
-    return load_cards(db,ids)
+    from ..services import viewing
+    cards = load_cards(db, ids)
+    viewing.attach(db, user.id, cards)
+    return cards
 
 
 @router.get("/media/{media_id}/preview")

@@ -45,8 +45,12 @@ const afterDiscard = async (record: DiscardRecord) => {
 }
 const selectedMedia = ref<Media | null>(null)
 const searchQuery = ref(typeof route.query.search === 'string' ? route.query.search : '')
-const validSort = (value: unknown): 'date' | 'title' | 'rating' | 'opened' | 'random' =>
-  value === 'title' || value === 'rating' || value === 'opened' || value === 'random' ? value : 'date'
+const sortKeys = ['date', 'title', 'rating', 'opened', 'random', 'view_count', 'watch_days', 'total_seconds', 'last_watched_at'] as const
+type SortKey = typeof sortKeys[number]
+const validSort = (value: unknown): SortKey => sortKeys.find(key => key === value) ?? 'date'
+const worth = computed(() => route.query.worth === '1')
+const validViews = (value: unknown) => /^[1-9][0-9]{0,5}$/.test(String(value)) ? String(value) : ''
+const minViews = ref(validViews(route.query.min_views))
 const sortBy = ref(validSort(route.query.sort))
 const parseSeed = (value: unknown) => {
   const n = Number(Array.isArray(value) ? value[0] : value)
@@ -230,7 +234,7 @@ const advancedFilterCount = computed(() => {
     Number(Boolean(selectedNamespace.value)) +
     Number(Boolean(sourceFilter.value)) +
     Number(Boolean(viewStatusFilter.value)) +
-    Number(Boolean(minRatingFilter.value))
+    Number(Boolean(minRatingFilter.value)) + Number(Boolean(minViews.value))
 })
 
 const activeFilterCount = computed(() => {
@@ -258,6 +262,7 @@ const clearFilters = () => {
   delete query.source
   delete query.view_status
   delete query.min_rating
+  delete query.min_views
   delete query.favorite
   void router.replace({ path: route.path, query })
 }
@@ -376,7 +381,7 @@ const recentlyOpened = computed(() => {
 const featuredContinue = computed(() => recentlyOpened.value[0] ?? null)
 const otherContinueItems = computed(() => recentlyOpened.value.slice(1))
 const showHeroSpotlight = computed(() =>
-  !displayedType.value && !favoriteOnly.value && Boolean(featuredContinue.value) && !searchQuery.value && !hasTagFilter.value,
+  !worth.value && !displayedType.value && !favoriteOnly.value && Boolean(featuredContinue.value) && !searchQuery.value && !hasTagFilter.value,
 )
 const hoveredAmbientCover = ref<string | null>(null)
 const activeAmbientCoverUrl = computed(() => {
@@ -404,6 +409,7 @@ const quickToggleFavorite = async (item: Media) => {
       { headers: authHeaders() },
     )
     if (!disposed) updateMediaInList(res.data)
+    if (!disposed && worth.value) void fetchMedia()
   } catch (err) {
     console.error('Failed to toggle favorite:', err)
     if (!disposed) updateMediaInList(item)
@@ -481,7 +487,9 @@ const mediaParamsForPage = (page: number): Record<string, string | number | bool
   tag_mode: includedTags.value.length > 1 ? tagMode.value : undefined,
   exclude_tags: excludedTags.value.length ? excludedTags.value.join(',') : undefined,
   tag_namespace: selectedNamespace.value || undefined,
-  favorite: favoriteOnly.value ? true : undefined,
+  worth: worth.value || undefined,
+  min_views: minViews.value || undefined,
+  favorite: !worth.value && favoriteOnly.value ? true : undefined,
   view_status: viewStatusFilter.value || undefined,
   min_rating: minRatingFilter.value ? Number(minRatingFilter.value) : undefined,
   source_site: sourceFilter.value || undefined,
@@ -513,6 +521,7 @@ const scrollToTop = (behavior: ScrollBehavior = 'auto') => {
 }
 
 const pageTitle = computed(() => {
+  if (worth.value) return '值得收藏'
   if (props.mediaType === 'video') return '所有视频'
   if (props.mediaType === 'manga') return '所有漫画'
   if (props.mediaType === 'image') return '所有杂图'
@@ -532,10 +541,13 @@ const selectedTagLabel = computed(() => {
   return parts.length ? parts.join(' · ') : '全部标签'
 })
 
-type SortKey = 'date' | 'title' | 'rating' | 'opened' | 'random'
 const sortOptions: SegmentedOption<SortKey>[] = [
   { value: 'date', label: '最近添加' },
   { value: 'opened', label: '最近打开' },
+  { value: 'last_watched_at', label: '最近观看' },
+  { value: 'view_count', label: '观看次数' },
+  { value: 'watch_days', label: '观看天数' },
+  { value: 'total_seconds', label: '观看时长' },
   { value: 'rating', label: '评分' },
   { value: 'title', label: '名称' },
   { value: 'random', label: '随机漫游' },
@@ -883,6 +895,7 @@ const updateMediaInList = (media: Media) => {
     (index >= 0 ? mediaList.value[index] : undefined) ??
     (viewerIndex >= 0 ? viewerMediaList.value[viewerIndex] : undefined) ??
     (continueIndex >= 0 ? continueMedia.value[continueIndex] : undefined)
+  if (previousMedia?.viewing && !media.viewing) media = { ...media, viewing: previousMedia.viewing }
   const tagsChanged = Boolean(previousMedia) && tagsSignature(previousMedia) !== tagsSignature(media)
 
   if (index >= 0) {
@@ -924,6 +937,7 @@ const openMedia = (media: Media, replace = false) => {
 }
 
 const closeMedia = () => {
+  if (worth.value && mediaList.value.some(item => item.favorite)) void fetchMedia()
   ++detailRequestId; controllers.get('detail')?.abort(); openingMedia.value = false
   selectedMedia.value = null
   resetViewerMediaList()
@@ -967,6 +981,7 @@ const toggleFavoriteFilter = () => {
     path: route.path,
     query: {
       ...route.query,
+      worth: undefined,
       favorite: nextFavorite ? 'true' : undefined,
     },
   })
@@ -990,6 +1005,7 @@ const syncFilters = () => {
     validSource(route.query.source),
     validViewStatus(route.query.view_status),
     validMinRating(route.query.min_rating),
+    validViews(route.query.min_views),
     route.query.sort === 'random' && route.query.seed ? String(route.query.seed) : '',
   ]
   const desired = [
@@ -1003,6 +1019,7 @@ const syncFilters = () => {
     sourceFilter.value,
     viewStatusFilter.value,
     minRatingFilter.value,
+    minViews.value,
     desiredSeed,
   ]
   if (current.every((value, index) => value === desired[index])) return
@@ -1020,6 +1037,7 @@ const syncFilters = () => {
     source: sourceFilter.value,
     view_status: viewStatusFilter.value,
     min_rating: minRatingFilter.value,
+    min_views: minViews.value,
   })) {
     if (value) query[key] = value
     else delete query[key]
@@ -1030,8 +1048,8 @@ watch(searchQuery, () => {
   window.clearTimeout(searchTimer)
   searchTimer = window.setTimeout(syncFilters, 250)
 })
-watch([includedTags, excludedTags, tagMode, selectedNamespace, sortBy, sourceFilter, viewStatusFilter, minRatingFilter], syncFilters, { deep: true })
-watch(() => JSON.stringify([props.mediaType, route.query.search, route.query.tag, route.query.tags, route.query.tag_mode, route.query.exclude_tags, route.query.tag_namespace, route.query.sort, route.query.seed, route.query.source, route.query.view_status, route.query.min_rating, route.query.favorite, route.query.page]), () => {
+watch([includedTags, excludedTags, tagMode, selectedNamespace, sortBy, sourceFilter, viewStatusFilter, minRatingFilter, minViews], syncFilters, { deep: true })
+watch(() => JSON.stringify([props.mediaType, route.query.search, route.query.tag, route.query.tags, route.query.tag_mode, route.query.exclude_tags, route.query.tag_namespace, route.query.sort, route.query.seed, route.query.source, route.query.view_status, route.query.min_rating, route.query.min_views, route.query.worth, route.query.favorite, route.query.page]), () => {
   window.clearTimeout(searchTimer)
   searchQuery.value = typeof route.query.search === 'string' ? route.query.search : ''
   includedTags.value = readIncludedTagsFromQuery(route.query)
@@ -1044,6 +1062,7 @@ watch(() => JSON.stringify([props.mediaType, route.query.search, route.query.tag
   sourceFilter.value = validSource(route.query.source)
   viewStatusFilter.value = validViewStatus(route.query.view_status)
   minRatingFilter.value = validMinRating(route.query.min_rating)
+  minViews.value = validViews(route.query.min_views)
   favoriteOnly.value = route.query.favorite === 'true'
   currentPage.value = routePage(route.query.page)
   void fetchMedia()
@@ -1081,6 +1100,13 @@ watch([selectedMedia, openingMedia, () => route.query.media], () => {
   if (pendingGridMeasurement && !selectedMedia.value && !openingMedia.value && !route.query.media) scheduleGridMeasurement()
 })
 
+const onViewing = (event: Event) => {
+  const stats = (event as CustomEvent<NonNullable<Media['viewing']>>).detail
+  for (const list of [mediaList.value, viewerMediaList.value, continueMedia.value]) {
+    const item = list.find(row => row.id === stats.media_id)
+    if (item) item.viewing = stats
+  }
+}
 const onGlobalMediaUpdated = (event: Event) => updateMediaInList((event as CustomEvent<Media>).detail)
 const onGlobalHomeKeydown = (event: KeyboardEvent) => {
   if (openingMedia.value && event.key === 'Escape') {
@@ -1099,6 +1125,7 @@ onUnmounted(() => {
   window.clearTimeout(loadingNoticeTimer)
   disposed = true; ++mediaRequestId; ++detailRequestId; ++viewerPageRequestId
   for (const controller of controllers.values()) controller.abort()
+  window.removeEventListener('he:viewing', onViewing)
   window.removeEventListener('he:media-updated', onGlobalMediaUpdated)
   window.removeEventListener('keydown', onGlobalHomeKeydown)
   window.clearTimeout(searchTimer)
@@ -1123,6 +1150,7 @@ const triggerMissingRecheck = async () => {
 }
 
 onMounted(async () => {
+  window.addEventListener('he:viewing', onViewing)
   window.addEventListener('he:media-updated', onGlobalMediaUpdated)
   window.addEventListener('keydown', onGlobalHomeKeydown)
   document.addEventListener('pointerdown', handleTagOutsidePointer)
@@ -1141,7 +1169,7 @@ onMounted(async () => {
 
 <template>
   <div class="relative z-10 min-h-full">
-    <PageHeader class="relative z-30" :title="pageTitle" :count="loading && !totalItems ? undefined : `${totalItems.toLocaleString()} 项`">
+    <PageHeader class="relative z-30" :title="pageTitle" :description="worth ? '已看至少 3 次，分布在至少 2 天。这里只列出还没收藏的作品。' : undefined" :count="loading && !totalItems ? undefined : `${totalItems.toLocaleString()} 项`">
       <template #actions>
         <div role="status" class="min-h-5 w-28 text-right text-meta text-subtle"><span v-if="delayedLoading">正在加载媒体…</span></div>
       </template>
@@ -1382,7 +1410,7 @@ onMounted(async () => {
                 <ChevronDown :size="15" class="text-subtle transition-transform duration-150" :class="sortDropdownOpen ? 'rotate-180' : ''" aria-hidden="true" />
               </button>
               <Transition name="he-pop">
-              <div v-if="sortDropdownOpen" role="menu" aria-label="排序方式" :class="[popoverClass, 'absolute right-0 top-full z-50 mt-2 min-w-44']">
+              <div v-if="sortDropdownOpen" role="menu" aria-label="排序方式" :class="[popoverClass, 'max-h-[60vh] overflow-y-auto absolute right-0 top-full z-50 mt-2 min-w-44']">
                 <button
                   v-for="option in sortOptions"
                   :key="option.value"
@@ -1495,7 +1523,9 @@ onMounted(async () => {
 
             <div v-if="compact">
               <p class="mb-2 text-meta font-medium text-muted">排序</p>
-              <UiSegmented v-model="sortBy" label="排序方式" :options="sortOptions" block />
+              <select v-model="sortBy" :class="controlClass('md')" aria-label="排序方式">
+                <option v-for="option in sortOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
               <UiButton v-if="sortBy === 'random'" variant="secondary" size="md" block class="mt-2" @click="reshuffleRandom">
                 <template #icon><Shuffle :size="15" aria-hidden="true" /></template>
                 换一批随机顺序
@@ -1521,6 +1551,17 @@ onMounted(async () => {
                 <span>最低评分</span>
               </p>
               <UiSegmented v-model="minRatingFilter" label="最低评分" :options="ratingOptions" block />
+            </div>
+
+            <div>
+              <label class="mb-2 flex items-center gap-1.5 text-meta font-medium text-muted" for="min-views"><Eye :size="14" />最低观看次数</label>
+              <div class="flex items-center gap-2">
+                <button v-for="n in ['', '3', '5', '10']" :key="n" type="button"
+                  :class="buttonClass(minViews === n ? 'primary' : 'secondary', 'sm')"
+                  :aria-pressed="minViews === n" @click="minViews = n">{{ n ? n + ' 次' : '不限' }}</button>
+                <input id="min-views" type="number" inputmode="numeric" min="1" max="999999" placeholder="自定义" :value="minViews"
+                  :class="[controlClass('sm'), 'min-w-0 flex-1']" @change="minViews = validViews(($event.target as HTMLInputElement).value)" />
+              </div>
             </div>
 
             <div>
@@ -1692,6 +1733,16 @@ onMounted(async () => {
           @click="viewStatusFilter = ''"
         >
           <span>状态: {{ viewStatusLabel }}</span>
+          <X :size="12" aria-hidden="true" />
+        </button>
+        <button
+          v-if="minViews"
+          key="chip-views"
+          type="button"
+          class="inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent/15 px-2.5 py-0.5 text-caption text-accent-glow transition-colors hover:bg-accent/25 focus-ring"
+          @click="minViews = ''"
+        >
+          <span>至少看过 {{ minViews }} 次</span>
           <X :size="12" aria-hidden="true" />
         </button>
         <button
@@ -1913,10 +1964,10 @@ onMounted(async () => {
             <div
               v-for="(item, index) in mediaList"
               :key="item.id"
-              v-memo="[item.id, item.cover_path, item.title, item.favorite, item.rating, item.view_status, item.progress, item.is_missing, displayedType, authState.user?.is_admin]"
+              v-memo="[item.id, worth, item.viewing?.view_count, item.viewing?.watch_days, item.cover_path, item.title, item.favorite, item.rating, item.view_status, item.progress, item.is_missing, displayedType, authState.user?.is_admin]"
               class="he-media-actions relative min-w-0"
             >
-              <MediaCard :media="item" :index="index" :shape="cardShape" :show-type="!displayedType" @click="openMedia(item)" />
+              <MediaCard :media="item" :show-watch-days="worth" :index="index" :shape="cardShape" :show-type="!displayedType" @click="openMedia(item)" />
               <div class="he-card-quick-actions he-glass-capsule absolute right-1.5 top-1.5 z-20 flex items-center gap-0.5 rounded-full p-0.5 sm:right-2 sm:top-2">
                 <button
                   type="button"
@@ -1943,7 +1994,7 @@ onMounted(async () => {
           </div>
           <div v-else-if="displayedView === 'list'" data-media-grid class="he-stagger-list flex flex-col gap-2.5">
             <div v-for="item in mediaList" :key="item.id" class="min-w-0">
-              <MediaViewCard :media="item" mode="list" @open="openMedia(item)">
+              <MediaViewCard :media="item" :show-watch-days="worth" mode="list" @open="openMedia(item)">
                 <template #actions>
                   <button
                     type="button"
@@ -1971,7 +2022,7 @@ onMounted(async () => {
           </div>
           <div v-else data-media-grid class="he-wide-grid he-stagger-grid">
             <div v-for="item in mediaList" :key="item.id" class="he-media-actions relative min-w-0">
-              <MediaViewCard :media="item" mode="wide" @open="openMedia(item)" />
+              <MediaViewCard :media="item" :show-watch-days="worth" mode="wide" @open="openMedia(item)" />
               <div class="he-card-quick-actions he-glass-capsule absolute right-1.5 top-1.5 z-20 flex shrink-0 items-center gap-0.5 rounded-full p-0.5 sm:right-2 sm:top-2">
                 <button
                   type="button"
@@ -2010,6 +2061,11 @@ onMounted(async () => {
           />
         </div>
 
+        <EmptyState v-else-if="worth && !loading" :icon="Star" title="暂时没有符合条件的作品"
+          description="从启用统计后开始记录。多看几次喜欢的作品，就能在这里找到它们。">
+          <UiButton v-if="advancedFilterCount" variant="secondary" size="sm" @click="clearFilters">清除筛选</UiButton>
+          <UiButton v-else variant="secondary" size="sm" @click="router.push('/')">浏览媒体库</UiButton>
+        </EmptyState>
         <EmptyState v-else-if="!loading && mediaList.length === 0" :icon="Search" title="没有找到匹配的媒体" description="可以去设置页添加扫描目录，或调整当前筛选条件。">
           <UiButton v-if="activeFilterCount > 0" variant="secondary" size="sm" @click="clearFilters">清除筛选</UiButton>
         </EmptyState>

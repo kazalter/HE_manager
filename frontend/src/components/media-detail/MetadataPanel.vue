@@ -110,6 +110,11 @@ const onTagInputBlur = () => {
     showSuggestions.value = false
   }, 250)
 }
+const watchDate = (utc: string) => new Date(utc + 'Z').toLocaleString('zh-CN', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+})
+const watchTime = (seconds: number) => seconds < 60 ? Math.floor(seconds) + ' 秒'
+  : (seconds >= 3600 ? Math.floor(seconds / 3600) + ' 小时 ' : '') + Math.floor(seconds / 60 % 60) + ' 分钟'
 </script>
 
 <template>
@@ -169,6 +174,14 @@ const onTagInputBlur = () => {
         {{ media.favorite ? '已收藏' : '收藏' }}
       </button>
     </div>
+
+    <section v-if="media.viewing" class="space-y-1.5 text-meta tabular-nums">
+      <h4 class="font-medium text-muted">我的观看记录</h4>
+      <p class="text-ink">{{ media.viewing.view_count }} 次 · {{ media.viewing.watch_days }} 天 · {{ watchTime(media.viewing.total_seconds) }}</p>
+      <p class="text-subtle">近 30 天观看 {{ media.viewing.views_30d }} 次</p>
+      <p class="text-subtle">最近观看　{{ watchDate(media.viewing.last_watched_at) }}</p>
+      <p class="text-subtle">首次观看　{{ watchDate(media.viewing.first_watched_at) }}</p>
+    </section>
 
     <section v-if="showProgress">
       <div class="flex items-baseline justify-between gap-3">

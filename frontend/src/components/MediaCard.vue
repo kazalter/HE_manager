@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { vCoverPreview } from '../directives/coverPreview'
 import { computed, ref, watch } from 'vue'
+import ViewingCount from './ViewingCount.vue'
 import { Book, Check, Film, Headphones, Image as ImageIcon, Star } from 'lucide-vue-next'
 import { thumbnailUrl } from '../config'
 import mediaPlaceholderUrl from '../assets/media-placeholder.svg?no-inline'
@@ -8,6 +9,7 @@ import type { Media } from '../types'
 
 const props = withDefaults(defineProps<{
   media: Media
+  showWatchDays?: boolean
   index?: number
   eager?: boolean
   virtualized?: boolean
@@ -195,6 +197,7 @@ const frameStyle = computed(() => {
         <span class="he-media-card__ext shrink-0 rounded-md border border-line/55 bg-surface-2/70 px-1 py-px text-[9.5px] font-medium text-muted sm:px-1.5 sm:text-[10.5px]">{{ extension }}</span>
         <span class="truncate">{{ formatMeta(media) }}</span>
 
+        <ViewingCount :stats="media.viewing" :show-days="showWatchDays" />
         <span v-if="media.rating" class="ml-auto inline-flex shrink-0 items-center gap-0.5 font-medium text-star" :title="`评分: ${media.rating} 星`">
           <Star :size="11" fill="currentColor" aria-hidden="true" />
           <span>{{ media.rating }}</span>

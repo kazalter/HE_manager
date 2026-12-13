@@ -7,7 +7,7 @@ defineProps<{ messages: MessageDTO[]; disabled?: boolean }>()
 const emit = defineEmits<{ suggest: [text: string] }>()
 const suggestions: { text: string; icon: Component }[] = [
   { text: '找一些温馨、还没看过的短篇漫画', icon: BookOpen },
-  { text: '最近收藏了哪些视频？', icon: Heart },
+  { text: '哪些作品我反复看过，却还没收藏？', icon: Heart },
   { text: '按我的口味推荐几部漫画', icon: Compass },
   { text: '媒体库现在有多少作品？', icon: BarChart3 },
 ]

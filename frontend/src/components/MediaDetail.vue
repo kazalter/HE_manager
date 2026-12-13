@@ -18,6 +18,7 @@ import MobileVideoPlayer from './media-detail/MobileVideoPlayer.vue'
 import VideoPlayer from './media-detail/VideoPlayer.vue'
 import { UiButton, UiToast } from './ui'
 import { useMediaOverlayControls } from '../composables/useMediaOverlayControls'
+import { useViewing } from '../composables/useViewing'
 import { useMediaProgress } from '../composables/useMediaProgress'
 import { useVideoPlayback } from '../composables/useVideoPlayback'
 import { useMediaKeyboard } from '../composables/useMediaKeyboard'
@@ -367,6 +368,7 @@ const removeCloseHandler = desktopBridge?.onBeforeClose(async () => {
 onUnmounted(() => removeCloseHandler?.())
 
 const reader = ref<InstanceType<typeof MangaReader> | null>(null)
+if (!desktopBridge) useViewing(currentMedia, progressVideoElement, () => reader.value?.visiblePages() ?? [], totalMangaPages)
 const imagePages = computed(() => {
   const images = props.allMedia.filter(item => item.media_type === 'image' && !item.is_missing)
   return images.some(item => item.id === currentMedia.value.id) ? images : [currentMedia.value, ...images]

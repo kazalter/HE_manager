@@ -1,4 +1,15 @@
+export interface ViewingStats {
+    media_id: number
+    view_count: number
+    watch_days: number
+    views_30d: number
+    total_seconds: number
+    first_watched_at: string
+    last_watched_at: string
+}
+
 export interface Media {
+    viewing?: ViewingStats | null;
     id: number;
     title: string;
     relative_path: string;

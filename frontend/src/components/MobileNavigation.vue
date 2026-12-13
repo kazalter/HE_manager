@@ -15,10 +15,10 @@ try {
     if (typeof value === 'string' && /^\/(?:\?|$|type\/|external(?:\?|$))/.test(value)) saved[key] = value
   }
 } catch { /* optional */ }
-const section = computed(() => route.path === '/external' ? 'discover' : route.path === '/' || route.path.startsWith('/type/') ? route.query.favorite === 'true' ? 'favorites' : 'library' : 'more')
+const section = computed(() => route.path === '/external' || route.query.worth === '1' ? 'discover' : route.path === '/' || route.path.startsWith('/type/') ? route.query.favorite === 'true' ? 'favorites' : 'library' : 'more')
 watch(() => route.fullPath, () => {
   const key = section.value
-  if (key === 'more') return
+  if (key === 'more' || route.query.worth === '1') return
   const query = new URLSearchParams()
   for (const [name, value] of Object.entries(route.query)) {
     if (name !== 'media' && typeof value === 'string') query.set(name, value)

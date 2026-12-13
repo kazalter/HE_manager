@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .. import auth, manga_search, media_cleanup, models, scanner, schemas, tagging, zh_conv
 from ..database import get_db
-from ..services import media_fts, video_covers
+from ..services import media_fts, video_covers, viewing
 from ..services.manga_pages import get_manga_image_files, get_manga_page_dimensions
 from ..services.media_access import get_media_or_404
 from ..services.range_response import accel_media_response, get_ranged_file_response
@@ -302,6 +302,9 @@ def list_media(
     seed: Optional[int] = None,
     limit: Optional[int] = None,
     offset: Optional[int] = None,
+    request: Request = None,
+    min_views: int = 0,
+    worth: bool = False,
     db: Session = Depends(get_db),
 ):
     query = db.query(models.Media).options(selectinload(models.Media.tags))
@@ -341,6 +344,20 @@ def list_media(
             )
         )
 
+    user_id = getattr(getattr(getattr(request, "state", None), "current_user", None), "id", None)
+    watch_sort = sort in ("view_count", "watch_days", "total_seconds", "last_watched_at")
+    if watch_sort or min_views > 0 or worth:
+        stats = viewing.aggregate(db, user_id).subquery()
+        query = query.outerjoin(stats, stats.c.media_id == models.Media.id)
+        if min_views > 0:
+            query = query.filter(stats.c.view_count >= min_views)
+        if worth:
+            query = query.filter(
+                stats.c.view_count >= 3, stats.c.watch_days >= 2,
+                models.Media.favorite.isnot(True), models.Media.is_missing.isnot(True),
+                func.coalesce(models.Media.duplicate_status, "").notin_(("dedup_excluded", "strong_duplicate")),
+            )
+
     # Preserve the array response for existing clients while exposing the
     # filtered total needed by the web library's server-side pagination.
     total = query.order_by(None).count()
@@ -348,7 +365,10 @@ def list_media(
     response.headers["X-Hidden-Duplicates-Count"] = str(hidden_duplicates_count)
     response.headers["Access-Control-Expose-Headers"] = "X-Total-Count, X-Hidden-Duplicates-Count"
 
-    query = _apply_media_sort(query, sort, seed=seed)
+    if watch_sort:
+        query = query.order_by(stats.c[sort].desc(), stats.c.view_count.desc(), models.Media.id.desc())
+    else:
+        query = _apply_media_sort(query, sort, seed=seed)
 
     effective_limit = 200 if limit is None else max(1, min(limit, 200))
     query = query.limit(effective_limit)
@@ -384,6 +404,7 @@ def list_media(
                 dimensions_changed = True
     if dimensions_changed:
         db.commit()
+    viewing.attach(db, user_id, items)
     return items
 
 

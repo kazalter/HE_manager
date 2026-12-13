@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Table, Boolean, LargeBinary, Text, UniqueConstraint
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Table, Boolean, LargeBinary, Text, UniqueConstraint, Index
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from .database import Base
@@ -499,3 +499,29 @@ class AutoSyncLog(Base):
     started_at = Column(DateTime, default=datetime.utcnow)
     finished_at = Column(DateTime, nullable=True)
     duration_seconds = Column(Integer, nullable=True)
+
+
+class ViewingSession(Base):
+    __tablename__ = "viewing_sessions"
+    __table_args__ = (Index("ix_viewing_recent", "user_id", "media_id", "last_at"),)
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    media_id = Column(Integer, ForeignKey("media.id", ondelete="CASCADE"), nullable=False)
+    started_at = Column(DateTime, nullable=False)
+    last_at = Column(DateTime, nullable=False)
+    active_ms = Column(Integer, nullable=False, default=0)
+
+
+class ViewingReceipt(Base):
+    """One high water mark per player visit, including visits merged across tabs."""
+    __tablename__ = "viewing_receipts"
+    session_id = Column(Integer, ForeignKey("viewing_sessions.id", ondelete="CASCADE"), index=True, nullable=False)
+    user_id = Column(Integer, primary_key=True)
+    visit = Column(String(36), primary_key=True)
+    active_ms = Column(Integer, nullable=False)
+
+
+class ViewingSettings(Base):
+    __tablename__ = "viewing_settings"
+    id = Column(Integer, primary_key=True)
+    config = Column(Text, nullable=False)

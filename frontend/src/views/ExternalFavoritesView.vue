@@ -65,6 +65,7 @@ onMounted(() => {
 <template>
   <div class="min-h-full">
     <PageHeader title="外部收藏" :description="activeOption.description">
+      <template #actions><RouterLink class="text-meta font-medium text-accent-glow focus-ring" to="/?worth=1&sort=watch_days">值得收藏</RouterLink></template>
       <div class="he-source-switch max-w-full sm:max-w-md">
         <UiSegmented v-model="siteModel" label="数据源" :options="sites" block />
       </div>

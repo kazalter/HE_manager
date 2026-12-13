@@ -265,7 +265,7 @@ def execute_read_tool(db, principal, context, name, args):
         raise HTTPException(422, "assistant_invalid_tool_args") from None
     if name == "query_sql":
         from .sql_reader import query as run_sql
-        result = run_sql(db.get_bind().url.database, query.sql)
+        result = run_sql(db.get_bind().url.database, query.sql, user_id=principal.user_id)
     elif name == "search_media":
         rows, _, _ = filtered_media(db, query)
         rows = rows.options(selectinload(models.Media.tags))

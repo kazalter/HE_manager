@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { vCoverPreview } from '../directives/coverPreview'
 import { computed, ref, watch } from 'vue'
+import ViewingCount from './ViewingCount.vue'
 import { Book, Check, Film, Headphones, Image as ImageIcon, Play, Star } from 'lucide-vue-next'
 import { thumbnailUrl } from '../config'
 import mediaPlaceholderUrl from '../assets/media-placeholder.svg?no-inline'
@@ -8,6 +9,7 @@ import type { Media } from '../types'
 
 const props = defineProps<{
   media: Media
+  showWatchDays?: boolean
   mode: 'list' | 'wide'
 }>()
 const emit = defineEmits<{ open: [] }>()
@@ -105,6 +107,7 @@ const progressPercent = computed(() => {
           <span class="text-faint" aria-hidden="true">·</span>
           <span>{{ formatSize(media.file_size) }}</span>
           <template v-if="progressPercent"><span class="text-faint" aria-hidden="true">·</span><span class="text-accent-glow">已看 {{ progressPercent }}%</span></template>
+          <ViewingCount :stats="media.viewing" :show-days="showWatchDays" />
           <span v-if="media.rating" class="inline-flex items-center gap-0.5 font-medium text-star"><Star :size="11" fill="currentColor" aria-hidden="true" />{{ media.rating }}</span>
           <span v-if="media.view_status === 'viewed'" class="text-success" title="已看"><Check :size="13" :stroke-width="2.5" aria-hidden="true" /><span class="sr-only">已看</span></span>
           <span v-if="media.is_missing" class="rounded-full bg-danger/15 px-2 py-0.5 font-medium text-danger">文件丢失</span>
@@ -145,6 +148,7 @@ const progressPercent = computed(() => {
         <ImageIcon v-else :size="12" aria-hidden="true" />
         <span>{{ typeLabel }}</span>
         <template v-if="progressPercent"><span class="text-faint" aria-hidden="true">·</span><span class="text-accent-glow">已看 {{ progressPercent }}%</span></template>
+        <ViewingCount :stats="media.viewing" :show-days="showWatchDays" />
         <span v-if="media.rating" class="ml-auto inline-flex items-center gap-0.5 font-medium text-star"><Star :size="11" fill="currentColor" aria-hidden="true" />{{ media.rating }}</span>
       </div>
     </div>

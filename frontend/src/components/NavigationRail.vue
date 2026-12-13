@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Heart } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useRoute, type RouteLocationRaw } from 'vue-router'
 import {
@@ -57,7 +58,7 @@ interface RailItem {
   badgeDot?: boolean
 }
 
-const isHomeActive = computed(() => route.path === '/' && route.query.favorite !== 'true')
+const isHomeActive = computed(() => route.path === '/' && route.query.favorite !== 'true' && route.query.worth !== '1')
 const isFavoriteActive = computed(() => route.path === '/' && route.query.favorite === 'true')
 
 const navSections = computed(() => {
@@ -77,6 +78,7 @@ const navSections = computed(() => {
     {
       label: '发现与整理',
       items: [
+        { to: '/?worth=1&sort=watch_days', label: '值得收藏', icon: Heart, active: route.query.worth === '1', },
         { to: '/creators', label: '创作者', icon: Users },
         { to: '/tags', label: '标签管理', icon: Tags },
         { to: '/external', label: '外部收藏', icon: Compass, admin: true },
