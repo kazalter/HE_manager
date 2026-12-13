@@ -70,7 +70,7 @@ const topics = computed(() => [
 ])
 const groups = computed(() => [
   { title: '反复观看', icon: Repeat2, key: 'repeat', description: '近 ' + days.value + ' 天看过至少两次', rows: data.value?.repeat ?? [] },
-  { title: '值得收藏', icon: Heart, key: 'worth', description: '累计看过至少 3 次、跨 2 天，尚未收藏', rows: data.value?.worth ?? [] },
+  { title: '推荐收藏', icon: Heart, key: 'worth', description: '累计看过至少 3 次、跨 2 天，尚未收藏', rows: data.value?.worth ?? [] },
   { title: '长期闲置', icon: Clock3, key: 'idle', description: '入库满 90 天，近 90 天无有效观看', rows: data.value?.idle ?? [] },
 ])
 type Log = 'favorites' | 'ratings' | 'finished'

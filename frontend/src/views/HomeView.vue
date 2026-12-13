@@ -521,7 +521,7 @@ const scrollToTop = (behavior: ScrollBehavior = 'auto') => {
 }
 
 const pageTitle = computed(() => {
-  if (worth.value) return '值得收藏'
+  if (worth.value) return '推荐收藏'
   if (props.mediaType === 'video') return '所有视频'
   if (props.mediaType === 'manga') return '所有漫画'
   if (props.mediaType === 'image') return '所有杂图'

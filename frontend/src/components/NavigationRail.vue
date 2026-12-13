@@ -78,7 +78,7 @@ const navSections = computed(() => {
     {
       label: '发现与整理',
       items: [
-        { to: '/?worth=1&sort=watch_days', label: '值得收藏', icon: Heart, active: route.query.worth === '1', },
+        { to: '/?worth=1&sort=watch_days', label: '推荐收藏', icon: Heart, active: route.query.worth === '1', },
         { to: '/creators', label: '创作者', icon: Users },
         { to: '/tags', label: '标签管理', icon: Tags },
         { to: '/external', label: '外部收藏', icon: Compass, admin: true },

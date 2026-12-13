@@ -73,7 +73,7 @@ const organizeSections = computed(() => ([
   {
     label: '发现与整理',
     items: [
-      { to: '/?worth=1&sort=watch_days', label: '值得收藏', icon: Heart, active: route.query.worth === '1', hint: '多次回看的作品', },
+      { to: '/?worth=1&sort=watch_days', label: '推荐收藏', icon: Heart, active: route.query.worth === '1', hint: '多次回看的作品', },
       { to: '/creators', label: '创作者', hint: '作者作品集', icon: Users },
       { to: '/tags', label: '标签管理', hint: '合并与整理', icon: Tags },
       { to: '/external', label: '外部收藏', hint: '同步外部站点', icon: Compass, admin: true },
