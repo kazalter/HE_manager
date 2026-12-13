@@ -63,7 +63,7 @@ def secure_data_permissions(database_url: str | None = None) -> None:
             os.path.join(data_dir, "pawchive_stream.key"),
             os.getenv("HE_AI_CONFIG_PATH", os.path.join(data_dir, "deepseek.json")),
             os.path.join(data_dir, "assistant", "profiles.json"),
-            os.path.join(data_dir, "assistant", "hermes-model.json"),
+            os.path.join(data_dir, "assistant", "model.json"),
         }
         for path in sensitive_paths:
             if path and os.path.isfile(path):

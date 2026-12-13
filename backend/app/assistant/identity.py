@@ -3,8 +3,6 @@
 import hashlib
 import hmac
 import json
-import os
-import re
 from pathlib import Path
 import secrets
 from fastapi import HTTPException
@@ -89,7 +87,7 @@ def require_tool_context(db, principal, context):
 def current_read_context(db, principal, context):
     """Refresh stale same-session read attribution without reviving old runs.
 
-    Hermes history can retain a previous turn's IDs. Ownership and credential
+    Session history can retain a previous turn's IDs. Ownership and credential
     checks still run against that reference; only reads may bind to the one
     currently active executor. Writes must explicitly use the returned context.
     """
@@ -116,233 +114,49 @@ def current_read_context(db, principal, context):
     return refreshed
 
 
-def _read_env(path):
-    if path.is_symlink() or (os.name != "nt" and path.stat().st_mode & 0o077):
-        raise HTTPException(503, "assistant_storage_unavailable")
-    with path.open("rb") as source:
-        raw = source.read(65537)
-    if len(raw) > 65536:
-        raise HTTPException(503, "assistant_storage_unavailable")
-    result = {}
-    for line in raw.decode("utf-8").splitlines():
-        if not line or line.startswith("#"):
-            continue
-        key, sep, value = line.partition("=")
-        if not sep or key in result:
-            raise HTTPException(503, "assistant_storage_unavailable")
-        result[key] = value
-    return result
-
-
-def _profile_yaml(model):
-    template = config.template_dir() / "config.example.yaml"
-    # JSON string scalars are valid YAML and cannot inject keys/newlines.
-    text = template.read_text(encoding="utf-8")
-    for old, new in [
-        ("default: deepseek-flash", "default: " + json.dumps(model["model"])),
-        (
-            "default_model: deepseek-flash",
-            "default_model: " + json.dumps(model["model"]),
-        ),
-        (
-            "base_url: https://api.deepseek.com/v1",
-            "base_url: " + json.dumps(model["base_url"]),
-        ),
-    ]:
-        if text.count(old) != 1:
-            raise HTTPException(503, "assistant_template_invalid")
-        text = text.replace(old, new)
-    if not model["extra_body"].get("thinking"):
-        text = text.replace("      thinking:\n        type: disabled\n", "")
-    return text
-
-
-def prepare_gateway_root(root: Path):
-    """Private multiplex listener; default profile has no HE tools/model key."""
-    config.secure_directory(root)
-    if not (root / ".env").exists():
-        config.atomic_private_write(
-            root / ".env",
-            "API_SERVER_ENABLED=true\nAPI_SERVER_HOST=0.0.0.0\nAPI_SERVER_PORT=8642\nAPI_SERVER_KEY="
-            + secrets.token_urlsafe(48)
-            + "\n",
-        )
-    if not (root / "config.yaml").exists():
-        gateway_config = {
-            "model": {"default": "unconfigured", "provider": "custom:disabled"},
-            "providers": {},
-            "mcp_servers": {},
-            "toolsets": [],
-            "tools": {"tool_search": {"enabled": "off"}},
-            "platform_toolsets": {"api_server": []},
-            "agent": {
-                "max_turns": 32,
-                "run_budget_seconds": 900,
-                "agent_cache": {"max_size": 2, "protect_recent": 0},
-            },
-            "gateway": {
-                "multiplex_profiles": True,
-                "auto_multiplex_migration": False,
-                "api_server": {"max_concurrent_runs": 1},
-            },
-            "memory": {"memory_enabled": False, "user_profile_enabled": False},
-            "display": {"interim_assistant_messages": False},
-        }
-        config.atomic_private_write(
-            root / "config.yaml", json.dumps(gateway_config, indent=2)
-        )
-
-
 def prepare_profile(db, user_id, *, profile_root: Path | None = None) -> ProfileBinding:
-    """Create explicit administrator profiles; repeated preparation preserves keys."""
-    model = config.load_model()
-    root = profile_root or config.data_dir().parent / "hermes"
+    """Grant tools only to an explicitly selected HE administrator."""
+    from .tool_catalog import TOOL_CATALOG
+    config.load_model()
+    root = config.data_dir()
+    config.secure_directory(root)
     name = "he-user-" + str(user_id)
-    home = root / "profiles" / name
+    grant_path = root / (name + ".grant.json")
+    registry_path = root / "profiles.json"
     with write_transaction(db) as local:
         require_admin(local, user_id)
-        if local.execute(
-            select(AssistantRun.id)
-            .where(
-                AssistantRun.user_id == user_id,
-                AssistantRun.executor_exited_at.is_(None),
-            )
-            .limit(1)
-        ).first():
+        if local.execute(select(AssistantRun.id).where(
+            AssistantRun.user_id == user_id, AssistantRun.executor_exited_at.is_(None)
+        ).limit(1)).first():
             raise HTTPException(409, "assistant_profile_busy")
-        registry_path = config.data_dir() / "profiles.json"
-        registry = (
-            config.read_private_json(registry_path)
-            if registry_path.exists()
-            else {"profiles": {}}
-        )
-        if not isinstance(registry.get("profiles"), dict):
-            raise HTTPException(503, "assistant_unconfigured")
-        prepare_gateway_root(root)
-        config.secure_directory(root / "profiles")
-        config.secure_directory(home)
-        env_path = home / ".env"
-        values = _read_env(env_path) if env_path.exists() else {}
-        if values:
-            if any(
-                not values.get(k)
-                for k in ("API_SERVER_KEY", "HE_TOOL_TOKEN", "HE_API_KEY_GENERATION")
-            ):
-                raise HTTPException(503, "assistant_unconfigured")
-        else:
-            values = {
-                "API_SERVER_ENABLED": "true",
-                "API_SERVER_HOST": "0.0.0.0",
-                "API_SERVER_PORT": "8642",
-                "API_SERVER_KEY": secrets.token_urlsafe(48),
-                "HE_TOOL_TOKEN": secrets.token_urlsafe(48),
-                "HE_API_KEY_GENERATION": "1",
-                "HE_ASSISTANT_MODEL_KEY": model["api_key"],
-            }
-        try:
-            generation = int(values["HE_API_KEY_GENERATION"])
-        except ValueError:
-            raise HTTPException(503, "assistant_unconfigured") from None
-        token_hash = hash_tool_token(values["HE_TOOL_TOKEN"])
-        binding = ProfileBinding(
-            user_id=user_id,
-            profile_name=name,
-            api_key=values["API_SERVER_KEY"],
-            api_key_generation=generation,
-            tool_token_hash=token_hash,
-        )
+        registry = config.read_private_json(registry_path) if registry_path.exists() else {"profiles": {}}
         prior = registry["profiles"].get(str(user_id))
-        record = {
-            "user_id": user_id,
-            "profile_name": name,
-            "api_key": values["API_SERVER_KEY"],
-            "api_key_generation": generation,
-            "tool_token_hash": token_hash,
-        }
+        if grant_path.exists():
+            grant = config.read_private_json(grant_path)
+        elif prior is None:
+            grant = {"token": secrets.token_urlsafe(48), "tools": list(TOOL_CATALOG)}
+            config.atomic_private_write(grant_path, json.dumps(grant))
+        else:
+            raise HTTPException(503, "assistant_unconfigured")
+        record = {"user_id": user_id, "profile_name": name,
+                  "tool_token_hash": hash_tool_token(grant["token"]),
+                  "api_key_generation": (prior or {}).get("api_key_generation", 1)}
         if prior is not None and prior != record:
             raise HTTPException(409, "assistant_profile_binding_conflict")
+        binding = ProfileBinding.model_validate(record)
         row = local.get(AssistantToolIdentity, user_id)
         if row is None:
-            row = AssistantToolIdentity(
-                user_id=user_id,
-                profile_name=name,
-                tool_token_hash=token_hash,
-                credential_generation=generation,
-                enabled=False,
-            )
+            row = AssistantToolIdentity(user_id=user_id)
             local.add(row)
-        else:
-            row.enabled = False
-        local.flush()
-        if not env_path.exists():
-            config.atomic_private_write(
-                env_path, "\n".join(k + "=" + v for k, v in values.items()) + "\n"
-            )
-        if not (home / "config.yaml").exists():
-            config.atomic_private_write(home / "config.yaml", _profile_yaml(model))
-        if not (home / "SOUL.md").exists():
-            config.atomic_private_write(
-                home / "SOUL.md",
-                (config.template_dir() / "SOUL.md").read_text(encoding="utf-8"),
-            )
-        registry["profiles"][str(user_id)] = record
-        if prior is None:
-            config.atomic_private_write(registry_path, json.dumps(registry, indent=2))
         row.profile_name = name
-        row.tool_token_hash = token_hash
-        row.credential_generation = generation
+        row.tool_token_hash = binding.tool_token_hash
+        row.credential_generation = binding.api_key_generation
         row.enabled = True
         row.updated_at = utcnow()
+        if prior is None:
+            registry["profiles"][str(user_id)] = record
+            config.atomic_private_write(registry_path, json.dumps(registry, indent=2))
         return binding
-
-
-def _sync_profile_model_files(home: Path, model: dict):
-    env_path = home / ".env"
-    if env_path.exists():
-        values = _read_env(env_path)
-        if values.get("HE_ASSISTANT_MODEL_KEY") != model["api_key"]:
-            values["HE_ASSISTANT_MODEL_KEY"] = model["api_key"]
-            config.atomic_private_write(
-                env_path, "\n".join(k + "=" + v for k, v in values.items()) + "\n"
-            )
-    cfg_path = home / "config.yaml"
-    if not cfg_path.exists():
-        return
-    if cfg_path.is_symlink() or (os.name != "nt" and cfg_path.stat().st_mode & 0o077):
-        raise HTTPException(503, "assistant_storage_unavailable")
-    text = cfg_path.read_text(encoding="utf-8")
-    quoted_model = json.dumps(model["model"])
-    quoted_url = json.dumps(model["base_url"])
-    updated = re.sub(
-        r"(?m)^(\s*default:\s*).*$",
-        lambda m: m.group(1) + quoted_model,
-        text,
-        count=1,
-    )
-    updated = re.sub(
-        r"(?m)^(\s*base_url:\s*).*$",
-        lambda m: m.group(1) + quoted_url,
-        updated,
-        count=1,
-    )
-    updated = re.sub(
-        r"(?m)^(\s*default_model:\s*).*$",
-        lambda m: m.group(1) + quoted_model,
-        updated,
-        count=1,
-    )
-    wants_thinking_disabled = model["extra_body"].get("thinking") == {"type": "disabled"}
-    has_thinking_block = "      thinking:\n        type: disabled\n" in updated
-    if wants_thinking_disabled and not has_thinking_block:
-        updated = updated.replace(
-            "      max_tokens: 4096\n",
-            "      max_tokens: 4096\n      thinking:\n        type: disabled\n",
-            1,
-        )
-    elif not wants_thinking_disabled and has_thinking_block:
-        updated = updated.replace("      thinking:\n        type: disabled\n", "")
-    if updated != text:
-        config.atomic_private_write(cfg_path, updated)
 
 
 def update_model_config(db, user_id: int, request, *, profile_root: Path | None = None) -> dict:
@@ -367,7 +181,7 @@ def update_model_config(db, user_id: int, request, *, profile_root: Path | None 
         next_raw = dict(raw)
         next_raw["presets"] = next_presets
         config.atomic_private_write(
-            config.data_dir() / "hermes-model.json",
+            config.data_dir() / "model.json",
             json.dumps(next_raw, ensure_ascii=False, indent=2) + "\n",
         )
         return config.get_model_config_summary()
@@ -442,11 +256,9 @@ def update_model_config(db, user_id: int, request, *, profile_root: Path | None 
         "presets": stored_list,
     }
     config.atomic_private_write(
-        config.data_dir() / "hermes-model.json",
+        config.data_dir() / "model.json",
         json.dumps(next_raw, ensure_ascii=False, indent=2) + "\n",
     )
-    root = profile_root or config.data_dir().parent / "hermes"
-    _sync_profile_model_files(root / "profiles" / ("he-user-" + str(user_id)), validated)
     return config.get_model_config_summary()
 
 

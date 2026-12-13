@@ -6,8 +6,6 @@ services:
       HE_HARNESS_SOCKET: /run/harness/api.sock
       HE_ASSISTANT_ENABLED: "${HE_ASSISTANT_ENABLED:-0}"
       HE_ASSISTANT_DATA_DIR: /data/assistant
-      HE_ASSISTANT_TEMPLATE_DIR: /srv/deploy/hermes
-      HE_HERMES_URL: http://hermes-agent:8642
     volumes:
       - {type: bind, source: /home/user1/.local/share/he-harness/ipc/he, target: /run/harness, read_only: true, bind: {create_host_path: false}}
     networks:
@@ -43,18 +41,17 @@ services:
       - {type: bind, source: ./data/assistant-logs, target: /data/assistant-logs, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: /mnt/hdd, target: /mnt/hdd, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: ./data, target: /data, bind: {create_host_path: false}}
-      - {type: bind, source: ./deploy/hermes/empty-dir, target: /data/hermes, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: ./deploy/hermes/empty-dir, target: /data/assistant, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: ./deploy/hermes/empty-dir, target: /data/backups, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./deploy/assistant/empty-dir, target: /data/assistant, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./deploy/assistant/empty-dir, target: /data/backups, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: ./data/huggingface, target: /data/huggingface, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: ./deploy/hermes/empty-file, target: /data/deepseek.json, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: ./deploy/hermes/empty-file, target: /data/external_config.json, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: ./deploy/hermes/empty-file, target: /data/external_config.json.before-clash-bridge-20260712-0945, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: ./deploy/hermes/empty-file, target: /data/pawchive_stream.key, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: ./deploy/hermes/empty-file, target: /data/he-manager.db, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: ./deploy/hermes/empty-file, target: /data/media.db, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: ./deploy/hermes/empty-file, target: /data/library.db.backup-pre-5ee4ac3, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: ./deploy/hermes/empty-file, target: /data/library.db.before-remount-fix-20260622124619, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./deploy/assistant/empty-file, target: /data/deepseek.json, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./deploy/assistant/empty-file, target: /data/external_config.json, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./deploy/assistant/empty-file, target: /data/external_config.json.before-clash-bridge-20260712-0945, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./deploy/assistant/empty-file, target: /data/pawchive_stream.key, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./deploy/assistant/empty-file, target: /data/he-manager.db, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./deploy/assistant/empty-file, target: /data/media.db, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./deploy/assistant/empty-file, target: /data/library.db.backup-pre-5ee4ac3, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./deploy/assistant/empty-file, target: /data/library.db.before-remount-fix-20260622124619, read_only: true, bind: {create_host_path: false}}
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8021/healthz',timeout=3).read()"]
       interval: 15s
@@ -65,7 +62,7 @@ services:
 
   assistant-mcp:
     build: {context: ., dockerfile: integrations/he_mcp/Dockerfile}
-    image: ${HE_ASSISTANT_MCP_IMAGE:-he-manager-mcp:hermes-2.0.0}
+    image: ${HE_ASSISTANT_MCP_IMAGE:-he-manager-mcp:assistant}
     restart: unless-stopped
     environment: {HE_TOOLS_URL: "http://he-tools:8021"}
     networks:
@@ -86,35 +83,5 @@ services:
       start_period: 10s
     logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
 
-  hermes-agent:
-    image: nousresearch/hermes-agent@sha256:ffa4fbb471c2bc8c85fbcfc629347585cc1586c86d2e6db465d01203ce696d95
-    restart: unless-stopped
-    command: [gateway, run]
-    environment:
-      HERMES_HOME: /opt/data
-      HERMES_UID: "1000"
-      HERMES_GID: "1000"
-    # Root init remaps /etc/passwd and drops gateway to 1000:1000; image needs
-    # a writable rootfs for bootstrap. Runtime install tree remains root-owned.
-    networks:
-      assistant_internal: {}
-      assistant_egress: {}
-    security_opt: [no-new-privileges:true]
-    cap_drop: [NET_RAW]
-    cpus: 1.0
-    mem_limit: 768m
-    pids_limit: 256
-    stop_grace_period: 30s
-    volumes:
-      - {type: bind, source: ./data/hermes, target: /opt/data, bind: {create_host_path: false}}
-    healthcheck:
-      test: [CMD, /opt/hermes/.venv/bin/python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8642/health',timeout=3).read()"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 60s
-    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
-
 networks:
   assistant_internal: {internal: true}
-  assistant_egress: {}

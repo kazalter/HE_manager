@@ -98,10 +98,10 @@ class AssistantHTTPAcceptanceTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.run = response.json()
         self.context = {"session_id": self.sid, "run_id": self.run["id"]}
-        env = identity._read_env(self.f.root / "hermes/profiles/he-user-1/.env")
-        self.tool_token = env["HE_TOOL_TOKEN"]
+        env = json.loads((self.f.root / "assistant/he-user-1.grant.json").read_text())
+        self.tool_token = env["token"]
         self.env_a = env
-        self.env_b = identity._read_env(self.f.root / "hermes/profiles/he-user-2/.env")
+        self.env_b = json.loads((self.f.root / "assistant/he-user-2.grant.json").read_text())
 
     def headers(self, uid=1):
         return {"Authorization": "Bearer " + self.tokens[uid]}
@@ -213,11 +213,11 @@ class AssistantHTTPAcceptanceTests(unittest.TestCase):
             ).json()["items"],
             [],
         )
-        self.assertTrue((self.f.root / "hermes/profiles/he-user-1/.env").exists())
+        self.assertTrue((self.f.root / "assistant/he-user-1.grant.json").exists())
 
     def test_profile_and_http_ownership_tool_user_tokens_are_separate(self):
-        self.assertNotEqual(self.env_a["API_SERVER_KEY"], self.env_b["API_SERVER_KEY"])
-        self.assertNotEqual(self.env_a["HE_TOOL_TOKEN"], self.env_b["HE_TOOL_TOKEN"])
+        self.assertNotIn("API_SERVER_KEY", self.env_a)
+        self.assertNotEqual(self.env_a["token"], self.env_b["token"])
         proposal = self.tool(
             "propose_media_update", {"media_id": 1, "patch": {"rating": 5}}
         )
@@ -232,7 +232,7 @@ class AssistantHTTPAcceptanceTests(unittest.TestCase):
                 self.public.get(path, headers=self.headers(2)).status_code, 404, path
             )
         preview = self.preview(proposal)
-        for token in (self.tool_token, self.env_a["API_SERVER_KEY"]):
+        for token in (self.tool_token, self.env_b["token"]):
             response = self.public.post(
                 "/assistant/proposals/" + proposal["id"] + "/confirm",
                 headers={"Authorization": "Bearer " + token},
@@ -344,19 +344,19 @@ class AssistantDeploymentContractTests(unittest.TestCase):
         services = config["services"]
         self.assertEqual(
             set(services),
-            {"backend", "assistant-tools", "assistant-mcp", "hermes-agent"},
+            {"backend", "assistant-tools", "assistant-mcp"},
         )
         self.assertNotIn("depends_on", services["backend"])
         self.assertEqual(
-            services["backend"]["environment"]["HE_HERMES_URL"],
-            "http://hermes-agent:8642",
+            services["backend"]["environment"]["HE_HARNESS_SOCKET"],
+            "/run/harness/api.sock",
         )
         self.assertEqual(
             set(services["backend"]["networks"]), {"default", "assistant_internal"}
         )
         self.assertTrue(config["networks"]["assistant_internal"]["internal"])
-        self.assertNotIn("internal", config["networks"]["assistant_egress"])
-        for name in ("assistant-tools", "assistant-mcp", "hermes-agent"):
+        self.assertNotIn("assistant_egress", config["networks"])
+        for name in ("assistant-tools", "assistant-mcp"):
             service = services[name]
             self.assertNotIn("ports", service)
             self.assertFalse(service.get("privileged", False))
@@ -375,10 +375,8 @@ class AssistantDeploymentContractTests(unittest.TestCase):
         self.assertEqual(
             set(services["assistant-mcp"]["networks"]), {"assistant_internal"}
         )
-        self.assertEqual(
-            set(services["hermes-agent"]["networks"]),
-            {"assistant_internal", "assistant_egress"},
-        )
+        self.assertTrue(any(v["target"] == "/run/harness" and v["read_only"]
+                            for v in services["backend"]["volumes"]))
         self.assertNotIn("volumes", services["assistant-mcp"])
         self.assertEqual(services["assistant-tools"]["user"], "1000:1000")
         masks = {
@@ -388,7 +386,6 @@ class AssistantDeploymentContractTests(unittest.TestCase):
         }
         for name in (
             "assistant",
-            "hermes",
             "backups",
             "deepseek.json",
             "external_config.json",
@@ -406,30 +403,13 @@ class AssistantDeploymentContractTests(unittest.TestCase):
             "internal_app:app", " ".join(services["assistant-tools"]["command"])
         )
 
-    def test_gateway_bootstrap_has_no_default_he_tools_or_shared_credentials(self):
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary) / "hermes"
-            self.assertTrue(
-                hasattr(identity, "prepare_gateway_root"),
-                "gateway bootstrap is missing",
-            )
-            identity.prepare_gateway_root(root)
-            env = identity._read_env(root / ".env")
-            self.assertGreaterEqual(len(env["API_SERVER_KEY"]), 32)
-            self.assertNotIn("HE_TOOL_TOKEN", env)
-            self.assertNotIn("HE_ASSISTANT_MODEL_KEY", env)
-            before = (root / ".env").read_bytes()
-            identity.prepare_gateway_root(root)
-            self.assertEqual((root / ".env").read_bytes(), before)
-            import yaml
-
-            cfg = yaml.safe_load((root / "config.yaml").read_text())
-            self.assertEqual(cfg["platform_toolsets"]["api_server"], [])
-            self.assertEqual(cfg.get("mcp_servers", {}), {})
-            self.assertTrue(cfg["gateway"]["multiplex_profiles"])
-            self.assertFalse(cfg["gateway"]["auto_multiplex_migration"])
+    def test_no_shared_gateway_credentials(self):
+        import yaml
+        root = Path(__file__).resolve().parents[2]
+        compose = yaml.safe_load((root / "docker-compose.assistant.yml").read_text())
+        self.assertNotIn("hermes-agent", compose["services"])
+        self.assertNotIn("HE_HERMES_URL", compose["services"]["backend"]["environment"])
+        self.assertFalse(hasattr(identity, "prepare_gateway_root"))
 
     def test_deployment_inventory_fails_closed_on_new_files_and_symlinked_database(
         self,

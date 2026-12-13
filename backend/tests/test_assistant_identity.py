@@ -214,12 +214,11 @@ class AssistantIdentityTests(unittest.TestCase):
                 "__pycache__", "*.db", "*.db-wal", "*.db-shm"
             ),
         )
-        shutil.copytree(repo / "deploy/hermes", image / "deploy/hermes")
         (image / "scripts").mkdir()
         shutil.copyfile(
-            repo / "scripts/prepare_hermes.py", image / "scripts/prepare_hermes.py"
+            repo / "scripts/prepare_assistant.py", image / "scripts/prepare_assistant.py"
         )
-        model_path = self.root / "assistant/hermes-model.json"
+        model_path = self.root / "assistant/model.json"
         model_path.parent.mkdir(mode=0o700)
         key = "synthetic_cli_key_" + ("e" * 40)
         model_path.write_text(
@@ -239,11 +238,9 @@ class AssistantIdentityTests(unittest.TestCase):
         result = subprocess.run(
             [
                 sys.executable,
-                str(image / "scripts/prepare_hermes.py"),
+                str(image / "scripts/prepare_assistant.py"),
                 "--user-id",
                 "2",
-                "--profile-root",
-                str(image / "hermes"),
             ],
             cwd=image,
             env=environment,
@@ -254,42 +251,21 @@ class AssistantIdentityTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "PASS profile_prepared he-user-2")
         self.assertNotIn(key, result.stdout + result.stderr)
-        self.assertTrue((image / "hermes/profiles/he-user-2/config.yaml").is_file())
+        self.assertTrue((self.root / "assistant/he-user-2.grant.json").is_file())
 
-    def test_runtime_template_directory_is_used_outside_repository_layout(self):
+    def test_registry_does_not_allow_silent_replacement_of_a_missing_grant(self):
         from datetime import datetime
-
         run = self.db.get(self.models.AssistantRun, self.rid)
         run.executor_exited_at = datetime.utcnow()
-        run.status = "completed"
         self.db.commit()
-        model_path = self.root / "assistant/hermes-model.json"
-        model_path.parent.mkdir(mode=0o700)
-        model_path.write_text(
-            json.dumps(
-                {
-                    "model": "fixture-model",
-                    "base_url": "https://model.example/v1",
-                    "api_key": "synthetic_" + ("d" * 40),
-                }
-            )
-        )
-        model_path.chmod(0o600)
-        templates = self.root / "image-templates"
-        templates.mkdir()
-        source = (
-            Path(__file__).resolve().parents[2] / "deploy/hermes/config.example.yaml"
-        )
-        (templates / "config.example.yaml").write_text(source.read_text())
-        (templates / "SOUL.md").write_text("Synthetic image template marker")
-        with patch.dict(os.environ, {"HE_ASSISTANT_TEMPLATE_DIR": str(templates)}):
-            self.identity.prepare_profile(self.db, 1, profile_root=self.root / "hermes")
-        self.assertEqual(
-            (self.root / "hermes/profiles/he-user-1/SOUL.md").read_text(),
-            "Synthetic image template marker",
-        )
+        with patch.object(self.config, "load_model", return_value={}):
+            self.identity.prepare_profile(self.db, 1)
+            (self.root / "assistant/he-user-1.grant.json").unlink()
+            with self.assertRaises(HTTPException) as error:
+                self.identity.prepare_profile(self.db, 1)
+            self.assertEqual(error.exception.status_code, 503)
 
-    def test_prepare_profile_is_idempotent_and_does_not_copy_raw_tool_token_to_he(self):
+    def test_prepare_profile_is_idempotent_and_keeps_raw_tool_token_out_of_registry(self):
         from datetime import datetime
 
         run = self.db.get(self.models.AssistantRun, self.rid)
@@ -303,7 +279,7 @@ class AssistantIdentityTests(unittest.TestCase):
             "base_url": "https://model.example/v1",
             "api_key": "synthetic_model_key_" + ("c" * 40),
         }
-        model_path = self.root / "assistant/hermes-model.json"
+        model_path = self.root / "assistant/model.json"
         model_path.parent.mkdir(mode=0o700)
         model_path.write_text(json.dumps(model))
         model_path.chmod(0o600)
@@ -311,23 +287,19 @@ class AssistantIdentityTests(unittest.TestCase):
         first = prepare(self.db, 1, profile_root=profile_root)
         he_cfg = self.root / "assistant/profiles.json"
         before = he_cfg.read_bytes()
-        env_path = profile_root / "profiles/he-user-1/.env"
+        env_path = self.root / "assistant/he-user-1.grant.json"
         before_env = env_path.read_bytes()
         prefs = env_path.parent / "memories/USER.md"
         prefs.parent.mkdir(exist_ok=True)
         prefs.write_text("Keep preferences")
         second = prepare(self.db, 1, profile_root=profile_root)
         self.assertEqual(
-            first.api_key.get_secret_value(), second.api_key.get_secret_value()
+            first.tool_token_hash, second.tool_token_hash
         )
         self.assertEqual(before, he_cfg.read_bytes())
         self.assertEqual(before_env, env_path.read_bytes())
         self.assertEqual(prefs.read_text(), "Keep preferences")
-        raw_tool = next(
-            line.partition("=")[2]
-            for line in env_path.read_text().splitlines()
-            if line.startswith("HE_TOOL_TOKEN=")
-        )
+        raw_tool = json.loads(env_path.read_text())["token"]
         self.assertNotIn(raw_tool, he_cfg.read_text())
         self.assertNotIn(model["api_key"], he_cfg.read_text())
         stored = self.db.get(self.models.AssistantToolIdentity, 1)
@@ -340,4 +312,4 @@ class AssistantIdentityTests(unittest.TestCase):
             self.assertEqual(env_path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(env_path.parent.stat().st_mode & 0o777, 0o700)
         self.assertNotIn(raw_tool, repr(first))
-        self.assertNotIn(first.api_key.get_secret_value(), repr(first))
+        self.assertIsNone(first.api_key)

@@ -72,7 +72,7 @@ class ProfileBinding(DTO):
     model_config = ConfigDict(extra="forbid", frozen=True)
     user_id: PositiveID
     profile_name: str
-    api_key: SecretStr = Field(repr=False)
+    api_key: SecretStr | None = Field(default=None, repr=False)
     api_key_generation: PositiveID
     tool_token_hash: str
 

@@ -22,8 +22,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
 
 # App package only — DB and media live on mounted volumes, never in the image.
 COPY backend/app ./app
-COPY deploy/hermes ./deploy/hermes
-COPY scripts/prepare_hermes.py ./scripts/prepare_hermes.py
+COPY deploy/assistant ./deploy/assistant
+COPY scripts/prepare_assistant.py ./scripts/prepare_assistant.py
 
 # Pre-create the mount targets so first boot works even before a bind exists.
 # The app derives these from cwd=/srv: .thumbnails -> /srv/.thumbnails, and

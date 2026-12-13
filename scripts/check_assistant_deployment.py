@@ -30,6 +30,10 @@ def validate_compose(root, config):
     root = Path(root).resolve()
     services = config["services"]
     tools = services["assistant-tools"]
+    socket_view = next((v for v in services["backend"]["volumes"] if v["target"] == "/run/harness"), None)
+    if ("hermes-agent" in services or not socket_view or not socket_view.get("read_only")
+            or services["backend"]["environment"].get("HE_HARNESS_SOCKET") != "/run/harness/api.sock"):
+        raise ValueError("assistant_transport_invalid")
     if (
         tools["environment"]["HE_DATABASE_URL"] != "sqlite:////data/library.db"
         or services["backend"]["environment"]["HE_DATABASE_URL"]
@@ -73,17 +77,16 @@ def validate_compose(root, config):
                 or not source.is_dir()
             ):
                 raise ValueError("assistant_data_mask_invalid")
-        elif source.resolve() == root / "deploy/hermes/empty-file":
+        elif source.resolve() == root / "deploy/assistant/empty-file":
             if source.read_bytes() != b"{}\n":
                 raise ValueError("assistant_data_mask_invalid")
-        elif source.resolve() == root / "deploy/hermes/empty-dir":
+        elif source.resolve() == root / "deploy/assistant/empty-dir":
             if sorted(p.name for p in source.iterdir()) != ["README"]:
                 raise ValueError("assistant_data_mask_invalid")
         else:
             raise ValueError("assistant_data_mask_invalid")
         masked.add(target.removeprefix("/data/"))
     if not {
-        "hermes",
         "assistant",
         "backups",
         "deepseek.json",
@@ -100,7 +103,7 @@ def validate_compose(root, config):
             raise ValueError("assistant_database_owner_invalid")
     if Path(data["source"]).stat().st_uid != 1000:
         raise ValueError("assistant_database_owner_invalid")
-    for name in ("assistant-tools", "assistant-mcp", "hermes-agent"):
+    for name in ("assistant-tools", "assistant-mcp"):
         service = services[name]
         if (
             service.get("ports")

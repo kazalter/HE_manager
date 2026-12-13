@@ -9,7 +9,9 @@
 frontend/
 android-app/
 scripts/*
-!scripts/prepare_hermes.py
+!scripts/prepare_assistant.py
+backend/app/assistant/hermes_client.py
+deploy/hermes/
 he.ps1
 he-server.ps1
 *.bat

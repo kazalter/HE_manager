@@ -59,7 +59,7 @@ def get_profile(user_id: int) -> ProfileBinding:
         if (
             binding.user_id != user_id
             or binding.profile_name != "he-user-" + str(user_id)
-            or len(binding.api_key.get_secret_value()) < 32
+            or (binding.api_key is not None and len(binding.api_key.get_secret_value()) < 32)
             or len(binding.tool_token_hash) != 64
         ):
             raise ValueError
@@ -107,7 +107,7 @@ def _validate_model_record(raw: dict) -> dict:
 
 
 def _raw_model_source() -> tuple[dict, bool]:
-    path = data_dir() / "hermes-model.json"
+    path = data_dir() / "model.json"
     if path.exists():
         return read_private_json(path), True
     from ..ai_config import (
@@ -283,17 +283,3 @@ def atomic_private_write(path: Path, text: str):
             path.chmod(0o600)
     finally:
         temporary.unlink(missing_ok=True)
-
-
-def template_dir() -> Path:
-    explicit = os.getenv("HE_ASSISTANT_TEMPLATE_DIR")
-    if explicit:
-        return Path(explicit)
-    source = Path(__file__).resolve()
-    for candidate in (
-        source.parents[3] / "deploy/hermes",
-        source.parents[2] / "deploy/hermes",
-    ):
-        if candidate.is_dir():
-            return candidate
-    raise HTTPException(503, "assistant_template_invalid")

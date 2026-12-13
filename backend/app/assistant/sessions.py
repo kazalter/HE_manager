@@ -14,7 +14,7 @@ from sqlalchemy import select
 from .. import database
 from . import config, schemas, store
 from .models import AssistantSession, AssistantRun, AssistantProposal
-from .hermes_client import HermesClient, UpstreamError
+from .run_transport import UpstreamError
 
 logger = logging.getLogger(__name__)
 _CLIENT = None
@@ -47,14 +47,8 @@ def build_assistant_instructions(context: schemas.ToolContext, capabilities: sch
 def get_client():
     global _CLIENT
     if _CLIENT is None:
-        socket = os.environ.get("HE_HARNESS_SOCKET")
-        if socket:
-            from .harness_client import HarnessClient
-            _CLIENT = HarnessClient(os.getenv("HE_HERMES_URL", "http://hermes:8642"), socket)
-        else:
-            _CLIENT = HermesClient(
-                base_url=os.getenv("HE_HERMES_URL", "http://hermes:8642")
-            )
+        from .harness_client import HarnessClient
+        _CLIENT = HarnessClient(os.getenv("HE_HARNESS_SOCKET", "/run/harness/api.sock"))
     return _CLIENT
 
 
@@ -775,7 +769,7 @@ async def stream_events(db, user_id, run_id, *, last_event_id=None, client=None)
                 partial += delta
                 yield event(row, "text_delta", {"delta": delta}, seq)
             elif kind == "message.interim":
-                # Pinned Hermes can identify commentary after streaming it. Retract
+                # A streaming client can identify commentary after streaming it. Retract
                 # that partial projection; it never becomes canonical final output.
                 text = raw.get("text")
                 if (

@@ -74,7 +74,7 @@ class AssistantProxyTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         try:
             self.service = importlib.import_module("app.assistant.sessions")
-            self.client_module = importlib.import_module("app.assistant.hermes_client")
+            self.client_module = importlib.import_module("app.assistant.run_transport")
         except ModuleNotFoundError:
             self.fail("Hermes session adapter is not implemented")
         self.f = assistant_fixture(self)

@@ -18,7 +18,7 @@ async def chunks(data, size=1):
 class AssistantSSEParserTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         try:
-            self.module = importlib.import_module("app.assistant.hermes_client")
+            self.module = importlib.import_module("app.assistant.run_transport")
         except ModuleNotFoundError:
             self.fail("Hermes SSE parser is missing")
 
@@ -76,7 +76,7 @@ class AssistantSSETests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         try:
             self.service = importlib.import_module("app.assistant.sessions")
-            self.module = importlib.import_module("app.assistant.hermes_client")
+            self.module = importlib.import_module("app.assistant.run_transport")
         except ModuleNotFoundError:
             self.fail("Assistant streaming projection is missing")
         self.f = assistant_fixture(self)

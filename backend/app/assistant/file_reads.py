@@ -18,7 +18,7 @@ from .readonly import page
 from .tool_catalog import TOOL_CATALOG
 
 FILE_TOOLS = frozenset(("list_directory", "read_text", "get_media_preview"))
-BLOCKED = {".git", ".env", "node_modules", "profiles.json", "deepseek.json", "external_config.json", "hermes-model.json", "library.db"}
+BLOCKED = {".git", ".env", "node_modules", "profiles.json", "deepseek.json", "external_config.json", "hermes-model.json", "model.json", "library.db"}
 SECRET_EXT = {".pem", ".key", ".p12", ".pfx", ".db", ".sqlite", ".sqlite3"}
 
 def clean_parts(relative):

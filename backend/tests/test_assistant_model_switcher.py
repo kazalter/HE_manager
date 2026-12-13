@@ -37,7 +37,7 @@ class AssistantModelSwitcherTests(unittest.TestCase):
         self.db.commit()
 
         self.model_key = "synthetic_deepseek_key_" + ("a" * 30)
-        self.model_path = self.root / "assistant/hermes-model.json"
+        self.model_path = self.root / "assistant/model.json"
         self.model_path.parent.mkdir(parents=True, mode=0o700)
         self.model_path.write_text(
             json.dumps(
@@ -80,7 +80,7 @@ class AssistantModelSwitcherTests(unittest.TestCase):
         )
         self.assertNotIn(self.model_key, json.dumps(summary))
 
-    def test_switch_builtin_preset_and_save_custom_preset_syncs_profile_files(self):
+    def test_switch_builtin_preset_and_save_custom_preset_preserves_grants(self):
         switched = self.identity.update_model_config(
             self.db,
             1,
@@ -89,10 +89,8 @@ class AssistantModelSwitcherTests(unittest.TestCase):
         )
         self.assertEqual(switched["model"], "deepseek-v4-pro")
         self.assertFalse(switched["thinking_disabled"])
-        cfg_text = (self.profile_root / "profiles/he-user-1/config.yaml").read_text()
-        self.assertIn('default: "deepseek-v4-pro"', cfg_text)
-        self.assertIn('default_model: "deepseek-v4-pro"', cfg_text)
-        self.assertNotIn("thinking:\n        type: disabled", cfg_text)
+        self.assertEqual(self.config.load_model()["model"], "deepseek-v4-pro")
+        grant = (self.root / "assistant/he-user-1.grant.json").read_bytes()
 
         new_key = "synthetic_custom_key_" + ("b" * 30)
         custom = self.identity.update_model_config(
@@ -113,10 +111,9 @@ class AssistantModelSwitcherTests(unittest.TestCase):
         self.assertNotIn(new_key, json.dumps(custom))
         self.assertTrue(any(p["model"] == "gpt-4o-mini" and p["custom"] for p in custom["presets"]))
 
-        env_text = (self.profile_root / "profiles/he-user-1/.env").read_text()
-        self.assertIn("HE_ASSISTANT_MODEL_KEY=" + new_key, env_text)
-        cfg_text_2 = (self.profile_root / "profiles/he-user-1/config.yaml").read_text()
-        self.assertIn('base_url: "https://api.openai.com/v1"', cfg_text_2)
+        self.assertEqual(self.config.load_model()["api_key"], new_key)
+        self.assertEqual(self.config.load_model()["base_url"], "https://api.openai.com/v1")
+        self.assertEqual(grant, (self.root / "assistant/he-user-1.grant.json").read_bytes())
 
         # Switch back to DeepSeek preset and delete custom preset
         custom_id = next(p["id"] for p in custom["presets"] if p["custom"])
