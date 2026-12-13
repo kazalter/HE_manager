@@ -20,6 +20,7 @@ Count = Annotated[int, Field(ge=0, strict=True)]
 Limit = Annotated[int, Field(ge=1, le=50, strict=True)]
 MediaType = Literal["video", "manga", "image", "audio"]
 ToolName = Literal[
+    "query_sql",
     "search_media",
     "get_media_detail",
     "get_library_stats",
@@ -50,6 +51,17 @@ ToolName = Literal[
 
 class DTO(BaseModel):
     model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+
+class SQLQuery(DTO):
+    sql: str = Field(default="", max_length=32768, description="单条 SQLite 查询。留空列出业务表和字段。")
+
+
+class SQLResult(DTO):
+    columns: list[str]
+    rows: list[list[str | int | float | None]]
+    has_more: bool
+    error: str
 
 
 class ToolErrorDTO(DTO):
@@ -613,6 +625,7 @@ class SelectionRequest(DTO):
 
 
 RESULT_TYPES = {
+    "query_sql": SQLResult,
     # Decode historical results only. No callable tool is registered for this name.
     "manage_library": ActionResultDTO,
     "search_media": MediaPageDTO,
@@ -648,6 +661,7 @@ class ToolResultDTO(DTO):
     context: ToolContext | None = None
     result: (
         ActionResultDTO
+        | SQLResult
         | MediaPageDTO
         | MediaDetailDTO
         | StatsDTO

@@ -140,3 +140,17 @@ class RoutinePermissionTests(unittest.TestCase):
         self.new_turn()
         self.assertEqual(self.propose().status_code, 409)
         self.assertEqual(self.f.db.query(AssistantProposal).count(), 0)
+
+    def test_sql_read_through_authenticated_tool_never_changes_business_data(self):
+        before = business_snapshot(self.f.engine)
+        for sql, ok in (("SELECT count(*) FROM media", True),
+                        ("SELECT * FROM users", False),
+                        ("UPDATE media SET rating=1", False)):
+            response = self.private.post('/tools/query_sql', json={
+                'context': self.f.context.model_dump(mode='json'), 'args': {'sql': sql}},
+                headers={'Authorization': 'Bearer ' + self.f.token})
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()['result']
+            self.assertEqual(bool(result['rows']), ok, result)
+            self.assertEqual(bool(result['error']), not ok, result)
+        self.assertEqual(business_snapshot(self.f.engine), before)

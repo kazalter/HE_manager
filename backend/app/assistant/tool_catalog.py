@@ -23,6 +23,7 @@ TOOL_CATALOG = {}
 def register(name, args_type, description, mode="read"):
     TOOL_CATALOG[name] = ToolSpec(name, args_type, s.RESULT_TYPES[name], description, mode)
 
+register("query_sql", s.SQLQuery, "自己编写 SQLite 只读 SQL 查 HE 实时业务库。传空字符串查看表名和列名。支持 SELECT、WITH、联表、聚合、窗口函数和 JSON。时间存储为 UTC。has_more 为真用稳定排序和 LIMIT/OFFSET 继续，error 非空请纠正后重查。")
 register("search_media", s.MediaQuery, "查媒体库明细和入库时间，支持last_days或入库日期区间、分类、收藏等筛选，sort=newest按入库时间倒序。只问数量用get_library_stats。")
 register("get_media_detail", DetailArgs, "按媒体 ID 读取资料，不修改阅读进度。")
 register("get_library_stats", s.StatsQuery, "直接查媒体库统计数量、按类型、收藏、已看和大小。最近N天新增传last_days=N（含今天），指定入库起止日期用start_date和end_date，按北京时间。支持类型、收藏、标签、评分、目录等组合筛选；趋势用group_by=day或month，省略的日期为零。分组超100项按next_group_offset翻页，total始终为全部匹配数。")

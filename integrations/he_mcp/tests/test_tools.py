@@ -33,6 +33,8 @@ HISTORICAL_NAMES = {
 }
 PAGE = {"items": [], "total": 0, "offset": 0, "has_more": False}
 READ_CASES = {
+    "query_sql": ({"sql": "SELECT count(*) AS n FROM media"},
+                  {"columns": ["n"], "rows": [[3]], "has_more": False, "error": ""}),
     "search_media": ({"query": "你好"}, PAGE),
     "get_media_detail": (
         {"media_id": 1},

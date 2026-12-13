@@ -12,6 +12,7 @@ from . import schemas
 
 READ_TOOLS = frozenset(
     {
+        "query_sql",
         "search_media",
         "get_media_detail",
         "get_library_stats",
@@ -29,6 +30,7 @@ class DetailQuery(schemas.ScopeQuery):
 
 
 ARGS = {
+    "query_sql": schemas.SQLQuery,
     "search_media": schemas.MediaQuery,
     "get_media_detail": DetailQuery,
     "get_library_stats": schemas.StatsQuery,
@@ -261,7 +263,10 @@ def execute_read_tool(db, principal, context, name, args):
         query = ARGS[name].model_validate(args)
     except ValidationError:
         raise HTTPException(422, "assistant_invalid_tool_args") from None
-    if name == "search_media":
+    if name == "query_sql":
+        from .sql_reader import query as run_sql
+        result = run_sql(db.get_bind().url.database, query.sql)
+    elif name == "search_media":
         rows, _, _ = filtered_media(db, query)
         rows = rows.options(selectinload(models.Media.tags))
         m = models.Media
