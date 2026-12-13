@@ -1,6 +1,7 @@
 """Private tool app: no main lifespan, schedulers, public routes or migrations."""
 
 import json
+import os
 from uuid import uuid4
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -109,16 +110,13 @@ def execute_and_record(db, token, body, name):
         TOOL_CATALOG[name].args_type.model_validate(body.args)
     except ValidationError:
         raise HTTPException(422, "assistant_invalid_tool_args") from None
-    if name in {"get_project_status", "manage_library"}:
+    if name == "get_project_status":
         import urllib.request
-        target = "project-state" if name == "get_project_status" else "manage-library"
         payload = {"context": body.context.model_dump(mode="json")}
-        if name == "manage_library":
-            payload["args"] = body.args
         backend_base = os.getenv("HE_TOOLS_BACKEND_URL", "http://backend:8010").rstrip("/")
-        request = urllib.request.Request(backend_base + "/assistant/internal/" + target, data=canonical_json(payload).encode(), headers={"Authorization":"Bearer "+token, "Content-Type":"application/json"})
+        request = urllib.request.Request(backend_base + "/assistant/internal/project-state", data=canonical_json(payload).encode(), headers={"Authorization":"Bearer "+token, "Content-Type":"application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=20 if name == "manage_library" else 5) as response:
+            with urllib.request.urlopen(request, timeout=5) as response:
                 raw=response.read(131073)
             if len(raw)>131072:
                 raise ValueError

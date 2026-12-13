@@ -471,7 +471,7 @@ onBeforeUnmount(() => {
         <summary class="flex min-h-9 cursor-pointer items-center justify-between gap-2 text-xs font-medium text-subtle hover:text-ink focus-ring">
           <span class="flex min-w-0 items-center gap-1.5">
             <ShieldCheck :size="13" class="shrink-0 text-accent" aria-hidden="true" />
-            <span class="truncate">读取无需审批 · 日常修改按你的要求执行</span>
+            <span class="truncate">查询免审批 · 所有修改需审批</span>
           </span>
           <ChevronDown :size="14" class="assistant-cap-chevron shrink-0 text-subtle" aria-hidden="true" />
         </summary>
@@ -479,8 +479,7 @@ onBeforeUnmount(() => {
           <template v-if="capabilities">
             <p>可连续查询媒体资料、作者、文件目录、任务、日志和存储状态。</p>
             <p>文件读取范围：{{ readableRoots || '暂无可读目录' }}</p>
-            <p v-if="capabilities.action_tools?.length">你在聊天中明确要求后，资料、评分、收藏、已读状态、标签改名与扫描维护可直接执行，并保留执行记录。</p>
-            <p>只要建议或预览时不会修改。文件改名 / 移动与标签合并仍需审批；不支持永久删除媒体、清库或覆盖文件。</p>
+            <p>收藏、评分、已读、标签、文件移动、扫描和维护都需逐项审批。聊天确认无效。禁止永久删除媒体、清库或覆盖文件。</p>
             <p v-if="!capabilities.image_analysis_supported">可查看媒体预览；当前模型未分析图片、音视频内容。</p>
           </template>
           <p v-else>能力信息暂不可用，请稍后重新连接。</p>
@@ -705,7 +704,7 @@ onBeforeUnmount(() => {
               <p v-if="!availability.enabled" class="mb-2 text-xs leading-relaxed text-muted">管家暂未启用，历史和停止操作仍可使用。</p>
               <div class="flex items-start gap-2 text-xs leading-relaxed text-subtle">
                 <ShieldCheck :size="15" class="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
-                <p>可读取 HE 项目；明确要求的日常修改可直接执行。账号凭据默认隐藏。</p>
+                <p>可直接查询 HE 项目。所有修改都需你在审批中确认。账号凭据默认隐藏。</p>
               </div>
             </div>
           </aside>
@@ -762,7 +761,7 @@ onBeforeUnmount(() => {
               <summary class="flex min-h-10 cursor-pointer items-center justify-between gap-2 text-xs font-medium text-subtle hover:text-ink focus-ring sm:text-sm">
                 <span class="flex min-w-0 items-center gap-2">
                   <ShieldCheck :size="14" class="shrink-0 text-accent" aria-hidden="true" />
-                  <span class="truncate">读取无需审批 · 日常修改按你的要求执行</span>
+                  <span class="truncate">查询免审批 · 所有修改需审批</span>
                 </span>
                 <ChevronDown :size="15" class="assistant-cap-chevron shrink-0 text-subtle" aria-hidden="true" />
               </summary>
@@ -770,8 +769,7 @@ onBeforeUnmount(() => {
                 <template v-if="capabilities">
                   <p>可连续查询媒体资料、作者、文件目录、任务、日志和存储状态。</p>
                   <p>文件读取范围：{{ readableRoots || '暂无可读目录' }}</p>
-                  <p v-if="capabilities.action_tools?.length">你在聊天中明确要求后，资料、评分、收藏、已读状态、标签改名与扫描维护可直接执行，并保留执行记录。</p>
-                  <p>只要建议或预览时不会修改。文件改名 / 移动与标签合并仍需审批；不支持永久删除媒体、清库或覆盖文件。</p>
+                  <p>收藏、评分、已读、标签、文件移动、扫描和维护都需逐项审批。聊天确认无效。禁止永久删除媒体、清库或覆盖文件。</p>
                   <p v-if="!capabilities.image_analysis_supported">可查看媒体预览；当前模型未分析图片、音视频内容。</p>
                 </template>
                 <p v-else>能力信息暂不可用，请稍后重新连接。</p>

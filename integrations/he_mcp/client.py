@@ -78,7 +78,7 @@ class HeToolClient:
         except (ValidationError, TypeError, ValueError):
             raise ToolError("he_invalid_tool_arguments") from None
         attempts = 2 if name in READ_TOOLS else 1
-        timeout = 30 if TOOL_CATALOG[name].mode == "action" else 10
+        timeout = 10
         for attempt in range(attempts):
             try:
                 async with asyncio.timeout(timeout + 2):

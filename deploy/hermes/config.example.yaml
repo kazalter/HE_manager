@@ -42,7 +42,6 @@ mcp_servers:
     tools:
       include:
         - search_media
-        - manage_library
         - get_media_detail
         - get_library_stats
         - recommend_media

@@ -598,24 +598,6 @@ class FileMoveArgs(ProposalReason):
     destination_folder_id: PositiveID
     destination_relative_path: str = Field(min_length=1,max_length=4096)
 
-class DirectMediaUpdate(DTO):
-    kind: Literal['media_update']
-    media_id: PositiveID
-    patch: MediaPatch
-class DirectBatchUpdate(BatchUpdateArgs):
-    kind: Literal['media_batch_update']
-class DirectTagRename(TagRenameArgs):
-    kind: Literal['tag_rename']
-class DirectScan(DTO):
-    kind: Literal['scan']
-    folder_id: PositiveID
-class DirectMaintenance(MaintenanceArgs):
-    kind: Literal['maintenance']
-class ManageLibraryArgs(DTO):
-    operation: Annotated[
-        DirectMediaUpdate | DirectBatchUpdate | DirectTagRename | DirectScan | DirectMaintenance,
-        Field(discriminator='kind'),
-    ]
 class OperationPreviewDTO(DTO):
     kind: str
     target_id: Count = 0
@@ -631,6 +613,7 @@ class SelectionRequest(DTO):
 
 
 RESULT_TYPES = {
+    # Decode historical results only. No callable tool is registered for this name.
     "manage_library": ActionResultDTO,
     "search_media": MediaPageDTO,
     "get_media_detail": MediaDetailDTO,

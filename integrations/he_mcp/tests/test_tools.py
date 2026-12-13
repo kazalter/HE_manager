@@ -103,7 +103,7 @@ PROPOSAL_ARGS = {
     },
 }
 ACTION_ARGS = {"manage_library": {"operation": {"kind": "media_update", "media_id": 1, "patch": {"rating": 4}}}}
-NAMES = set(READ_CASES) | set(PROPOSAL_ARGS) | set(ACTION_ARGS)
+NAMES = set(READ_CASES) | set(PROPOSAL_ARGS)
 CONTEXT = {"session_id": str(uuid4()), "run_id": str(uuid4())}
 TOKEN_A = "test-admin-a-" + "a" * 32
 TOKEN_B = "test-admin-b-" + "b" * 32
@@ -173,9 +173,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             )
         if body["context"] != CONTEXT:
             return JSONResponse({"detail": "foreign run secret"}, status_code=404)
-        if name == "manage_library":
-            result = {"proposal_id": str(uuid4()), "state": "applied", "media_id": 1}
-        elif name.startswith("propose_"):
+        if name.startswith("propose_"):
             result = {
                 "id": str(uuid4()),
                 "kind": name.removeprefix("propose_"),
@@ -246,13 +244,12 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                             ),
                         )
 
-    async def test_routine_action_is_available_without_read_retry(self):
+    async def test_removed_direct_action_never_reaches_backend(self):
         async with self.bridge() as (url, _):
             async with sdk(url, TOKEN_A) as session:
                 result = await session.call_tool("manage_library", {"context": CONTEXT, "args": ACTION_ARGS["manage_library"]})
-                self.assertFalse(result.is_error, str(result))
-                self.assertEqual(result.structured_content["state"], "applied")
-                self.assertEqual(len(self.calls), 1)
+                self.assertTrue(result.is_error)
+                self.assertEqual(len(self.calls), 0)
 
     async def test_server_runtime_context_is_exposed_for_followup_calls(self):
         self.return_context = True
@@ -263,7 +260,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result.structured_content["runtime_context"], CONTEXT)
 
     async def test_every_tool_rejects_extra_identity_before_upstream(self):
-        cases = {name: args for name, (args, _) in READ_CASES.items()} | PROPOSAL_ARGS | ACTION_ARGS
+        cases = {name: args for name, (args, _) in READ_CASES.items()} | PROPOSAL_ARGS
         async with self.bridge() as (url, _):
             async with sdk(url, TOKEN_A) as session:
                 for name, args in cases.items():

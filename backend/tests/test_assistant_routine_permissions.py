@@ -1,4 +1,4 @@
-"""Reads survive stale Hermes turn IDs; routine writes remain owned and audited."""
+"""Read-only chat tools and separate administrator approvals."""
 import json
 import unittest
 from datetime import datetime, timedelta
@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from app import models
-from app.assistant import identity, internal_app, proposals, schemas
+from app.assistant import identity, internal_app, schemas, tool_catalog
 from app.assistant.models import AssistantRun, AssistantAudit, AssistantProposal
 from app.routers import assistant
 from tests.assistant_fixtures import assistant_fixture, business_snapshot
@@ -82,43 +82,61 @@ class RoutinePermissionTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             identity.current_read_context(self.f.db, foreign, self.f.context)
 
-    def test_direct_metadata_action_applies_once_and_has_audit(self):
-        operation = {'kind': 'media_update', 'media_id': 1,
-                     'patch': {'rating': 5, 'favorite': False, 'view_status': 'viewed'}}
-        first = self.manage(operation)
-        self.assertEqual(first.status_code, 200, first.text)
-        repeated = self.manage(operation)
-        self.assertEqual(first.json(), repeated.json())
-        self.assertEqual(first.json()['state'], 'applied')
-        self.f.db.expire_all()
-        row = self.f.db.get(models.Media, 1)
-        self.assertEqual((row.rating, row.favorite, row.view_status), (5, False, 'viewed'))
-        self.assertEqual(self.f.db.query(AssistantAudit).count(), 1)
-        self.assertEqual(self.f.db.query(AssistantProposal).one().state, 'applied')
-
-    def test_batch_and_tag_rename_apply_without_pending_approval(self):
-        result = self.manage({'kind': 'media_batch_update', 'items': [
-            {'media_id': 1, 'patch': {'favorite': False}}, {'media_id': 2, 'patch': {'favorite': True}}]})
-        self.assertEqual(result.status_code, 200, result.text)
-        result = self.manage({'kind': 'tag_rename', 'tag_id': 1, 'name': '新名字'})
-        self.assertEqual(result.status_code, 200, result.text)
-        self.f.db.expire_all()
-        self.assertEqual(self.f.db.get(models.Tag, 1).name, '新名字')
-        self.assertEqual(self.f.db.query(AssistantProposal).filter_by(state='pending').count(), 0)
-
-    def test_preview_stays_preview_and_stale_writes_are_not_silently_rebound(self):
-        proposals.create_proposal(self.f.db, self.f.principal, self.f.context, 'media_update',
-                                  {'media_id': 1, 'patch': {'rating': 5}})
-        self.assertEqual(self.f.db.get(models.Media, 1).rating, 4)
-        self.new_turn()
-        response = self.manage({'kind': 'media_update', 'media_id': 1, 'patch': {'rating': 5}})
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(self.f.db.get(models.Media, 1).rating, 4)
-
-    def test_destructive_kinds_and_non_tool_credentials_are_rejected(self):
+    def test_no_direct_action_route_or_tool(self):
         before = business_snapshot(self.f.engine)
-        for kind in ('delete_media', 'drop_database', 'tag_merge', 'file_move', 'shell'):
-            self.assertEqual(self.manage({'kind': kind}).status_code, 422)
-        response = self.manage({'kind': 'media_update', 'media_id': 1, 'patch': {'rating': 5}}, token='x'*40)
-        self.assertEqual(response.status_code, 401)
+        self.assertEqual(set(tool_catalog.TOOL_CATALOG),
+                         tool_catalog.READ_TOOLS | tool_catalog.PROPOSAL_TOOLS)
+        for kind in ('media_update', 'media_batch_update', 'tag_rename', 'scan',
+                     'maintenance', 'tag_merge', 'file_move', 'delete_media'):
+            self.assertEqual(self.manage({'kind': kind}).status_code, 404)
+        response = self.private.post('/tools/manage_library', json={
+            'context': self.f.context.model_dump(mode='json'),
+            'args': {'operation': {'kind': 'media_update', 'media_id': 1, 'patch': {'rating': 5}}}},
+            headers={'Authorization': 'Bearer ' + self.f.token})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.f.db.query(AssistantProposal).count(), 0)
         self.assertEqual(business_snapshot(self.f.engine), before)
+
+    def propose(self):
+        return self.private.post('/tools/propose_media_update', json={
+            'context': self.f.context.model_dump(mode='json'),
+            'args': {'media_id': 1, 'patch': {'rating': 5}}},
+            headers={'Authorization': 'Bearer ' + self.f.token})
+
+    def test_tool_token_cannot_confirm_and_rejected_change_stays_unapplied(self):
+        before = business_snapshot(self.f.engine)
+        response = self.propose()
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()['result']
+        self.assertEqual(result['state'], 'pending')
+        path = '/assistant/proposals/' + result['id']
+        body = {'payload_hash': self.f.db.get(AssistantProposal, result['id']).normalized_payload_hash}
+        denied = self.public.post(path + '/confirm', json=body,
+                                  headers={'Authorization': 'Bearer ' + self.f.token})
+        self.assertIn(denied.status_code, (401, 403), denied.text)
+        self.assertEqual(business_snapshot(self.f.engine), before)
+        admin = self.f.db.get(models.User, 1)
+        self.public.app.dependency_overrides[assistant.auth.require_admin] = lambda: admin
+        self.assertEqual(self.public.post(path + '/reject').json()['state'], 'rejected')
+        self.assertEqual(self.public.post(path + '/confirm', json=body).status_code, 409)
+        self.assertEqual(business_snapshot(self.f.engine), before)
+
+    def test_only_separate_admin_confirmation_applies_once(self):
+        result = self.propose().json()['result']
+        self.f.db.expire_all()
+        self.assertEqual(self.f.db.get(models.Media, 1).rating, 4)
+        admin = self.f.db.get(models.User, 1)
+        self.public.app.dependency_overrides[assistant.auth.require_admin] = lambda: admin
+        for _ in range(2):
+            response = self.public.post('/assistant/proposals/' + result['id'] + '/confirm',
+                                        json={'payload_hash': self.f.db.get(AssistantProposal, result['id']).normalized_payload_hash})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['state'], 'applied')
+        self.f.db.expire_all()
+        self.assertEqual(self.f.db.get(models.Media, 1).rating, 5)
+        self.assertEqual(self.f.db.query(AssistantAudit).count(), 1)
+
+    def test_stale_proposal_is_not_rebound_to_a_new_run(self):
+        self.new_turn()
+        self.assertEqual(self.propose().status_code, 409)
+        self.assertEqual(self.f.db.query(AssistantProposal).count(), 0)
