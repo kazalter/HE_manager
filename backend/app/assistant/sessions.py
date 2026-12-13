@@ -47,9 +47,14 @@ def build_assistant_instructions(context: schemas.ToolContext, capabilities: sch
 def get_client():
     global _CLIENT
     if _CLIENT is None:
-        _CLIENT = HermesClient(
-            base_url=os.getenv("HE_HERMES_URL", "http://hermes:8642")
-        )
+        socket = os.environ.get("HE_HARNESS_SOCKET")
+        if socket:
+            from .harness_client import HarnessClient
+            _CLIENT = HarnessClient(os.getenv("HE_HERMES_URL", "http://hermes:8642"), socket)
+        else:
+            _CLIENT = HermesClient(
+                base_url=os.getenv("HE_HERMES_URL", "http://hermes:8642")
+            )
     return _CLIENT
 
 

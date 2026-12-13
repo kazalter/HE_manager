@@ -3,10 +3,13 @@ services:
   backend:
     image: ${HE_ASSISTANT_BACKEND_IMAGE:-he-manager-backend:latest}
     environment:
+      HE_HARNESS_SOCKET: /run/harness/api.sock
       HE_ASSISTANT_ENABLED: "${HE_ASSISTANT_ENABLED:-0}"
       HE_ASSISTANT_DATA_DIR: /data/assistant
       HE_ASSISTANT_TEMPLATE_DIR: /srv/deploy/hermes
       HE_HERMES_URL: http://hermes-agent:8642
+    volumes:
+      - {type: bind, source: /home/user1/.local/share/he-harness/ipc/he, target: /run/harness, read_only: true, bind: {create_host_path: false}}
     networks:
       default: {}
       assistant_internal: {}
