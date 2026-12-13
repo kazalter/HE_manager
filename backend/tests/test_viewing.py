@@ -166,3 +166,21 @@ class ViewingTest(unittest.TestCase):
         self.assertEqual(query(self.path, sql, 1)["rows"], [[1, 1]])
         self.assertEqual(query(self.path, sql, 2)["rows"], [[0, 0]])
         self.assertTrue(query(self.path, "SELECT * FROM viewing_completions", 1)["error"])
+
+    def test_overlapping_devices_cannot_charge_an_earlier_idle_gap(self):
+        from unittest.mock import patch
+        clock = datetime(2026, 12, 13, 8, 0)
+        with patch("app.services.viewing.datetime") as time:
+            time.utcnow.return_value = clock
+            self.send()
+            # Two devices return together after 5 minutes idle, then play 75s in parallel.
+            a, b = uuid4(), uuid4()
+            time.utcnow.return_value = clock + timedelta(minutes=6)
+            self.send(visit=a)
+            self.send(visit=b)
+            time.utcnow.return_value += timedelta(seconds=15)
+            for visit in (a, b, a):
+                viewing.record(self.db, 1, 1, viewing.Report(visit=visit, active_ms=75000, completed=True))
+            stats = viewing.summary(self.db, 1, 1)
+            self.assertEqual((stats["view_count"], stats["completion_count"]), (1, 1))
+            self.assertEqual(stats["total_seconds"], 135)

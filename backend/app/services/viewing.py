@@ -95,10 +95,16 @@ def record(db, user_id, media_id, report):
             session = View(user_id=user_id, media_id=media_id, started_at=start, last_at=now, active_ms=0)
             db.add(session)
             db.flush()
-        receipt = ViewingReceipt(session_id=session.id, user_id=user_id, visit=visit)
+        receipt = ViewingReceipt(session_id=session.id, user_id=user_id, visit=visit, active_ms=report.active_ms)
         db.add(receipt)
     if delta > 0:
-        # Overlapping players cannot contribute more than elapsed real time.
+        # Do not use an old idle gap as credit for simultaneous devices. Each
+        # cumulative report covers at most the interval since the last device
+        # advanced this session. Keep its full watermark even for an overlap.
+        if session.active_ms and db.query(ViewingReceipt.visit).filter(
+            ViewingReceipt.session_id == session.id, ViewingReceipt.visit != visit,
+        ).first():
+            delta = min(delta, max(0, round((now - session.last_at).total_seconds() * 1000)))
         session.active_ms = min(session.active_ms + delta, round((now - session.started_at).total_seconds() * 1000))
         session.last_at = now
         receipt.active_ms = report.active_ms
