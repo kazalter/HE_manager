@@ -15,6 +15,7 @@ const workspaceRef = ref<InstanceType<typeof AssistantWorkspace> | null>(null)
 const onKeydown = (event: KeyboardEvent) => {
   if (!props.open || event.key !== 'Escape') return
   if (workspaceRef.value?.hasSubOverlay?.()) return
+  if (workspaceRef.value?.collapseHistory()) { event.stopPropagation(); return }
   event.stopPropagation()
   emit('close')
 }
@@ -23,7 +24,10 @@ watch(
   () => props.open,
   active => {
     if (active) document.addEventListener('keydown', onKeydown)
-    else document.removeEventListener('keydown', onKeydown)
+    else {
+      workspaceRef.value?.cancelMediaRequest()
+      document.removeEventListener('keydown', onKeydown)
+    }
   },
   { immediate: true },
 )
@@ -50,7 +54,7 @@ onBeforeUnmount(() => {
         role="dialog"
         aria-modal="true"
         aria-label="媒体库管家侧边栏"
-        class="fixed inset-y-0 right-0 z-[120] flex w-full max-w-[min(460px,100vw)] flex-col border-l border-line-strong glass-elevated shadow-modal"
+        class="fixed inset-y-0 right-0 z-[120] flex w-full max-w-[min(540px,100vw)] flex-col border-l border-line-strong glass-elevated shadow-modal"
         @keydown="onKeydown"
       >
         <AssistantWorkspace ref="workspaceRef" mode="sidebar" @close="emit('close')" />

@@ -151,7 +151,7 @@ onBeforeUnmount(() => {
       type="button"
       class="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 focus-ring disabled:cursor-not-allowed disabled:opacity-55"
       :class="[
-        compact ? 'max-w-[168px]' : 'max-w-[220px]',
+        compact ? 'max-w-[min(210px,55vw)]' : 'max-w-[min(220px,55vw)]',
         menuOpen
           ? 'border-accent/45 bg-accent/14 text-ink'
           : 'border-line bg-surface/85 text-muted hover:border-line-strong hover:bg-surface-3 hover:text-ink',

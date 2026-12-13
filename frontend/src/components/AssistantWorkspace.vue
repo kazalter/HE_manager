@@ -2,14 +2,13 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import axios from 'axios'
 import {
-  MessageSquare,
+  Info,
   Plus,
-  Send,
+  ArrowUp,
   Square,
   RefreshCw,
   Trash2,
   ChevronDown,
-  Check,
   ShieldCheck,
   Loader2,
   History,
@@ -17,7 +16,7 @@ import {
 } from 'lucide-vue-next'
 import { authIdentity, authState } from '../auth'
 import { API_BASE_URL } from '../config'
-import { PageHeader, UiButton, UiCard } from './ui'
+import { UiButton, UiModal } from './ui'
 import ChatMessages from './assistant/ChatMessages.vue'
 import MediaResults from './assistant/MediaResults.vue'
 import ProposalCard from './assistant/ProposalCard.vue'
@@ -157,8 +156,23 @@ watch(
 const draft = ref(''),
   selectedMedia = ref<Media | null>(null),
   mediaError = ref(''),
-  clearPrompt = ref(false)
+  deleteTarget = ref<SessionDTO | null>(null)
+const infoOpen = ref(false)
+const showDelete = computed({
+  get: () => !!deleteTarget.value,
+  set: open => { if (!open) deleteTarget.value = null },
+})
+const usageText = computed(() => {
+  const u = run.value?.usage
+  if (!u) return ''
+  const counts = [
+    ['输入', u.input_tokens], ['输出', u.output_tokens], ['合计', u.total_tokens],
+  ] as const
+  return counts.filter(([, n]) => n != null).map(([label, n]) =>
+    label + ' ' + n!.toLocaleString('zh-CN')).join(' · ')
+})
 const historyExpanded = ref(false)
+const inputId = computed(() => isSidebar.value ? 'assistant-sidebar-input' : 'assistant-input')
 const messagesBodyRef = ref<HTMLElement | null>(null)
 
 function sessionDate(item: SessionDTO) {
@@ -166,10 +180,6 @@ function sessionDate(item: SessionDTO) {
   if (!value) return null
   const date = new Date(/[zZ]|[+-]\d{2}:\d{2}$/.test(value) ? value : value + 'Z')
   return Number.isNaN(date.getTime()) ? null : date
-}
-function sessionDateLabel(item: SessionDTO) {
-  const date = sessionDate(item)
-  return date ? new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' }).format(date) : ''
 }
 const sessionGroups = computed(() => {
   const today = new Date()
@@ -197,12 +207,12 @@ const sessionGroups = computed(() => {
 function chooseSession(item: SessionDTO) {
   if (loading.value || sending.value) return
   historyExpanded.value = false
-  clearPrompt.value = false
+  deleteTarget.value = null
   void chat.selectSession(item)
 }
 function newConversation() {
   historyExpanded.value = false
-  clearPrompt.value = false
+  deleteTarget.value = null
   void chat.newSession()
 }
 const statusLabels: Record<string, string> = {
@@ -243,8 +253,8 @@ function keepComposerVisible() {
 async function send() {
   if (!canSend.value) return
   await chat.send(draft.value)
-  if (run.value && !hasRetry.value) draft.value = ''
-  if (isSidebar.value) {
+  if (run.value && !hasRetry.value) {
+    draft.value = ''
     await nextTick()
     if (messagesBodyRef.value) {
       messagesBodyRef.value.scrollTop = messagesBodyRef.value.scrollHeight
@@ -266,27 +276,59 @@ function key(event: KeyboardEvent) {
     void send()
   }
 }
+let mediaRequest = 0
 async function openMedia(id: number) {
+  const request = ++mediaRequest
   const token = authIdentity()
   mediaError.value = ''
   try {
     const response = await axios.get(API_BASE_URL + '/media/' + id)
-    if (alive && authIdentity() === token) selectedMedia.value = response.data
+    if (alive && request === mediaRequest && authIdentity() === token) selectedMedia.value = response.data
   } catch {
-    if (alive && authIdentity() === token)
+    if (alive && request === mediaRequest && authIdentity() === token)
       mediaError.value = '媒体暂不可用，请返回媒体库核实。'
   }
 }
-async function clear() {
-  clearPrompt.value = false
-  await chat.clear()
+function closeMedia() {
+  mediaRequest++
+  selectedMedia.value = null
+  emit('close')
 }
+// The progress saver emits an update during unmount. It must never open a viewer.
+function updateMedia(media: Media) {
+  if (selectedMedia.value?.id === media.id) selectedMedia.value = media
+}
+async function confirmDelete() {
+  const id = deleteTarget.value?.id
+  if (!id || loading.value || sending.value) return
+  deleteTarget.value = null
+  await chat.clear(id)
+  if (error.value) historyExpanded.value = false
+  void approvals.refresh()
+}
+function collapseHistory() {
+  if (!historyExpanded.value) return false
+  historyExpanded.value = false
+  return true
+}
+watch(() => session.value?.id, () => {
+  mediaRequest++
+  mediaError.value = ''
+})
+watch(() => messages.value.at(-1)?.content, async () => {
+  const el = messagesBodyRef.value
+  if (!el || el.scrollHeight - el.scrollTop - el.clientHeight > 72) return
+  await nextTick()
+  el.scrollTop = el.scrollHeight
+})
 function focusComposer() {
   input.value?.focus()
 }
 defineExpose({
   focusComposer,
-  hasSubOverlay: () => approvalOpen.value || Boolean(selectedMedia.value),
+  collapseHistory,
+  cancelMediaRequest: () => { mediaRequest++ },
+  hasSubOverlay: () => approvalOpen.value || infoOpen.value || showDelete.value || !!selectedMedia.value,
 })
 
 onMounted(() => {
@@ -302,10 +344,12 @@ watch(
   () => {
     capabilityRequest.abort(); modelRequest.abort()
     capabilities.value = null; modelConfig.value = null; modelError.value = ''
+    infoOpen.value = false; historyExpanded.value = false
     approvalOpen.value = false; void loadCapabilities(); void loadModelConfig()
     draft.value = ''
+    mediaRequest++
     selectedMedia.value = null
-    clearPrompt.value = false
+    deleteTarget.value = null
     if (allowed.value) void chat.initialize()
   },
 )
@@ -324,679 +368,150 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- Sidebar Mode -->
-  <div v-if="isSidebar" class="he-assistant-sidebar flex h-full min-h-0 min-w-0 flex-col bg-sidebar/95">
-    <header class="flex shrink-0 items-center justify-between gap-2 border-b border-line/80 bg-surface/92 px-4 py-3 backdrop-blur-xl">
-      <div class="flex min-w-0 items-center gap-2.5">
-        <span class="grid size-8 shrink-0 place-items-center rounded-xl border border-accent/25 bg-accent/12 text-accent shadow-[0_4px_14px_-4px_rgb(var(--color-accent)/0.45)]" aria-hidden="true">
-          <MessageSquare :size="16" />
-        </span>
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <h2 class="truncate text-body font-semibold tracking-tight text-ink">媒体库管家</h2>
-            <span
-              v-if="allowed"
-              class="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-2/80 px-2 py-0.5 text-[11px] font-medium text-muted"
-            >
-              <span
-                class="size-1.5 rounded-full"
-                :class="!availability.enabled ? 'bg-subtle/60' : active ? 'bg-accent animate-pulse' : 'bg-emerald-400'"
-                aria-hidden="true"
-              ></span>
-              <span>{{ !availability.enabled ? '未启用' : active ? '回复中' : '在线' }}</span>
-            </span>
-          </div>
-          <p class="truncate text-[11px] text-subtle">搜索、推荐与整理；变更由你确认</p>
-        </div>
-      </div>
-      <div class="flex shrink-0 items-center gap-1">
-        <button
-          v-if="allowed"
-          type="button"
-          class="inline-flex h-8 items-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors duration-150 focus-ring"
-          :class="historyExpanded
-            ? 'border-accent/40 bg-accent/15 text-ink'
-            : 'border-line bg-surface-2/75 text-muted hover:border-line-strong hover:bg-surface-3 hover:text-ink'"
-          :aria-expanded="historyExpanded"
-          aria-controls="assistant-sidebar-history"
-          title="对话历史"
-          @click="historyExpanded = !historyExpanded"
-        >
-          <History :size="14" aria-hidden="true" />
-          <span v-if="sessions.length" class="tabular-nums">{{ sessions.length }}</span>
+  <div class="assistant flex h-full min-h-0 min-w-0 flex-col bg-surface text-ink"
+    :class="isSidebar ? 'he-assistant-sidebar' : 'he-assistant-page'">
+    <header class="flex shrink-0 items-center gap-1 border-b border-line/70 px-3 py-2.5">
+      <h2 v-if="!isSidebar && allowed" class="hidden truncate pl-3 font-semibold lg:block">{{ session?.title || '媒体库管家' }}</h2>
+      <button v-if="allowed" type="button" :class="{ 'lg:hidden': !isSidebar }" class="history-toggle focus-ring flex min-w-0 items-center gap-2 rounded-lg p-2 text-sm font-semibold hover:bg-surface-2"
+        :aria-expanded="historyExpanded" :aria-controls="inputId + '-history'" title="对话历史" @click="historyExpanded = !historyExpanded">
+        <History :size="17" class="shrink-0 text-muted" aria-hidden="true" />
+        <span class="truncate">{{ historyExpanded ? '历史对话' : session?.title || '媒体库管家' }}</span>
+        <ChevronDown :size="14" class="shrink-0 text-muted" :class="{ 'rotate-180': historyExpanded }" aria-hidden="true" />
+      </button>
+      <h2 v-else class="pl-2 font-semibold">媒体库管家</h2>
+      <span class="flex-1"></span>
+      <template v-if="allowed">
+        <button class="action focus-ring" title="管家能力与权限" aria-label="管家能力与权限" @click="infoOpen = true"><Info :size="17" /></button>
+        <button class="action focus-ring relative" title="操作审批" :aria-label="'待审批 ' + pendingCount" @click="approvalOpen = true; approvals.refresh()">
+          <ShieldCheck :size="18" />
+          <span v-if="pendingCount" class="absolute -right-1 -top-0.5 rounded-full bg-accent px-1 text-[11px] text-on-accent">{{ pendingCount }}</span>
         </button>
-        <button
-          v-if="allowed"
-          type="button"
-          class="grid size-8 place-items-center rounded-lg border border-line bg-surface-2/75 text-muted transition-colors duration-150 hover:border-line-strong hover:bg-surface-3 hover:text-ink focus-ring disabled:opacity-50"
-          :disabled="!availability.enabled || loading || sending"
-          title="新对话"
-          aria-label="新对话"
-          @click="newConversation"
-        >
-          <Plus :size="15" aria-hidden="true" />
+        <button class="action focus-ring" :disabled="!availability.enabled || loading || sending" title="新对话" aria-label="新对话" @click="newConversation">
+          <Plus :size="20" />
         </button>
-        <button
-          type="button"
-          class="grid size-8 place-items-center rounded-lg text-subtle transition-colors duration-150 hover:bg-surface-2 hover:text-ink focus-ring"
-          title="关闭媒体库管家"
-          aria-label="关闭媒体库管家"
-          @click="emit('close')"
-        >
-          <X :size="17" aria-hidden="true" />
-        </button>
-      </div>
+      </template>
+      <button type="button" class="action focus-ring" title="关闭媒体库管家" aria-label="关闭媒体库管家" @click="emit('close')"><X :size="19" /></button>
     </header>
-
-    <div v-if="!allowed" class="p-4">
-      <div class="rounded-2xl border border-line bg-surface/60 p-5 text-sm text-muted">
-        此功能仅向管理员开放。
-      </div>
-    </div>
-
+    <p v-if="!allowed" class="p-5 text-sm text-muted">此功能仅向管理员开放。</p>
     <template v-else>
-      <div
-        v-if="historyExpanded"
-        id="assistant-sidebar-history"
-        class="shrink-0 border-b border-line/80 bg-surface-2/55"
-      >
-        <div class="flex items-center justify-between gap-2 border-b border-line/60 px-4 py-2">
-          <span class="text-xs font-semibold text-ink">历史对话</span>
-          <UiButton size="sm" variant="primary" class="min-h-7 px-2.5 text-xs" :disabled="!availability.enabled || loading || sending" @click="newConversation">
-            <template #icon><Plus :size="13" /></template>新对话
-          </UiButton>
-        </div>
-        <nav class="custom-scrollbar max-h-[38vh] space-y-3 overflow-y-auto overscroll-contain p-2.5" aria-label="历史对话">
-          <div v-if="!sessions.length" class="px-3 py-6 text-center text-xs leading-relaxed text-subtle">
-            {{ loading ? '正在加载对话…' : '还没有对话，开始聊聊你的媒体库吧。' }}
-          </div>
-          <section v-for="group in sessionGroups" :key="group.label" :aria-label="group.label">
-            <h3 class="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-subtle">{{ group.label }}</h3>
-            <div class="space-y-1">
-              <button
-                v-for="item in group.items"
-                :key="item.id"
-                type="button"
-                :aria-current="session?.id === item.id ? 'page' : undefined"
-                :disabled="loading || sending"
-                :title="item.title"
-                class="assistant-history-row group relative flex min-h-11 w-full items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left transition-colors duration-150 focus-ring-inset disabled:cursor-wait disabled:opacity-60"
-                :class="session?.id === item.id ? 'border-accent/30 bg-accent/12 text-ink shadow-[inset_0_1px_0_var(--he-border-specular)]' : 'border-transparent text-muted hover:bg-surface-2/80 hover:text-ink'"
-                @click="chooseSession(item)"
-              >
-                <span v-if="session?.id === item.id" class="h-5 w-1 shrink-0 rounded-full bg-accent" aria-hidden="true"></span>
-                <span class="min-w-0 flex-1">
-                  <span class="block truncate text-xs font-medium">{{ item.title }}</span>
-                  <span class="mt-0.5 flex items-center gap-1.5 text-[11px] text-subtle">
-                    <span v-if="item.state === 'deleting'" class="text-muted">正在清除</span>
-                    <span v-else>{{ sessionDateLabel(item) || '媒体库管家' }}</span>
-                  </span>
-                </span>
-                <Check v-if="session?.id === item.id" :size="13" class="shrink-0 text-accent" aria-hidden="true" />
+      <div class="flex min-h-0 flex-1" :class="{ 'show-history': historyExpanded }">
+        <nav :id="inputId + '-history'" class="conversation-list custom-scrollbar min-h-0 overflow-y-auto overscroll-contain bg-sidebar p-3" aria-label="历史对话">
+          <p v-if="!sessions.length" class="py-8 text-center text-sm text-muted">{{ loading ? '正在加载…' : '还没有历史对话' }}</p>
+          <section v-for="group in sessionGroups" :key="group.label" :aria-label="group.label" class="mb-4">
+            <h3 class="px-3 py-2 text-xs text-subtle">{{ group.label }}</h3>
+            <div v-for="item in group.items" :key="item.id" class="flex items-center rounded-xl px-1 hover:bg-surface-2"
+              :class="session?.id === item.id ? 'bg-surface-3 text-ink' : 'text-muted'">
+              <button type="button" class="focus-ring-inset min-h-11 min-w-0 flex-1 truncate rounded-lg px-2 text-left text-sm"
+                :aria-current="session?.id === item.id ? 'page' : undefined" :disabled="loading || sending"
+                :title="item.title" @click="chooseSession(item)">
+                {{ item.state === 'deleting' ? '删除中 · ' : '' }}{{ item.title }}
+              </button>
+              <button type="button" class="focus-ring inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg px-2 text-xs text-subtle hover:text-danger"
+                :aria-label="'删除对话「' + item.title + '」'" :disabled="loading || sending" @click="deleteTarget = item">
+                <Trash2 :size="14" aria-hidden="true" />删除
               </button>
             </div>
           </section>
-          <UiButton v-if="moreSessions" variant="ghost" size="sm" class="min-h-9 w-full" :disabled="loading || sending" @click="chat.loadMoreSessions">加载更多对话</UiButton>
+          <UiButton v-if="moreSessions" variant="ghost" size="sm" class="w-full" :disabled="loading || sending" @click="chat.loadMoreSessions">加载更多对话</UiButton>
         </nav>
-      </div>
-
-      <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line/70 bg-surface/60 px-4 py-2">
-        <div class="min-w-0 flex-1">
-          <div class="flex min-w-0 items-center gap-2">
-            <span class="size-1.5 shrink-0 rounded-full" :class="active ? 'bg-accent animate-pulse' : 'bg-accent/55'" aria-hidden="true"></span>
-            <p class="truncate text-xs font-semibold text-ink">{{ session?.title || '开始一段新对话' }}</p>
-          </div>
-          <p role="status" aria-live="polite" class="mt-0.5 pl-3.5 text-[11px] text-muted">
-            {{ loading ? '正在加载…' : status }}<span v-if="active && !connected"> · 未连接</span>
-          </p>
-        </div>
-        <div class="flex shrink-0 flex-wrap items-center gap-1.5">
-          <UiButton class="min-h-8 px-2.5 text-xs" size="sm" @click="approvalOpen = true; approvals.refresh()">
-            <template #icon><ShieldCheck :size="14" /></template>待审批
-            <span class="ml-0.5 inline-flex min-w-4 items-center justify-center rounded-full px-1 text-[11px] tabular-nums" :class="pendingCount > 0 ? 'bg-accent text-on-accent' : 'bg-accent/15 text-accent-glow'" aria-live="polite">{{ pendingCount }}</span>
-          </UiButton>
-          <UiButton v-if="run" class="min-h-8 px-2 text-xs" size="sm" variant="ghost" title="重新连接" @click="chat.reconnect">
-            <template #icon><RefreshCw :size="13" /></template>
-          </UiButton>
-          <UiButton v-if="active" class="min-h-8 px-2 text-xs" size="sm" variant="danger" @click="chat.stop">
-            <template #icon><Square :size="13" /></template>停止
-          </UiButton>
-          <UiButton v-if="session" class="min-h-8 px-2 text-xs" size="sm" variant="ghost" title="清除对话" aria-label="清除对话" @click="clearPrompt = true">
-            <template #icon><Trash2 :size="13" /></template>
-          </UiButton>
-        </div>
-      </div>
-
-      <details class="assistant-cap-disclosure shrink-0 border-b border-line/70 bg-surface-2/35 px-4 text-xs text-muted">
-        <summary class="flex min-h-9 cursor-pointer items-center justify-between gap-2 text-xs font-medium text-subtle hover:text-ink focus-ring">
-          <span class="flex min-w-0 items-center gap-1.5">
-            <ShieldCheck :size="13" class="shrink-0 text-accent" aria-hidden="true" />
-            <span class="truncate">查询免审批 · 所有修改需审批</span>
-          </span>
-          <ChevronDown :size="14" class="assistant-cap-chevron shrink-0 text-subtle" aria-hidden="true" />
-        </summary>
-        <div class="space-y-1.5 pb-2.5 pt-1 text-xs leading-relaxed text-muted">
-          <template v-if="capabilities">
-            <p>可连续查询媒体资料、作者、文件目录、任务、日志和存储状态。</p>
-            <p>文件读取范围：{{ readableRoots || '暂无可读目录' }}</p>
-            <p>收藏、评分、已读、标签、文件移动、扫描和维护都需逐项审批。聊天确认无效。禁止永久删除媒体、清库或覆盖文件。</p>
-            <p v-if="!capabilities.image_analysis_supported">可查看媒体预览；当前模型未分析图片、音视频内容。</p>
-          </template>
-          <p v-else>能力信息暂不可用，请稍后重新连接。</p>
-        </div>
-      </details>
-
-      <div ref="messagesBodyRef" class="custom-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4">
-        <UiCard v-if="clearPrompt" padding="sm" class="space-y-3 border-danger/30 bg-danger/5">
-          <p class="text-xs leading-relaxed text-ink">
-            清除这段对话会先停止回复，并作废待确认建议。已批准的任务和长期偏好会保留。
-          </p>
-          <div class="flex flex-wrap gap-2">
-            <UiButton class="min-h-9" size="sm" variant="danger" @click="clear">确认清除</UiButton>
-            <UiButton class="min-h-9" size="sm" variant="ghost" @click="clearPrompt = false">取消</UiButton>
-          </div>
-        </UiCard>
-
-        <div v-if="olderOffset > 0" class="flex justify-center">
-          <UiButton size="sm" variant="ghost" class="min-h-9 border border-line bg-surface-2/70" @click="chat.loadOlder">更早的消息</UiButton>
-        </div>
-
-        <ChatMessages :messages="messages" :disabled="!availability.enabled || sending" compact @suggest="useSuggestion" />
-
-        <p v-if="toolStatus" role="status" class="inline-flex max-w-full items-center gap-2 rounded-full border border-accent/25 bg-accent/8 px-3 py-1.5 text-xs text-ink">
-          <Loader2 v-if="active" :size="13" class="shrink-0 animate-spin text-accent motion-reduce:animate-none" aria-hidden="true" />
-          <span class="min-w-0 truncate">{{ toolStatus }}</span>
-        </p>
-
-        <MediaResults :results="results" compact @open="openMedia" />
-        <ProjectResultCard :results="results" />
-
-        <p v-if="truncated" class="text-xs text-muted">
-          本轮部分结果超出展示上限，请缩小查询范围。
-        </p>
-
-        <section v-if="proposals.length" aria-label="待审阅建议" class="space-y-3">
-          <div class="flex items-center gap-2">
-            <h3 class="text-sm font-semibold text-ink">整理建议</h3>
-            <span class="rounded-full bg-accent/15 px-2 py-0.5 text-xs font-medium tabular-nums text-accent-glow">{{ proposals.length }}</span>
-          </div>
-          <ProposalCard v-for="proposal in proposals" :key="proposal.id" :proposal="proposal" :enabled="availability.enabled" />
-          <UiButton v-if="moreProposals" variant="ghost" class="min-h-9" @click="chat.loadMoreProposals">更多建议</UiButton>
-        </section>
-
-        <p v-if="run" class="text-xs text-subtle [overflow-wrap:anywhere]">
-          用量：<template v-if="run.usage"
-            >输入 {{ run.usage.input_tokens ?? '不可用' }} · 输出
-            {{ run.usage.output_tokens ?? '不可用' }} · 合计
-            {{ run.usage.total_tokens ?? '不可用' }} token</template
-          ><template v-else>本轮不可用</template>
-        </p>
-
-        <div
-          v-if="error || mediaError"
-          role="alert"
-          class="rounded-xl border border-danger/30 bg-danger/8 p-3 text-xs text-danger [overflow-wrap:anywhere]"
-        >
-          {{ error || mediaError }}
-          <UiButton v-if="hasRetry" class="mt-2.5 min-h-9" size="sm" :disabled="sending" @click="chat.retrySend">重试原消息</UiButton>
-        </div>
-      </div>
-
-      <form
-        class="assistant-composer shrink-0 border-t border-line/80 bg-surface/94 p-3 backdrop-blur-xl transition-colors duration-150 focus-within:border-accent/45 motion-reduce:transition-none"
-        @submit.prevent="send"
-      >
-        <div class="rounded-2xl border border-line bg-surface-2/85 p-2 transition-[border-color,box-shadow] duration-150 focus-within:border-accent/55 focus-within:ring-2 focus-within:ring-accent/20 motion-reduce:transition-none">
-          <label for="assistant-sidebar-input" class="sr-only">发送消息</label>
-          <textarea
-            ref="input"
-            id="assistant-sidebar-input"
-            v-model="draft"
-            rows="2"
-            maxlength="8000"
-            :disabled="!availability.enabled || sending || session?.state === 'deleting'"
-            aria-describedby="assistant-sidebar-input-hint"
-            class="block max-h-[28vh] min-h-[3.25rem] w-full min-w-0 resize-y rounded-xl bg-transparent px-2.5 py-1.5 text-sm leading-relaxed text-ink outline-none placeholder:text-subtle"
-            placeholder="告诉管家你想找什么，例如：找一些温馨、还没看过的短篇漫画"
-            @focus="keepComposerVisible"
-            @keydown="key"
-          />
-          <div class="flex flex-wrap items-center justify-between gap-2 border-t border-line/60 px-1.5 pt-2">
-            <div class="flex min-w-0 items-center gap-2">
-              <ModelSwitcher
-                compact
-                :model-config="modelConfig"
-                :busy="modelBusy"
-                :disabled="active || sending"
-                :error="modelError"
-                @open="ensureModelConfigLoaded"
-                @select-preset="applyModelUpdate({ preset_id: $event })"
-                @delete-preset="applyModelUpdate({ delete_preset_id: $event })"
-                @save-custom="applyModelUpdate($event)"
-                @toggle-thinking="applyModelUpdate({ thinking_disabled: $event })"
-              />
-              <p id="assistant-sidebar-input-hint" class="hidden min-[400px]:block text-[11px] text-subtle tabular-nums">
-                {{ draft.length }}/8000 · Ctrl/⌘+Enter
-              </p>
-            </div>
-            <UiButton
-              class="min-h-8"
-              size="sm"
-              type="submit"
-              variant="primary"
-              :loading="sending"
-              :disabled="!canSend || !draft.trim()"
-            >
-              <template #icon><Send :size="14" /></template>发送
-            </UiButton>
-          </div>
-        </div>
-      </form>
-    </template>
-
-    <ApprovalPanel v-if="allowed" v-model:open="approvalOpen" :items="approvalItems" :pending-count="pendingCount" :tab="approvalTab" :busy="approvalBusy" :error="approvalError" :has-more="approvalMore" :enabled="availability.enabled" @tab="approvalTab = $event" @refresh="approvals.refresh()" @more="approvals.loadMore()" @jump="jumpToProposal" />
-    <MediaDetail
-      v-if="allowed && selectedMedia"
-      :initial-media="selectedMedia"
-      :all-media="[selectedMedia]"
-      @close="selectedMedia = null"
-      @updated="selectedMedia = $event"
-      @navigate="selectedMedia = $event"
-    />
-  </div>
-
-  <!-- Full-page Mode -->
-  <div v-else class="he-assistant-page min-w-0 min-h-full">
-    <PageHeader title="媒体库管家" description="搜索、推荐与整理；变更由你确认">
-      <template #leading>
-        <span class="grid size-10 shrink-0 place-items-center rounded-2xl border border-accent/25 bg-accent/12 text-accent shadow-[0_6px_20px_-6px_rgb(var(--color-accent)/0.45)]" aria-hidden="true">
-          <MessageSquare :size="20" />
-        </span>
-      </template>
-      <template v-if="allowed" #actions>
-        <span class="inline-flex items-center gap-2 rounded-full border border-line bg-surface/80 px-3 py-1.5 text-xs font-medium text-muted">
-          <span
-            class="size-2 rounded-full"
-            :class="!availability.enabled ? 'bg-subtle/60' : active ? 'bg-accent animate-pulse' : 'bg-emerald-400'"
-            aria-hidden="true"
-          ></span>
-          <span>{{ !availability.enabled ? '服务未启用' : active ? '正在执行回复' : '管家在线' }}</span>
-        </span>
-      </template>
-    </PageHeader>
-    <div class="page-gutter pb-8">
-      <div v-if="!allowed" class="page-container rounded-2xl border border-line bg-surface/60 p-6 text-muted">
-        此功能仅向管理员开放。
-      </div>
-      <div v-else class="page-container min-w-0">
-        <div
-          class="mx-auto grid max-w-[1440px] min-w-0 gap-4 lg:grid-cols-[276px_minmax(0,1fr)] lg:gap-6 xl:grid-cols-[296px_minmax(0,1fr)]"
-        >
-          <aside class="assistant-history min-w-0 self-start rounded-2xl border border-line bg-surface/80 shadow-[var(--he-shadow-card)]" aria-label="对话历史">
-            <div class="space-y-3 border-b border-line/70 p-3.5">
-              <div class="hidden items-center justify-between gap-2 px-1 lg:flex">
-                <div class="flex items-center gap-2">
-                  <MessageSquare :size="16" class="text-accent" aria-hidden="true" />
-                  <h2 class="text-sm font-semibold text-ink">对话历史</h2>
-                </div>
-                <span v-if="sessions.length" class="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium tabular-nums text-subtle">{{ sessions.length }}</span>
+        <section class="stage flex min-h-0 min-w-0 flex-1 flex-col" aria-label="对话工作区">
+          <div ref="messagesBodyRef" class="custom-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            <div class="mx-auto w-full max-w-3xl space-y-5 px-5 py-6">
+              <div v-if="olderOffset > 0" class="text-center">
+                <UiButton size="sm" variant="ghost" @click="chat.loadOlder">更早的消息</UiButton>
               </div>
-              <button
-                type="button"
-                class="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-1.5 text-left hover:bg-surface-2/60 focus-ring lg:hidden"
-                :aria-expanded="historyExpanded"
-                aria-controls="assistant-history-list"
-                @click="historyExpanded = !historyExpanded"
-              >
-                <span class="flex min-w-0 items-center gap-2.5">
-                  <MessageSquare :size="18" class="shrink-0 text-accent" aria-hidden="true" />
-                  <span class="min-w-0">
-                    <span class="block text-[11px] text-subtle">对话历史 · {{ sessions.length }}</span>
-                    <span class="block truncate text-sm font-medium text-ink">{{ session?.title || '开始新对话' }}</span>
-                  </span>
-                </span>
-                <ChevronDown :size="17" class="shrink-0 text-muted transition-transform duration-200 motion-reduce:transition-none" :class="{ 'rotate-180': historyExpanded }" aria-hidden="true" />
-              </button>
-              <UiButton class="min-h-10 w-full" size="sm" variant="primary" :disabled="!availability.enabled || loading || sending" @click="newConversation">
-                <template #icon><Plus :size="16" /></template>新对话
+              <ChatMessages v-if="messages.length || !loading" :messages="messages" :disabled="!availability.enabled || sending" @suggest="useSuggestion" />
+              <p v-if="usageText" class="text-xs tabular-nums text-subtle" aria-label="本轮用量">{{ usageText }} token</p>
+              <MediaResults :results="results" :compact="isSidebar" @open="openMedia" />
+              <ProjectResultCard :results="results" />
+              <p v-if="truncated" class="text-xs text-muted">结果过多，仅展示部分作品。可以缩小查询范围。</p>
+              <section v-if="proposals.length" aria-label="待审阅建议" class="space-y-3">
+                <h3 class="text-sm font-semibold">整理建议</h3>
+                <ProposalCard v-for="proposal in proposals" :key="proposal.id" :proposal="proposal" :enabled="availability.enabled" />
+                <UiButton v-if="moreProposals" variant="ghost" @click="chat.loadMoreProposals">更多建议</UiButton>
+              </section>
+              <p v-if="loading || active || (run && run.status !== 'completed')" role="status" class="flex items-center gap-2 text-xs text-muted">
+                <Loader2 v-if="loading || active" :size="14" class="motion-safe:animate-spin" />
+                {{ loading ? '正在加载…' : active && toolStatus ? toolStatus : status }}
+              </p>
+              <p v-if="!availability.enabled && !loading" class="text-sm text-muted">管家暂未启用，仍可查看历史对话。</p>
+            </div>
+          </div>
+          <form class="assistant-composer mx-auto w-full max-w-3xl shrink-0 px-3 pt-2" @submit.prevent="send">
+            <div v-if="error || mediaError || (active && !connected)" role="alert" class="mb-2 text-sm text-danger">
+              {{ error || mediaError || '连接中断' }}
+              <UiButton v-if="hasRetry" size="sm" :disabled="sending" @click="chat.retrySend">重试原消息</UiButton>
+              <UiButton v-if="run && !connected" size="sm" variant="ghost" @click="chat.reconnect">
+                <template #icon><RefreshCw :size="14" /></template>重新连接
               </UiButton>
             </div>
-            <div id="assistant-history-list" :class="historyExpanded ? 'block' : 'hidden lg:block'">
-              <nav class="assistant-history-list custom-scrollbar space-y-4 overflow-y-auto overscroll-contain p-2.5" aria-label="历史对话">
-                <div v-if="!sessions.length" class="px-3 py-8 text-center text-sm leading-relaxed text-subtle">
-                  {{ loading ? '正在加载对话…' : '还没有对话，开始聊聊你的媒体库吧。' }}
-                </div>
-                <section v-for="group in sessionGroups" :key="group.label" :aria-label="group.label">
-                  <h3 class="px-3 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-subtle">{{ group.label }}</h3>
-                  <div class="space-y-1">
-                    <button
-                      v-for="item in group.items"
-                      :key="item.id"
-                      type="button"
-                      :aria-current="session?.id === item.id ? 'page' : undefined"
-                      :disabled="loading || sending"
-                      :title="item.title"
-                      class="assistant-history-row group relative flex min-h-13 w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors duration-150 focus-ring-inset disabled:cursor-wait disabled:opacity-60 motion-reduce:transition-none"
-                      :class="session?.id === item.id ? 'border-accent/30 bg-accent/12 text-ink shadow-[inset_0_1px_0_var(--he-border-specular)]' : 'border-transparent text-muted hover:bg-surface-2/80 hover:text-ink'"
-                      @click="chooseSession(item)"
-                    >
-                      <span
-                        v-if="session?.id === item.id"
-                        class="h-6 w-1 shrink-0 rounded-full bg-accent"
-                        aria-hidden="true"
-                      ></span>
-                      <span class="min-w-0 flex-1">
-                        <span class="block truncate text-sm font-medium">{{ item.title }}</span>
-                        <span class="mt-0.5 flex items-center gap-2 text-[11px] text-subtle">
-                          <span v-if="item.state === 'deleting'" class="text-muted">正在清除</span>
-                          <span v-else>{{ sessionDateLabel(item) || '媒体库管家' }}</span>
-                          <span v-if="session?.id === item.id" class="font-medium text-accent-glow">当前对话</span>
-                        </span>
-                      </span>
-                      <Check v-if="session?.id === item.id" :size="14" class="shrink-0 text-accent" aria-hidden="true" />
-                    </button>
-                  </div>
-                </section>
-                <UiButton v-if="moreSessions" variant="ghost" size="sm" class="min-h-10 w-full" :disabled="loading || sending" @click="chat.loadMoreSessions">加载更多对话</UiButton>
-              </nav>
-            </div>
-            <div class="mt-auto hidden border-t border-line/70 px-4 py-3 lg:block">
-              <p v-if="!availability.enabled" class="mb-2 text-xs leading-relaxed text-muted">管家暂未启用，历史和停止操作仍可使用。</p>
-              <div class="flex items-start gap-2 text-xs leading-relaxed text-subtle">
-                <ShieldCheck :size="15" class="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
-                <p>可直接查询 HE 项目。所有修改都需你在审批中确认。账号凭据默认隐藏。</p>
+            <div class="rounded-3xl border border-line bg-surface-2 p-2 focus-within:border-accent/70">
+              <textarea ref="input" :id="inputId" v-model="draft" rows="2" maxlength="8000"
+                :disabled="!availability.enabled || sending || session?.state === 'deleting'"
+                aria-label="发送消息" placeholder="问问媒体库管家…" title="Ctrl / ⌘ + Enter 发送"
+                class="block [field-sizing:content] min-h-12 max-h-[28vh] w-full resize-none bg-transparent px-3 py-2 text-base leading-relaxed outline-none placeholder:text-subtle"
+                @focus="keepComposerVisible" @keydown="key" />
+              <div class="flex items-center justify-between gap-2 px-1">
+                <ModelSwitcher :compact="isSidebar" :model-config="modelConfig" :busy="modelBusy" :disabled="active || sending" :error="modelError"
+                  @open="ensureModelConfigLoaded" @select-preset="applyModelUpdate({ preset_id: $event })"
+                  @delete-preset="applyModelUpdate({ delete_preset_id: $event })" @save-custom="applyModelUpdate($event)"
+                  @toggle-thinking="applyModelUpdate({ thinking_disabled: $event })" />
+                <span v-if="draft.length > 7000" class="text-xs text-muted">{{ draft.length }}/8000</span>
+                <button v-if="active" type="button" class="send focus-ring" aria-label="停止回复" title="停止回复" @click="chat.stop"><Square :size="14" fill="currentColor" /></button>
+                <button v-else type="submit" class="send focus-ring" :disabled="!canSend || !draft.trim()" aria-label="发送" title="发送 (Ctrl / ⌘ + Enter)">
+                  <ArrowUp :size="20" />
+                </button>
               </div>
             </div>
-          </aside>
-
-          <section class="assistant-stage flex min-w-0 flex-col rounded-2xl border border-line bg-surface/65 shadow-[var(--he-shadow-card)]" aria-label="对话工作区">
-            <header class="assistant-stage-header flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-t-2xl border-b border-line/80 bg-surface/92 px-4 py-3 backdrop-blur-xl sm:px-5">
-              <div class="min-w-0 flex-1 basis-full sm:basis-auto">
-                <div class="flex min-w-0 items-center gap-2.5">
-                  <span
-                    class="size-2 shrink-0 rounded-full"
-                    :class="active ? 'bg-accent animate-pulse' : 'bg-accent/55'"
-                    aria-hidden="true"
-                  ></span>
-                  <h2 class="line-clamp-1 text-base font-semibold text-ink sm:text-[1.05rem]">{{ session?.title || '开始一段新对话' }}</h2>
-                </div>
-                <p role="status" aria-live="polite" class="mt-0.5 pl-4.5 text-xs text-muted sm:text-sm">
-                  {{ loading ? '正在加载…' : status }}<span v-if="active && !connected"> · 未连接</span>
-                </p>
-              </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <UiButton class="min-h-9" size="sm" @click="approvalOpen = true; approvals.refresh()">
-                  <template #icon><ShieldCheck :size="15" /></template>待审批
-                  <span class="ml-1 inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-xs tabular-nums" :class="pendingCount > 0 ? 'bg-accent text-on-accent' : 'bg-accent/15 text-accent-glow'" aria-live="polite">{{ pendingCount }}</span>
-                </UiButton>
-                <UiButton
-                  v-if="run"
-                  class="min-h-9"
-                  size="sm"
-                  variant="ghost"
-                  @click="chat.reconnect"
-                  ><template #icon><RefreshCw :size="14" /></template
-                  >重新连接</UiButton
-                ><UiButton
-                  v-if="active"
-                  class="min-h-9"
-                  size="sm"
-                  variant="danger"
-                  @click="chat.stop"
-                  ><template #icon><Square :size="14" /></template
-                  >停止回复</UiButton
-                ><UiButton
-                  v-if="session"
-                  class="min-h-9"
-                  size="sm"
-                  variant="ghost"
-                  @click="clearPrompt = true"
-                  ><template #icon><Trash2 :size="14" /></template
-                  >清除对话</UiButton
-                >
-              </div>
-            </header>
-
-            <details class="assistant-cap-disclosure border-b border-line/70 bg-surface-2/40 px-4 text-sm text-muted sm:px-5">
-              <summary class="flex min-h-10 cursor-pointer items-center justify-between gap-2 text-xs font-medium text-subtle hover:text-ink focus-ring sm:text-sm">
-                <span class="flex min-w-0 items-center gap-2">
-                  <ShieldCheck :size="14" class="shrink-0 text-accent" aria-hidden="true" />
-                  <span class="truncate">查询免审批 · 所有修改需审批</span>
-                </span>
-                <ChevronDown :size="15" class="assistant-cap-chevron shrink-0 text-subtle" aria-hidden="true" />
-              </summary>
-              <div class="space-y-1.5 pb-3 pt-1 text-xs leading-relaxed text-muted sm:text-sm">
-                <template v-if="capabilities">
-                  <p>可连续查询媒体资料、作者、文件目录、任务、日志和存储状态。</p>
-                  <p>文件读取范围：{{ readableRoots || '暂无可读目录' }}</p>
-                  <p>收藏、评分、已读、标签、文件移动、扫描和维护都需逐项审批。聊天确认无效。禁止永久删除媒体、清库或覆盖文件。</p>
-                  <p v-if="!capabilities.image_analysis_supported">可查看媒体预览；当前模型未分析图片、音视频内容。</p>
-                </template>
-                <p v-else>能力信息暂不可用，请稍后重新连接。</p>
-              </div>
-            </details>
-
-            <div class="min-w-0 flex-1 space-y-5 px-4 py-5 sm:px-6">
-              <UiCard v-if="clearPrompt" padding="sm" class="space-y-3 border-danger/30 bg-danger/5">
-                <p class="text-sm leading-relaxed text-ink">
-                  清除这段对话会先停止回复，并作废待确认建议。已批准的任务和长期偏好会保留。
-                </p>
-                <div class="flex flex-wrap gap-2.5">
-                  <UiButton class="min-h-10" size="sm" variant="danger" @click="clear">确认清除</UiButton>
-                  <UiButton
-                    class="min-h-10"
-                    size="sm"
-                    variant="ghost"
-                    @click="clearPrompt = false"
-                    >取消</UiButton
-                  >
-                </div>
-              </UiCard>
-
-              <div v-if="olderOffset > 0" class="flex justify-center">
-                <UiButton
-                  size="sm"
-                  variant="ghost"
-                  class="min-h-10 border border-line bg-surface-2/70"
-                  @click="chat.loadOlder"
-                  >更早的消息</UiButton
-                >
-              </div>
-
-              <ChatMessages :messages="messages" :disabled="!availability.enabled || sending" @suggest="useSuggestion" />
-
-              <p v-if="toolStatus" role="status" class="inline-flex max-w-full items-center gap-2 rounded-full border border-accent/25 bg-accent/8 px-3.5 py-1.5 text-sm text-ink">
-                <Loader2 v-if="active" :size="14" class="shrink-0 animate-spin text-accent motion-reduce:animate-none" aria-hidden="true" />
-                <span class="min-w-0 truncate">{{ toolStatus }}</span>
-              </p>
-
-              <MediaResults :results="results" @open="openMedia" />
-              <ProjectResultCard :results="results" />
-
-              <p v-if="truncated" class="text-xs text-muted">
-                本轮部分结果超出展示上限，请缩小查询范围。
-              </p>
-
-              <section
-                v-if="proposals.length"
-                aria-label="待审阅建议"
-                class="space-y-3"
-              >
-                <div class="flex items-center gap-2">
-                  <h2 class="text-sm font-semibold text-ink sm:text-base">整理建议</h2>
-                  <span class="rounded-full bg-accent/15 px-2 py-0.5 text-xs font-medium tabular-nums text-accent-glow">{{ proposals.length }}</span>
-                </div>
-                <ProposalCard
-                  v-for="proposal in proposals"
-                  :key="proposal.id"
-                  :proposal="proposal"
-                  :enabled="availability.enabled"
-                />
-                <UiButton
-                  v-if="moreProposals"
-                  variant="ghost"
-                  class="min-h-10"
-                  @click="chat.loadMoreProposals"
-                  >更多建议</UiButton
-                >
-              </section>
-
-              <p v-if="run" class="text-xs text-subtle [overflow-wrap:anywhere]">
-                用量：<template v-if="run.usage"
-                  >输入 {{ run.usage.input_tokens ?? '不可用' }} · 输出
-                  {{ run.usage.output_tokens ?? '不可用' }} · 合计
-                  {{ run.usage.total_tokens ?? '不可用' }} token</template
-                ><template v-else>本轮不可用</template>
-              </p>
-
-              <div
-                v-if="error || mediaError"
-                role="alert"
-                class="rounded-xl border border-danger/30 bg-danger/8 p-3.5 text-sm text-danger [overflow-wrap:anywhere]"
-              >
-                {{ error || mediaError }}
-                <UiButton
-                  v-if="hasRetry"
-                  class="mt-3 min-h-10"
-                  size="sm"
-                  :disabled="sending"
-                  @click="chat.retrySend"
-                  >重试原消息</UiButton
-                >
-              </div>
-            </div>
-
-            <form
-              class="assistant-composer mt-auto min-w-0 rounded-b-2xl border-t border-line/80 bg-surface/94 p-3 backdrop-blur-xl transition-colors duration-150 focus-within:border-accent/45 sm:px-5 sm:py-3.5 motion-reduce:transition-none"
-              @submit.prevent="send"
-            >
-              <div class="rounded-2xl border border-line bg-surface-2/85 p-2 transition-[border-color,box-shadow] duration-150 focus-within:border-accent/55 focus-within:ring-2 focus-within:ring-accent/20 motion-reduce:transition-none">
-                <label for="assistant-input" class="sr-only">发送消息</label>
-                <textarea
-                  ref="input"
-                  id="assistant-input"
-                  v-model="draft"
-                  rows="2"
-                  maxlength="8000"
-                  :disabled="
-                    !availability.enabled ||
-                    sending ||
-                    session?.state === 'deleting'
-                  "
-                  aria-describedby="assistant-input-hint"
-                  class="block max-h-[36vh] min-h-[3.75rem] w-full min-w-0 resize-y rounded-xl bg-transparent px-3 py-2 text-base leading-relaxed text-ink outline-none placeholder:text-subtle"
-                  placeholder="告诉管家你想找什么，例如：找一些温馨、还没看过的短篇漫画"
-                  @focus="keepComposerVisible"
-                  @keydown="key"
-                />
-                <div
-                  class="flex flex-wrap items-center justify-between gap-3 border-t border-line/60 px-2 pt-2"
-                >
-                  <div class="flex min-w-0 flex-wrap items-center gap-2.5">
-                    <ModelSwitcher
-                      :model-config="modelConfig"
-                      :busy="modelBusy"
-                      :disabled="active || sending"
-                      :error="modelError"
-                      @open="ensureModelConfigLoaded"
-                      @select-preset="applyModelUpdate({ preset_id: $event })"
-                      @delete-preset="applyModelUpdate({ delete_preset_id: $event })"
-                      @save-custom="applyModelUpdate($event)"
-                      @toggle-thinking="applyModelUpdate({ thinking_disabled: $event })"
-                    />
-                    <p id="assistant-input-hint" class="text-xs text-subtle tabular-nums">
-                      {{ draft.length }}/8000 · Ctrl/⌘ + Enter 发送
-                    </p>
-                  </div>
-                  <UiButton
-                    class="min-h-10"
-                    size="sm"
-                    type="submit"
-                    variant="primary"
-                    :loading="sending"
-                    :disabled="!canSend || !draft.trim()"
-                    ><template #icon><Send :size="15" /></template>发送</UiButton
-                  >
-                </div>
-              </div>
-            </form>
-          </section>
-        </div>
+          </form>
+        </section>
       </div>
-    </div>
-    <ApprovalPanel v-if="allowed" v-model:open="approvalOpen" :items="approvalItems" :pending-count="pendingCount" :tab="approvalTab" :busy="approvalBusy" :error="approvalError" :has-more="approvalMore" :enabled="availability.enabled" @tab="approvalTab = $event" @refresh="approvals.refresh()" @more="approvals.loadMore()" @jump="jumpToProposal" />
-    <MediaDetail
-      v-if="allowed && selectedMedia"
-      :initial-media="selectedMedia"
-      :all-media="[selectedMedia]"
-      @close="selectedMedia = null"
-      @updated="selectedMedia = $event"
-      @navigate="selectedMedia = $event"
-    />
+      <UiModal v-model:open="showDelete" title="删除这段对话？" size="sm">
+        <p class="mb-3 line-clamp-3 font-medium">{{ deleteTarget?.title }}</p>
+        <p class="text-sm leading-relaxed text-muted">删除后无法恢复。正在生成的回复会停止，待审批的建议会作废。媒体文件、已批准的任务和长期偏好都会保留。</p>
+        <template #footer>
+          <UiButton autofocus variant="ghost" @click="showDelete = false">取消</UiButton>
+          <UiButton variant="danger" :disabled="loading || sending" @click="confirmDelete">确认删除</UiButton>
+        </template>
+      </UiModal>
+      <UiModal v-model:open="infoOpen" title="媒体库管家" size="sm">
+        <div class="space-y-3 text-sm leading-relaxed text-muted">
+          <p>可以直接查询作品、作者、目录、任务和存储状态。所有修改都需要你在审批中确认。</p>
+          <p v-if="capabilities">可读目录：{{ readableRoots || '暂无可读目录' }}</p>
+          <p v-else>目录权限暂不可用。</p>
+          <p v-if="capabilities && !capabilities.image_analysis_supported">当前模型不分析图片或音视频内容。</p>
+          <p>用 Ctrl / ⌘ + Enter 发送消息。用量包含本轮查询工具时的多次模型调用。</p>
+        </div>
+      </UiModal>
+      <ApprovalPanel v-model:open="approvalOpen" :items="approvalItems" :pending-count="pendingCount" :tab="approvalTab" :busy="approvalBusy"
+        :error="approvalError" :has-more="approvalMore" :enabled="availability.enabled" @tab="approvalTab = $event"
+        @refresh="approvals.refresh()" @more="approvals.loadMore()" @jump="jumpToProposal" />
+      <MediaDetail v-if="selectedMedia" :initial-media="selectedMedia" :all-media="[selectedMedia]"
+        @close="closeMedia" @updated="updateMedia" @navigate="selectedMedia && (selectedMedia = $event)" />
+    </template>
   </div>
 </template>
 
 <style scoped>
-.he-assistant-page {
-  overflow-wrap: anywhere;
+.assistant { overflow-wrap: anywhere; }
+.action, .send {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
 }
-.he-assistant-sidebar {
-  overflow-wrap: anywhere;
-}
-.assistant-history-list {
-  max-height: 320px;
-}
-.assistant-cap-disclosure::details-content {
-  block-size: 0;
-  overflow: hidden;
-  transition: block-size 220ms var(--ease-snappy), content-visibility 220ms allow-discrete;
-}
-.assistant-cap-disclosure[open]::details-content {
-  block-size: auto;
-}
-.assistant-cap-chevron {
-  transition: transform 200ms var(--ease-snappy);
-}
-.assistant-cap-disclosure[open] .assistant-cap-chevron {
-  transform: rotate(180deg);
-}
+.action { color: rgb(var(--color-muted)); }
+.action:hover { background: rgb(var(--color-surface-3)); color: rgb(var(--color-ink)); }
+.send { background: rgb(var(--color-ink)); color: rgb(var(--color-surface)); }
+button:disabled { opacity: .45; cursor: default; }
+.conversation-list { display: none; width: 100%; }
+.show-history .conversation-list { display: block; }
+.show-history .stage { display: none; }
+.assistant-composer { padding-bottom: max(.875rem, env(safe-area-inset-bottom)); }
 @media (min-width: 1024px) {
-  .assistant-history {
-    position: sticky;
-    top: 1.25rem;
-    display: flex;
-    flex-direction: column;
-    max-height: calc(100dvh - 2.5rem);
-    min-height: min(620px, calc(100dvh - 180px));
-  }
-  .assistant-history-list {
-    max-height: max(240px, calc(100dvh - 340px));
-  }
-  .assistant-stage-header {
-    position: sticky;
-    top: 0;
-    z-index: 20;
-  }
-  .assistant-stage .assistant-composer {
-    position: sticky;
-    bottom: 0;
-    z-index: 20;
-  }
-  :global(.he-app-shell:has(.he-assistant-page) .he-back-top) {
-    bottom: 10.25rem;
-  }
-}
-.assistant-composer {
-  scroll-margin-block: 1rem;
-  padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
-}
-@media (prefers-reduced-motion: reduce) {
-  .assistant-cap-disclosure::details-content,
-  .assistant-cap-chevron {
-    transition: none;
-  }
-}
-:global(.he-app-shell:has(.he-assistant-page textarea:focus) .he-back-top) {
-  display: none;
+  .he-assistant-page .conversation-list { display: block; width: 17rem; }
+  .he-assistant-page .stage { display: flex; }
 }
 </style>

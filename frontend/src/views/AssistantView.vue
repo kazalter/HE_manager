@@ -3,5 +3,5 @@ import AssistantWorkspace from '../components/AssistantWorkspace.vue'
 </script>
 
 <template>
-  <AssistantWorkspace mode="page" />
+  <AssistantWorkspace mode="page" @close="$router.push('/')" />
 </template>

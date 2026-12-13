@@ -144,14 +144,10 @@ const folderStatus: Record<string, string> = { idle: '空闲', scanning: '扫描
     aria-label="媒体库查询结果"
     class="min-w-0 space-y-4"
   >
-    <div v-if="media.length || basis.length" class="min-w-0 space-y-3.5 rounded-2xl border border-line bg-surface-2/45 p-3.5 sm:p-4">
-      <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-line/70 pb-3">
-        <h2 class="flex items-center gap-2.5 text-sm font-semibold text-ink sm:text-base">
-          <span class="grid size-7 shrink-0 place-items-center rounded-lg bg-accent/12 text-accent" aria-hidden="true">
-            <Library :size="15" />
-          </span>
-          找到的作品
-          <span v-if="media.length" class="rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-medium tabular-nums text-accent-glow">{{ media.length }}</span>
+    <div v-if="media.length || basis.length" class="min-w-0 space-y-3.5">
+      <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <h2 class="text-sm font-semibold text-ink">找到的作品
+          <span v-if="media.length" class="ml-1 text-xs font-normal tabular-nums text-muted">{{ media.length }} 部</span>
         </h2>
         <p v-if="matched > media.length" class="text-xs text-subtle tabular-nums">
           共匹配 {{ matched }} 部，这里展示管家取回的 {{ media.length }} 部
@@ -165,7 +161,7 @@ const folderStatus: Record<string, string> = { idle: '空闲', scanning: '扫描
         <Sparkles :size="15" class="mt-0.5 shrink-0 text-accent" aria-hidden="true" />
         <span>{{ text }}</span>
       </p>
-      <div v-if="media.length" class="assistant-media-grid grid min-w-0 gap-x-3 gap-y-4">
+      <div v-if="media.length" class="assistant-media-grid grid min-w-0 gap-x-3 gap-y-4" :class="{ 'is-compact': compact }">
         <div v-for="(card, index) in shown" :key="card.media.id" class="relative min-w-0">
           <MediaCard
             :media="card.media"
@@ -295,5 +291,8 @@ const folderStatus: Record<string, string> = { idle: '空闲', scanning: '扫描
   .assistant-media-grid {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
+}
+.assistant-media-grid.is-compact {
+  grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr));
 }
 </style>

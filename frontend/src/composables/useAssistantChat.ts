@@ -450,28 +450,41 @@ export function useAssistantChat(api: Api = defaultApi) {
       if (valid(e)) fail(c)
     }
   }
-  async function clear() {
-    if (!session.value || !allowed.value) return
-    const sid = session.value.id
-    invalidate()
+  async function clear(sid = session.value?.id) {
+    if (!sid || !allowed.value || loading.value) return
+    const selected = session.value?.id === sid
+    // Removing another thread must leave the selected stream and retry intact.
+    if (selected) invalidate()
     const e = epoch
+    loading.value = true
+    error.value = ''
     try {
       const value = await api.clearSession(sid, options())
       if (!valid(e)) return
-      session.value = value
-      stream?.abort()
-      messages.value = []
-      results.value = []
-      proposals.value = []
-      run.value = null
-      pending.value = null
-      if (value.state === 'cleared') {
-        sessions.value = sessions.value.filter((s) => s.id !== sid)
-        session.value = null
-      } else error.value = '清除正在等待任务结束，稍后重新连接可查看进展。'
+      const cleared = value.state === 'cleared'
+      sessions.value = cleared
+        ? sessions.value.filter(s => s.id !== sid)
+        : sessions.value.map(s => s.id === sid ? value : s)
+      if (selected) {
+        session.value = cleared ? null : value
+        messages.value = []
+        results.value = []
+        proposals.value = []
+        run.value = null
+        olderOffset.value = 0
+        truncated.value = false
+        toolStatus.value = ''
+        moreProposals.value = false
+      }
+      if (!cleared) error.value = '正在等待任务结束，稍后可在对话列表中重试删除。'
       await refreshAvailability(e)
     } catch (c) {
-      if (valid(e)) fail(c)
+      if (valid(e)) {
+        fail(c)
+        if (selected && active.value) attach()
+      }
+    } finally {
+      if (valid(e)) loading.value = false
     }
   }
   async function loadOlder() {
