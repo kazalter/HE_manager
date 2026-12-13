@@ -179,6 +179,7 @@ const watchTime = (seconds: number) => seconds < 60 ? Math.floor(seconds) + ' �
       <h4 class="font-medium text-muted">我的观看记录</h4>
       <p class="text-ink">{{ media.viewing.view_count }} 次 · {{ media.viewing.watch_days }} 天 · {{ watchTime(media.viewing.total_seconds) }}</p>
       <p class="text-subtle">近 30 天观看 {{ media.viewing.views_30d }} 次</p>
+      <p v-if="media.viewing.last_completed_at" class="text-subtle">看完 {{ media.viewing.completion_count }} 次 · 最近 {{ watchDate(media.viewing.last_completed_at) }}</p>
       <p class="text-subtle">最近观看　{{ watchDate(media.viewing.last_watched_at) }}</p>
       <p class="text-subtle">首次观看　{{ watchDate(media.viewing.first_watched_at) }}</p>
     </section>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
+import PreferenceDashboard from '../components/PreferenceDashboard.vue'
 import axios from 'axios'
 import {
   AlertTriangle,
@@ -25,6 +26,9 @@ import type {
 } from '../types'
 import { EmptyState, PageHeader, SectionHeader, UiButton, UiCard, UiChip, UiSegmented, UiSkeleton } from '../components/ui'
 
+const route = useRoute()
+const personal = computed(() => route.query.tab === 'preferences')
+const preferences = ref<InstanceType<typeof PreferenceDashboard> | null>(null)
 const loading = ref(true)
 const errorMessage = ref('')
 const refreshSpinning = ref(false)
@@ -132,11 +136,19 @@ const fetchAll = async () => {
 const refresh = async () => {
   if (refreshSpinning.value) return
   refreshSpinning.value = true
-  await fetchAll()
+  if (personal.value) await preferences.value?.refresh()
+  else await fetchAll()
   setTimeout(() => (refreshSpinning.value = false), 400)
 }
 
-onMounted(fetchAll)
+const loadOverview = () => {
+  if (personal.value) {
+    observer?.disconnect()
+    resizeObserver?.disconnect()
+  } else void fetchAll()
+}
+onMounted(loadOverview)
+watch(personal, loadOverview)
 
 // ---- Formatters ----
 const formatSize = (bytes: number) => {
@@ -847,8 +859,9 @@ const lastOpenedText = (item: StatAttentionItem) => {
   <div class="min-h-full">
     <PageHeader title="数据看板">
       <template #description>
-        <span>媒体库资产、存储、入库增长与活跃轨迹</span>
-        <span v-if="lastUpdatedTime" class="whitespace-nowrap tabular-nums"><span class="mx-1.5 text-faint" aria-hidden="true">·</span>更新于 {{ lastUpdatedTime }}</span>
+        <span v-if="personal">当前账号的观看习惯、收藏与评分</span>
+        <span v-else>媒体库资产、存储、入库增长与活跃轨迹</span>
+        <span v-if="!personal && lastUpdatedTime" class="whitespace-nowrap tabular-nums"><span class="mx-1.5 text-faint" aria-hidden="true">·</span>更新于 {{ lastUpdatedTime }}</span>
       </template>
       <template #actions>
         <UiButton variant="secondary" class="pointer-coarse:h-11" title="刷新全部统计数据" @click="refresh">
@@ -858,6 +871,16 @@ const lastOpenedText = (item: StatAttentionItem) => {
       </template>
     </PageHeader>
 
+    <nav class="page-gutter mb-4" aria-label="看板视图">
+      <div class="page-container flex gap-6 border-b border-line">
+        <RouterLink v-for="tab in [{ label: '媒体库概览', to: '/stats', active: !personal }, { label: '个人偏好', to: '/stats?tab=preferences', active: personal }]"
+          :key="tab.to" :to="tab.to" :aria-current="tab.active ? 'page' : undefined"
+          class="border-b-2 px-0.5 pb-3 text-body font-medium focus-ring"
+          :class="tab.active ? 'border-accent text-ink' : 'border-transparent text-subtle hover:text-muted'">{{ tab.label }}</RouterLink>
+      </div>
+    </nav>
+    <PreferenceDashboard v-if="personal" ref="preferences" />
+    <template v-else>
     <!-- 吸顶分区导航 -->
     <nav
       v-if="!loading && !errorMessage"
@@ -1473,6 +1496,7 @@ const lastOpenedText = (item: StatAttentionItem) => {
         </div>
       </Transition>
     </Teleport>
+    </template>
   </div>
 </template>
 

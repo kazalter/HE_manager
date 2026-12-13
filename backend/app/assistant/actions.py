@@ -93,7 +93,7 @@ def confirm_proposal(db, user_id, proposal_id, payload_hash, *, enqueue=None):
                     if proposal.kind == "media_update":
                         patch = payload["patch"]
                         from .operation_registry import apply_media_patch
-                        apply_media_patch(local, media, patch)
+                        apply_media_patch(local, media, patch, proposal.user_id)
                         from ..creators import clear_creator_cache
                         clear_creator_cache()
                         result = schemas.ActionResultDTO(

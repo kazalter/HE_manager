@@ -35,8 +35,10 @@ FIELDS = {
 
 
 WATCH_FIELDS = {
-    "watch_history": "media_id started_at last_at active_seconds watch_day",
-    "watch_stats": "media_id view_count watch_days total_seconds first_watched_at last_watched_at views_30d",
+    "watch_history": "media_id started_at last_at active_seconds watch_day completed_at",
+    "watch_stats": "media_id view_count watch_days total_seconds first_watched_at last_watched_at views_30d completion_count last_completed_at",
+    "preference_history": "media_id kind previous value changed_at",
+    "preference_stats": "media_id favorited_at rated_at rating",
 }
 
 
@@ -44,13 +46,30 @@ def _prepare_history(db, user_id):
     # Materialize only the caller's rows before the read-only authorizer is installed.
     db.execute("""CREATE TEMP TABLE watch_history AS
         SELECT media_id, started_at, last_at, active_ms/1000.0 AS active_seconds,
-               date(started_at, '+8 hours') AS watch_day
-        FROM main.viewing_sessions WHERE user_id=?""", (user_id,))
+               date(started_at, '+8 hours') AS watch_day, completed_at
+        FROM main.viewing_sessions s LEFT JOIN main.viewing_completions c ON c.session_id=s.id
+        WHERE user_id=?""", (user_id,))
     db.execute("""CREATE TEMP TABLE watch_stats AS
         SELECT media_id, count(*) AS view_count, count(DISTINCT watch_day) AS watch_days,
                sum(active_seconds) AS total_seconds, min(started_at) AS first_watched_at,
-               max(last_at) AS last_watched_at, sum(started_at >= datetime('now','-30 days')) AS views_30d
+               max(last_at) AS last_watched_at, sum(started_at >= datetime('now','-30 days')) AS views_30d,
+               count(completed_at) AS completion_count, max(completed_at) AS last_completed_at
         FROM temp.watch_history GROUP BY media_id""")
+
+
+def _prepare_preferences(db, user_id):
+    db.execute("""CREATE TEMP TABLE preference_history AS
+        SELECT media_id, kind, previous, value, changed_at FROM main.preference_events
+        WHERE user_id=? ORDER BY id""", (user_id,))
+    db.execute("""CREATE TEMP TABLE preference_stats AS
+        WITH ranked AS (
+          SELECT *, row_number() OVER (PARTITION BY media_id,kind ORDER BY rowid DESC) AS rn
+          FROM temp.preference_history
+        )
+        SELECT media_id, max(CASE WHEN kind='favorite' AND value=1 THEN changed_at END) AS favorited_at,
+               max(CASE WHEN kind='rating' AND value>0 THEN changed_at END) AS rated_at,
+               max(CASE WHEN kind='rating' THEN value END) AS rating
+        FROM ranked WHERE rn=1 GROUP BY media_id""")
 
 
 def describe():
@@ -119,6 +138,8 @@ def query(path, sql, user_id=None):
             db.execute("PRAGMA temp_store=MEMORY")
             if user_id and re.search(r"watch_(stats|history)", sql, re.I):
                 _prepare_history(db, user_id)
+            if user_id and re.search(r"preference_(stats|history)", sql, re.I):
+                _prepare_preferences(db, user_id)
             db.execute("PRAGMA query_only=ON")
             db.execute("PRAGMA cache_size=-2048")
             if hasattr(db, "setlimit"):

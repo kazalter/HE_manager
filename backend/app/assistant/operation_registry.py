@@ -124,7 +124,9 @@ def ensure_approvable(local,row):
     if row.expires_at<=utcnow():raise HTTPException(409,'assistant_proposal_expired')
     if row.state!='pending':raise HTTPException(409,'assistant_proposal_consumed')
 
-def apply_media_patch(local,row,patch):
+def apply_media_patch(local, row, patch, user_id):
+    from ..services.preferences import log_changes
+    log_changes(local, user_id, row, patch)
     for key in ('rating','favorite','source_url','title','artist','view_status'):
         if key in patch:setattr(row,key,patch[key])
     if 'title' in patch:
@@ -135,7 +137,7 @@ def apply_media_patch(local,row,patch):
 
 def execute_sync(local,row,payload):
     if row.kind=='media_batch_update':
-        for item in payload['items']:apply_media_patch(local,local.get(models.Media,item['media_id']),item['patch'])
+        for item in payload['items']:apply_media_patch(local,local.get(models.Media,item['media_id']),item['patch'],row.user_id)
         results=[dict(media_id=x['media_id'],status='applied') for x in payload['items']]
     elif row.kind=='tag_rename':
         tag=local.get(models.Tag,payload['tag_id']);tag.name=payload['name'].strip();tag.namespace=(payload.get('namespace') or tag.namespace or 'general').strip();results=[]

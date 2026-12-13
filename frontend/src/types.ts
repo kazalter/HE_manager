@@ -1,6 +1,8 @@
 export interface ViewingStats {
     media_id: number
     view_count: number
+    completion_count: number
+    last_completed_at: string | null
     watch_days: number
     views_30d: number
     total_seconds: number

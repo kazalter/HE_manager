@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from .. import auth, models
-from ..services import viewing
+from ..services import viewing, preferences
 from .. import stats as stats_mod
 from ..database import get_db
 
@@ -57,3 +57,8 @@ def get_viewing(media_id: int, db: Session = Depends(get_db), user=Depends(auth.
 def report_viewing(media_id: int, report: viewing.Report, db: Session = Depends(get_db), user=Depends(auth.get_current_user)):
     accepted = viewing.record(db, user.id, media_id, report)
     return {"accepted": accepted, "viewing": viewing.summary(db, user.id, media_id)}
+
+
+@router.get("/stats/preferences")
+def personal_preferences(days: int = 30, db: Session = Depends(get_db), user=Depends(auth.get_current_user)):
+    return preferences.dashboard(db, user.id, days)

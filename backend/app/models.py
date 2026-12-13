@@ -525,3 +525,21 @@ class ViewingSettings(Base):
     __tablename__ = "viewing_settings"
     id = Column(Integer, primary_key=True)
     config = Column(Text, nullable=False)
+
+
+class PreferenceEvent(Base):
+    __tablename__ = "preference_events"
+    __table_args__ = (Index("ix_preference_recent", "user_id", "changed_at"),)
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    media_id = Column(Integer, ForeignKey("media.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(12), nullable=False)
+    previous = Column(Integer, nullable=False)
+    value = Column(Integer, nullable=False)
+    changed_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class ViewingCompletion(Base):
+    __tablename__ = "viewing_completions"
+    session_id = Column(Integer, ForeignKey("viewing_sessions.id", ondelete="CASCADE"), primary_key=True)
+    completed_at = Column(DateTime, nullable=False)

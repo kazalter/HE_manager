@@ -62,6 +62,8 @@ class AssistantActionTests(unittest.TestCase):
         self.f.db.expire_all()
         row = self.f.db.get(models.Media, 1)
         self.assertEqual(row.rating, 5)
+        self.assertEqual({(event.kind, event.value) for event in self.f.db.query(models.PreferenceEvent)},
+                         {("rating", 5), ("favorite", 0)})
         self.assertFalse(row.favorite)
         self.assertEqual(
             [(t.name, t.namespace) for t in row.tags], [("新标签", "general")]

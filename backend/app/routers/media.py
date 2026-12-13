@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .. import auth, manga_search, media_cleanup, models, scanner, schemas, tagging, zh_conv
 from ..database import get_db
-from ..services import media_fts, video_covers, viewing
+from ..services import media_fts, video_covers, viewing, preferences
 from ..services.manga_pages import get_manga_image_files, get_manga_page_dimensions
 from ..services.media_access import get_media_or_404
 from ..services.range_response import accel_media_response, get_ranged_file_response
@@ -529,12 +529,14 @@ def get_media(media_id: int, db: Session = Depends(get_db)):
 
 @router.patch("/media/{media_id}", response_model=schemas.Media)
 @guarded_mutation
-def update_media(media_id: int, payload: schemas.MediaUpdate, db: Session = Depends(get_db)):
+def update_media(media_id: int, payload: schemas.MediaUpdate, db: Session = Depends(get_db), request: Request = None):
     media = get_media_or_404(media_id, db)
     data = payload.dict(exclude_unset=True)
     if "view_status" in data and data["view_status"] not in {"unviewed", "viewing", "viewed"}:
         raise HTTPException(status_code=400, detail="view_status must be unviewed, viewing, or viewed")
 
+    if request is not None:
+        preferences.log_changes(db, request.state.current_user.id, media, data)
     for key, value in data.items():
         setattr(media, key, value)
 

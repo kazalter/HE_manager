@@ -128,3 +128,41 @@ class ViewingTest(unittest.TestCase):
             self.assertEqual(result.headers["X-Total-Count"], "1")
             self.assertEqual(result.json()[0]["viewing"]["total_seconds"], 5)
             self.assertEqual(client.get(base + "/1").json()["viewing"]["watch_days"], 1)
+            self.assertEqual(client.get("/stats/preferences").json()["views"], 1)
+            for patch in ({"favorite": True, "rating": 4}, {"rating": 4}, {"favorite": False}, {"rating": 5}):
+                self.assertEqual(client.patch("/media/1", json=patch).status_code, 200)
+            changes = client.get("/stats/preferences").json()
+            self.assertEqual([x["value"] for x in changes["favorites"]], [0, 1])
+            self.assertEqual([x["value"] for x in changes["ratings"]], [5, 4])
+            sql = "SELECT favorited_at, rated_at IS NOT NULL, rating FROM preference_stats"
+            self.assertEqual(query(self.path, sql, 1)["rows"], [[None, 1, 5]])
+            self.assertEqual(query(self.path, sql, 2)["rows"], [])
+            self.assertEqual(query(self.path, "SELECT count(*) FROM preference_history", 1)["rows"], [[4]])
+            self.assertTrue(query(self.path, "SELECT * FROM preference_events", 1)["error"])
+
+    def test_preferences_and_completion(self):
+        from app.services.preferences import dashboard
+        video = self.db.get(models.Media, 1)
+        video.artist = "Writer"
+        video.tags = [models.Tag(name="One"), models.Tag(name="One", namespace="category")]
+        self.db.get(models.Media, 2).created_at = datetime.utcnow() - timedelta(days=100)
+        self.db.commit()
+        visit = uuid4()
+        self.send(visit=visit)
+        done = viewing.Report(visit=visit, active_ms=60000, completed=True)
+        for _ in range(2):
+            viewing.record(self.db, 1, 1, done)
+        self.send(5, uid=2)
+        summary = dashboard(self.db, 1, 7)
+        self.assertEqual(summary["completions"], 1)
+        self.assertEqual(summary["tags"][0]["seconds"], 60)
+        self.assertEqual(summary["authors"][0]["name"], "Writer")
+        self.assertEqual(summary["idle_count"], 1)
+        self.assertEqual(summary["idle"][0]["id"], 2)
+        self.assertEqual(len(summary["trend"]), 7)
+        self.assertEqual(len(summary["finished"]), 1)
+        self.assertEqual(len(dashboard(self.db, 2, 7)["finished"]), 0)
+        sql = "SELECT completion_count, last_completed_at IS NOT NULL FROM watch_stats"
+        self.assertEqual(query(self.path, sql, 1)["rows"], [[1, 1]])
+        self.assertEqual(query(self.path, sql, 2)["rows"], [[0, 0]])
+        self.assertTrue(query(self.path, "SELECT * FROM viewing_completions", 1)["error"])

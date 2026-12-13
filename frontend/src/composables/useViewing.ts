@@ -29,6 +29,7 @@ export function useViewing(media: Ref<Media>, video: Ref<HTMLVideoElement | null
     let active = 0, sent = 0, retryAt = 0, lastActive = Date.now()
     let lastTick = performance.now(), interaction = lastTick
     let previousVideo: HTMLVideoElement | null = null, position = 0
+    let completed = false
     let duration = item.duration || 0
     let lastPages = '', disposed = false, revision = 0
     function publish(stats?: ViewingStats) {
@@ -65,7 +66,7 @@ export function useViewing(media: Ref<Media>, video: Ref<HTMLVideoElement | null
       sent = ms
       try {
         const res = await fetch(url, { method: 'POST', headers, keepalive: true,
-          body: JSON.stringify({ visit, active_ms: ms, pages: seen.size, duration }) })
+          body: JSON.stringify({ visit, active_ms: ms, pages: seen.size, duration, ...(completed && { completed }) }) })
         if (!res.ok) throw Error()
         const data = await res.json()
         if (request !== revision) return
@@ -87,10 +88,12 @@ export function useViewing(media: Ref<Media>, video: Ref<HTMLVideoElement | null
         previousVideo = null
         return
       }
-      let credit = 0
+      let credit = 0, reachedEnd = false
       let pages: number[] = []
       if (manga) {
         pages = visiblePages()
+        const count = totalPages.value || item.page_count || 0
+        reachedEnd = count > 0 && pages.includes(count - 1)
         const key = pages.join(',')
         if (key && key !== lastPages) interaction = now
         lastPages = key
@@ -104,6 +107,9 @@ export function useViewing(media: Ref<Media>, video: Ref<HTMLVideoElement | null
         if (!duration && Number.isFinite(element.duration)) duration = element.duration
         const played = (element.currentTime - position) * 1000 / element.playbackRate
         if (previousVideo === element && played > 0 && played <= elapsed + 180) credit = Math.min(played, elapsed)
+        // A seek, buffering or resuming past the threshold cannot produce a crossing.
+        const length = Number.isFinite(element.duration) && element.duration > 0 ? element.duration : duration
+        reachedEnd = length > 0 && position < length * 0.95 && element.currentTime >= length * 0.95
         previousVideo = element
         position = element.currentTime
       }
@@ -112,13 +118,16 @@ export function useViewing(media: Ref<Media>, video: Ref<HTMLVideoElement | null
         void flush(true)
         visit = newClientRequestId()
         active = sent = retryAt = 0
+        completed = false
         seen.clear()
         revision++
       }
       lastActive = Date.now()
       for (const page of pages) seen.add(page)
       active += credit
-      void flush()
+      const justFinished = reachedEnd && !completed
+      completed ||= reachedEnd
+      void flush(justFinished)
     }
     const stopVideo = watch(video, (element, _, cleanup) => {
       resetBaseline()

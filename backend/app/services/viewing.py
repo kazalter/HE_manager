@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func, text
 
-from ..models import Media, ViewingReceipt, ViewingSession as View, ViewingSettings
+from ..models import Media, ViewingCompletion, ViewingReceipt, ViewingSession as View, ViewingSettings
 
 
 class Rules(BaseModel):
@@ -19,6 +19,7 @@ class Rules(BaseModel):
 
 
 class Report(BaseModel):
+    completed: bool = False
     visit: UUID
     active_ms: int = Field(ge=1, le=604800000)
     pages: int = Field(0, ge=0, le=1000000)
@@ -34,12 +35,14 @@ def aggregate(db, user_id):
     return db.query(
         View.media_id,
         func.count(View.id).label("view_count"),
+        func.count(ViewingCompletion.session_id).label("completion_count"),
+        func.max(ViewingCompletion.completed_at).label("last_completed_at"),
         func.count(func.distinct(func.date(View.started_at, "+8 hours"))).label("watch_days"),
         (func.sum(View.active_ms) / 1000.0).label("total_seconds"),
         func.min(View.started_at).label("first_watched_at"),
         func.max(View.last_at).label("last_watched_at"),
         func.count(View.id).filter(View.started_at >= datetime.utcnow() - timedelta(days=30)).label("views_30d"),
-    ).filter(View.user_id == user_id).group_by(View.media_id)
+    ).outerjoin(ViewingCompletion, ViewingCompletion.session_id == View.id).filter(View.user_id == user_id).group_by(View.media_id)
 
 
 def summary(db, user_id, media_id):
@@ -99,5 +102,7 @@ def record(db, user_id, media_id, report):
         session.active_ms = min(session.active_ms + delta, round((now - session.started_at).total_seconds() * 1000))
         session.last_at = now
         receipt.active_ms = report.active_ms
+    if report.completed and not db.get(ViewingCompletion, session.id):
+        db.add(ViewingCompletion(session_id=session.id, completed_at=now))
     db.commit()
     return True

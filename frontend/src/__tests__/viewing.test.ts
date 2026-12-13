@@ -72,3 +72,33 @@ it('requires distinct displayed pages as well as active time and stops on idle',
   await advance(30000)
   expect(reports).toHaveLength(count)
 })
+
+it('reports the completion promptly on a natural crossing but not a seek', async () => {
+  const player = track('video')
+  player.paused = false
+  await advance(250)
+  for (let i = 0; i < 16; i++) { player.currentTime += 0.25; await advance(250) }
+  expect(reports).toHaveLength(1)
+  player.dispatchEvent(new Event('seeking'))
+  player.currentTime = 9.8
+  player.dispatchEvent(new Event('seeked'))
+  await advance(500)
+  expect(reports.some(row => 'completed' in row)).toBe(false)
+  player.currentTime = 9.25
+  player.dispatchEvent(new Event('playing'))
+  player.currentTime = 9.5
+  await advance(250)
+  expect(reports.at(-1)).toMatchObject({ completed: true })
+})
+
+it('only completes qualified manga when the last page is displayed', async () => {
+  let pages = [0, 1]
+  track('manga', () => pages)
+  await advance(15000)
+  pages = [2]
+  await advance(45500)
+  expect(reports.some(row => 'completed' in row)).toBe(false)
+  pages = [19]
+  await advance(500)
+  expect(reports.at(-1)).toMatchObject({ completed: true })
+})
