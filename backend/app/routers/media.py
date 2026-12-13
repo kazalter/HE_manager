@@ -1,5 +1,4 @@
 from datetime import datetime
-import hashlib
 from io import BytesIO
 import logging
 import mimetypes
@@ -15,9 +14,9 @@ from fastapi.responses import FileResponse
 from sqlalchemy import and_, exists, func, or_, text
 from sqlalchemy.orm import Session, selectinload
 
-from .. import auth, database, manga_search, media_cleanup, models, scanner, schemas, tagging, zh_conv
+from .. import auth, manga_search, media_cleanup, models, scanner, schemas, tagging, zh_conv
 from ..database import get_db
-from ..services import media_fts
+from ..services import media_fts, video_covers
 from ..services.manga_pages import get_manga_image_files, get_manga_page_dimensions
 from ..services.media_access import get_media_or_404
 from ..services.range_response import accel_media_response, get_ranged_file_response
@@ -973,39 +972,14 @@ def regenerate_thumbnail(media_id: int, background_tasks: BackgroundTasks, db: S
     if media.media_type != "video":
         raise HTTPException(status_code=400, detail="Only videos support thumbnail regeneration")
 
+    if video_covers.protected(media.cover_source, media.cover_path):
+        raise HTTPException(409, "已保护手动或外部封面")
     background_tasks.add_task(do_regenerate_thumbnail, media.id)
     return {"message": "Thumbnail regeneration task started"}
 
 
-@guarded_mutation
 def do_regenerate_thumbnail(media_id: int):
-    db = database.SessionLocal()
-    try:
-        media = db.query(models.Media).filter(models.Media.id == media_id).first()
-        if not media:
-            return
-
-        file_hash = hashlib.md5(media.absolute_path.encode()).hexdigest()[:12]
-        base_name = f"thumb_v_{file_hash}_{datetime.now().timestamp()}".replace(" ", "_")
-        thumb_name = f"{base_name}.jpg"
-        thumb_path = os.path.join(THUMBNAIL_DIR, thumb_name)
-
-        success, t_ms, source = scanner.get_video_thumbnail(media.absolute_path, thumb_path)
-        if success:
-            if media.cover_path:
-                old_path = os.path.join(THUMBNAIL_DIR, media.cover_path)
-                if os.path.exists(old_path):
-                    try:
-                        os.remove(old_path)
-                    except Exception:
-                        pass
-
-            media.cover_path = thumb_name
-            media.cover_time_ms = t_ms
-            media.cover_source = source
-            db.commit()
-    finally:
-        db.close()
+    return video_covers.change_cover(media_id)
 
 
 @router.get("/mobile/manga/{media_id}/page/{page_index}")

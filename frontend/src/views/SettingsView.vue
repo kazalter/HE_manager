@@ -10,6 +10,7 @@ import ColorModeSelect from '../components/ColorModeSelect.vue'
 import WallpaperSettings from '../components/WallpaperSettings.vue'
 import { desktopBridge, desktopState } from '../desktop'
 import AssistantModelSettings from '../components/AssistantModelSettings.vue'
+import VideoCoverSettings from '../components/VideoCoverSettings.vue'
 import MetadataEnrichmentSettings from '../components/MetadataEnrichmentSettings.vue'
 import { authState } from '../auth'
 import type { Folder } from '../types'
@@ -285,7 +286,7 @@ let isManualSettingsScroll = false
 
 const settingsSections = computed(() => ([
   { id: 'settings-folders', label: '媒体库目录' },
-  ...(authState.user?.is_admin ? [{ id: 'settings-assistant', label: '智能与元数据' }] : []),
+  ...(authState.user?.is_admin ? [{ id: 'settings-video-covers', label: '视频封面' }, { id: 'settings-assistant', label: '智能与元数据' }] : []),
   { id: 'settings-appearance', label: '外观与舒适度' },
   { id: 'settings-proxy', label: '网络代理' },
   { id: 'settings-shortcuts', label: '键盘快捷键' },
@@ -438,6 +439,8 @@ onUnmounted(() => {
               </div>
             </UiCard>
           </section>
+
+          <VideoCoverSettings v-if="authState.user?.is_admin" />
 
           <div v-if="authState.user?.is_admin" id="settings-assistant" class="scroll-mt-6 space-y-10">
             <AssistantModelSettings />

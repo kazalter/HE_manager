@@ -107,7 +107,8 @@ async function restart() {
  await control('seek-to', 0)
  if (state.value?.paused || state.value?.ended) await control('pause')
 }
-defineExpose({ flushProgress, captureFinalProgress, revealControls, restart })
+const coverPosition = () => loadedUrl === props.url && !busy.value ? state.value?.position : undefined
+defineExpose({ coverPosition, flushProgress, captureFinalProgress, revealControls, restart })
 async function open() {
  flushProgress()
  const current = ++epoch, requestedUrl = props.url

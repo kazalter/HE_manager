@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import axios from 'axios'
-import { Maximize, Minimize, Trash2, X, FileQuestion, RefreshCw, PanelRightClose, PanelRightOpen, Pause, Play, Loader2 } from 'lucide-vue-next'
+import { Camera, Maximize, Minimize, Trash2, X, FileQuestion, RefreshCw, PanelRightClose, PanelRightOpen, Pause, Play, Loader2 } from 'lucide-vue-next'
 import { API_BASE_URL, STREAM_URL, authUrl, thumbnailUrl } from '../config'
 import { authHeaders, authIdentity, authState } from '../auth'
 import DiscardContentDialog from './DiscardContentDialog.vue'
@@ -331,6 +331,32 @@ const {
   onVideoEnded: handleVideoSequenceEnded,
 })
 
+
+const savingCover = ref(false)
+async function captureCover() {
+  if (savingCover.value || !isVideo.value || authIdentity() !== openedIdentity) return
+  const target = currentMedia.value
+  const video = progressVideoElement.value
+  const seconds = desktopBridge ? desktopPlayer.value?.coverPosition() :
+    video && !video.seeking && video.readyState >= 2 ? video.currentTime : undefined
+  if (seconds == null || !Number.isFinite(seconds)) return showToast('请等待画面加载完成')
+  savingCover.value = true
+  try {
+    const { data } = await axios.post(`${API_BASE_URL}/system/video-covers/frame/${target.id}`,
+      { time_ms: Math.round(seconds * 1000) }, { headers: sessionHeaders })
+    if (viewerDisposed || authIdentity() !== openedIdentity) return
+    const updated = { ...(currentMedia.value.id === target.id ? currentMedia.value : target), ...data }
+    if (currentMedia.value.id === target.id) {
+      Object.assign(currentMedia.value, data)
+      showToast('当前画面已设为封面')
+    }
+    emit('updated', updated)
+  } catch {
+    if (!viewerDisposed) showToast('封面保存失败，原封面已保留')
+  } finally {
+    savingCover.value = false
+  }
+}
 
 const removeCloseHandler = desktopBridge?.onBeforeClose(async () => {
   if (authIdentity() !== openedIdentity) return
@@ -811,6 +837,9 @@ useMediaKeyboard(handleKeydown, handleKeyup, handleWindowBlur)
           >
             <h2 class="min-w-0 flex-1 select-none truncate text-body font-medium text-white sm:text-heading sm:font-semibold">{{ currentMedia.title }}</h2>
             <div class="he-viewer-actions flex shrink-0 items-center gap-1 rounded-2xl bg-black/70 p-1 text-white">
+              <button v-if="isVideo && !currentMedia.is_missing && authState.user?.is_admin" type="button"
+                class="he-chrome-btn w-11 text-white/85 hover:bg-white/10" aria-label="设当前画面为封面" title="设当前画面为封面"
+                :disabled="savingCover" @click.stop="captureCover"><Camera :size="18" /></button>
               <button v-if="authState.user?.is_admin" type="button" class="he-chrome-btn w-11 text-white/80 hover:bg-danger hover:text-white" aria-label="删除并丢弃此内容" title="删除并丢弃" @click="removeMissingMedia"><Trash2 :size="18" aria-hidden="true" /></button>
               <div
                 v-if="(isImage || isManga) && !currentMedia.is_missing"
@@ -936,7 +965,12 @@ useMediaKeyboard(handleKeydown, handleKeyup, handleWindowBlur)
             @prev="prevMedia"
             @next="nextMedia"
             @fullscreen-change="mobileVideoFullscreen = $event"
-          />
+          >
+            <template #cover-action>
+              <button v-if="authState.user?.is_admin" type="button" class="grid size-10 place-items-center rounded-full bg-black/45 text-white ring-1 ring-white/10"
+                aria-label="设当前画面为封面" title="设当前画面为封面" :disabled="savingCover" @click.stop="captureCover"><Camera :size="18" /></button>
+            </template>
+          </MobileVideoPlayer>
 
           <VideoPlayer v-else-if="isVideo" :cover-url="coverUrl" @ready="setArtContainer" />
 

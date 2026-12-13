@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import common
+from . import common, cover_selection
 
 logger = logging.getLogger(__name__)
 
@@ -43,71 +43,25 @@ def is_valid_frame(frame, max_width=512):
         return False, 0, 0, 0
 
 
-def get_video_thumbnail(video_path, thumb_path, semaphore=None, cv2_module=None):
-    """
-    Generates a thumbnail for a video by finding the first 'valid' frame.
-    Returns (success, time_ms, source).
-    """
-    sampling_ms = [0, 500, 1000, 1500, 2000, 3000, 5000, 8000]
-    best_fallback_frame = None
-    best_fallback_time = 0
+def get_video_thumbnail(video_path, thumb_path, semaphore=None, cv2_module=None, *, options=None, manual_ms=None):
     sem = semaphore if semaphore is not None else common.VIDEO_PREVIEW_SEMAPHORE
-    cv2_lib = cv2_module if cv2_module is not None else cv2
-
+    lib = cv2_module if cv2_module is not None else cv2
     with sem:
         cap = None
         try:
-            cap = cv2_lib.VideoCapture(video_path)
+            cap = lib.VideoCapture(video_path)
             if not cap.isOpened():
                 return False, 0, "error"
-
-            total_frames = int(cap.get(cv2_lib.CAP_PROP_FRAME_COUNT))
-            fps = cap.get(cv2_lib.CAP_PROP_FPS)
-            duration_ms = (total_frames / fps) * 1000 if fps > 0 else 0
-
-            # Try sampling points
-            for t_ms in sampling_ms:
-                if duration_ms > 0 and t_ms > duration_ms:
-                    break
-
-                cap.set(cv2_lib.CAP_PROP_POS_MSEC, t_ms)
-                success, frame = cap.read()
-                if not success or frame is None:
-                    continue
-
-                valid, brightness, variance, sharpness = is_valid_frame(frame)
-
-                # Keep the first frame we read as initial fallback
-                if best_fallback_frame is None:
-                    best_fallback_frame = frame.copy()
-                    best_fallback_time = t_ms
-
-                if valid:
-                    cv2_lib.imwrite(thumb_path, frame)
-                    return True, int(t_ms), "first_valid_frame"
-
-            # If no valid frame found in 8s, try fallback at 10% duration
-            if duration_ms > 0:
-                fallback_ms = duration_ms * 0.1
-                cap.set(cv2_lib.CAP_PROP_POS_MSEC, fallback_ms)
-                success, frame = cap.read()
-                if success and frame is not None:
-                    cv2_lib.imwrite(thumb_path, frame)
-                    return True, int(fallback_ms), "fallback_10_percent"
-
-            # Ultimate fallback: use the first frame we encountered
-            if best_fallback_frame is not None:
-                cv2_lib.imwrite(thumb_path, best_fallback_frame)
-                return True, int(best_fallback_time), "fallback_initial"
+            choice = cover_selection.select_frame(cap, lib, options or cover_selection.load_options(), manual_ms)
+            if choice is not None:
+                frame, t_ms, source = choice
+                if lib.imwrite(thumb_path, frame):
+                    return True, int(t_ms), source
         except Exception as e:
             logger.warning("Error generating video thumbnail for %s: %s", video_path, e)
         finally:
-            if cap is not None:
-                try:
-                    cap.release()
-                except Exception:
-                    pass
-
+            if cap is not None and hasattr(cap, "release"):
+                cap.release()
     return False, 0, "failed"
 
 
