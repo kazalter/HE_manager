@@ -1,7 +1,7 @@
 """Shared narrow schemas. Public requests never carry provider or identity secrets."""
 
 from __future__ import annotations
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID
@@ -139,14 +139,47 @@ class ScopeQuery(DTO):
     scope: Literal["normal", "all", "missing", "duplicate", "checking"] = "normal"
 
 
-class MediaQuery(PageQuery):
-    scope: Literal["normal", "all", "missing", "duplicate", "checking"] = "normal"
-    sort: Literal["id_desc", "title"] = "id_desc"
+class LibraryFilter(ScopeQuery):
     query: str = Field(default="", max_length=4000)
     media_type: MediaType | None = None
     tag: str | None = Field(default=None, max_length=80)
     favorite: Annotated[bool, Field(strict=True)] | None = None
     view_status: Literal["unviewed", "viewing", "viewed"] | None = None
+    folder_id: PositiveID | None = None
+    rating: Annotated[int, Field(strict=True, ge=0, le=5)] | None = None
+    last_days: int | None = Field(default=None, strict=True, ge=1, le=36525,
+        description="最近 N 个北京时间自然日，含今天。最近 7 天新增用 7。")
+    last_hours: int | None = Field(default=None, strict=True, ge=1, le=876600,
+        description="精确滚动 N 小时。")
+    period: Literal["today", "yesterday", "this_week", "last_week", "this_month",
+                    "last_month", "this_year", "last_year"] | None = None
+    start_date: str | None = Field(default=None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        description="入库起始日期，包含当天，按北京时间。")
+    end_date: str | None = Field(default=None, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        description="入库结束日期，包含当天，按北京时间。")
+
+    @model_validator(mode="after")
+    def validate_period(self):
+        explicit = bool(self.start_date or self.end_date)
+        if sum((explicit, bool(self.period), bool(self.last_days), bool(self.last_hours))) > 1:
+            raise ValueError("select only one time range")
+        for value in (self.start_date, self.end_date):
+            if value and not 2 <= date.fromisoformat(value).year < 9999:
+                raise ValueError("unsupported calendar year")
+        if self.start_date and self.end_date and self.start_date > self.end_date:
+            raise ValueError("reversed time range")
+        return self
+
+
+class MediaQuery(LibraryFilter, PageQuery):
+    sort: Literal["id_desc", "title", "newest", "oldest"] = "id_desc"
+
+
+class StatsQuery(LibraryFilter):
+    group_by: Literal["day", "month", "year", "rating", "folder_id", "view_status",
+                      "duplicate_status"] | None = None
+    include_size: bool = False
+    group_offset: Count = Field(default=0, le=10000000)
 
 
 class RecommendationQuery(DTO):
@@ -243,6 +276,7 @@ class TagDTO(DTO):
 
 
 class MediaDetailDTO(DTO):
+    added_at: str | None = None
     id: PositiveID
     title: str = Field(max_length=500)
     media_type: MediaType
@@ -293,6 +327,17 @@ class StatsDTO(DTO):
     by_type: dict[MediaType, Count]
     favorite_count: Count
     watched_count: Count
+    added_from: str | None = None
+    added_through: str | None = None
+    added_before: str | None = None  # Earlier saved responses only.
+    size_bytes: Count | None = None
+    group_by: str | None = None
+    groups: dict[str, Count] | None = None
+    next_group_offset: Count | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_unused_fields(self, handler):
+        return {k: v for k, v in handler(self).items() if v is not None}
 
 
 class DuplicateDTO(DTO):

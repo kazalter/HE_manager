@@ -23,9 +23,9 @@ TOOL_CATALOG = {}
 def register(name, args_type, description, mode="read"):
     TOOL_CATALOG[name] = ToolSpec(name, args_type, s.RESULT_TYPES[name], description, mode)
 
-register("search_media", s.MediaQuery, "查询 HE 媒体资料；按条件筛选与分页，无阅读进度副作用。")
+register("search_media", s.MediaQuery, "查媒体库明细和入库时间，支持last_days或入库日期区间、分类、收藏等筛选，sort=newest按入库时间倒序。只问数量用get_library_stats。")
 register("get_media_detail", DetailArgs, "按媒体 ID 读取资料，不修改阅读进度。")
-register("get_library_stats", s.ScopeQuery, "统计 HE 媒体类型、收藏、阅读状态。")
+register("get_library_stats", s.StatsQuery, "直接查媒体库统计数量、按类型、收藏、已看和大小。最近N天新增传last_days=N（含今天），指定入库起止日期用start_date和end_date，按北京时间。支持类型、收藏、标签、评分、目录等组合筛选；趋势用group_by=day或month，省略的日期为零。分组超100项按next_group_offset翻页，total始终为全部匹配数。")
 register("recommend_media", s.RecommendationQuery, "按已有资料推荐媒体；必须说明依据。")
 register("list_duplicate_candidates", s.PageQuery, "读取重复候选，不执行合并或删除。")
 register("list_tags", s.PageQuery, "读取标签及关联媒体数量。")

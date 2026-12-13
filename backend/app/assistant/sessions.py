@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4, uuid5, UUID
 import httpx
 from fastapi import HTTPException
@@ -28,6 +28,11 @@ ACTIVE = {"queued", "started", "running", "waiting_for_approval", "stopping"}
 def build_assistant_instructions(context: schemas.ToolContext, capabilities: schemas.CapabilitiesDTO) -> str:
     return (
         "你是 HE 媒体库管家。仅使用授权 HE 结构化工具和当前 profile 的 memory。"
+        f"当前北京时间日期为{datetime.now(timezone(timedelta(hours=8))).date().isoformat()}。"
+        "涉及媒体数量、入库时间、新增或趋势时直接调用 get_library_stats 查库，"
+        "最近N天新增用last_days=N（北京时间含今天），精确滚动时长用last_hours。"
+        "统计以返回的total和by_type为准，added_from至added_through包含首尾日期，按天只列区间内日期。明细用search_media按相同条件查询。"
+        "以当前工具参数为准，不按ID估算，不因旧对话曾说无法查询而放弃。"
         "可用读取工具：" + "、".join(capabilities.read_tools) + "。可用提案工具：" + "、".join(capabilities.proposal_tools)
         + "。可直接执行的日常管理工具：" + "、".join(capabilities.action_tools)
         + "。可以读取 HE 媒体资料（含缺失、重复、检查中记录）、作者、登记媒体目录、UTF-8 文本、任务、脱敏运行日志、存储与备份清单。"

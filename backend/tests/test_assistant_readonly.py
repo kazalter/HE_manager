@@ -20,6 +20,62 @@ class AssistantReadonlyTests(unittest.TestCase):
             self.f.db, self.f.principal, self.f.context, name, args or {}
         )
 
+    def test_added_date_filter_and_stats_use_same_shanghai_midnights(self):
+        from datetime import datetime
+        db = self.f.db
+        db.query(models.Media).update({models.Media.created_at: datetime(2020, 1, 1)})
+        first = db.get(models.Media, 1)
+        second = db.get(models.Media, 2)
+        first.created_at = datetime(2026, 12, 6, 16)
+        second.created_at = datetime(2026, 12, 6, 15, 59, 59, 999999)
+        first.file_size = 12345
+        db.commit()
+        now = datetime(2026, 12, 13, 17, tzinfo=self.readonly.LOCAL)
+        before = business_snapshot(self.f.engine)
+        with patch.object(self.readonly, "local_now", return_value=now):
+            result = self.execute("get_library_stats", {"last_days": 7, "group_by": "day", "include_size": True})
+            self.assertEqual(result["total"], 1)
+            self.assertEqual(len(result["groups"]), 7)
+            self.assertEqual(result["groups"]["2026-12-07"], 1)
+            self.assertEqual(result["groups"]["2026-12-13"], 0)
+            self.assertNotIn("2026-12-14", result["groups"])
+            self.assertEqual(sum(result["groups"].values()), 1)
+            self.assertEqual(result["size_bytes"], 12345)
+            self.assertEqual(result["added_from"], "2026-12-07")
+            self.assertEqual(result["added_through"], "2026-12-13")
+            self.assertEqual(self.execute("get_library_stats", {"last_hours": 168})["total"], 2)
+            items = self.execute("search_media", {"last_days": 7, "sort": "newest"})["items"]
+            self.assertEqual([x["id"] for x in items], [1])
+            self.assertEqual(items[0]["added_at"], "2026-12-07T00:00:00+08:00")
+            self.assertEqual(self.execute("get_library_stats", {"start_date": "2026-12-06",
+                "end_date": "2026-12-06", "group_by": "day"})["groups"], {"2026-12-06": 1})
+            self.assertEqual(self.execute("get_library_stats", {"last_days": 7,
+                "media_type": "audio"})["total"], 0)
+            self.assertEqual(self.execute("get_library_stats", {"period": "last_week"})["total"], 1)
+            self.assertEqual(self.execute("get_library_stats", {"period": "today", "group_by": "rating"})["groups"], {})
+        self.assertEqual(business_snapshot(self.f.engine), before)
+
+    def test_stats_period_rollover_and_scope(self):
+        from datetime import datetime
+        now = datetime(2027, 1, 2, 12, tzinfo=self.readonly.LOCAL)
+        with patch.object(self.readonly, "local_now", return_value=now):
+            result = self.execute("get_library_stats", {"period": "last_month"})
+            self.assertEqual(result["added_from"], "2026-12-01")
+            self.assertEqual(result["added_through"], "2026-12-31")
+        self.assertEqual(self.execute("get_library_stats", {"media_type": "video"})["total"], 60)
+        self.assertEqual(self.execute("get_library_stats", {"scope": "all", "group_by": "folder_id"})["total"],
+                         self.execute("search_media", {"scope": "all"})["total"])
+
+    def test_statistics_reject_invalid_dates_and_raw_sql(self):
+        for params in [
+            {"sql": "select 1"}, {"group_by": "absolute_path"}, {"last_days": True},
+            {"start_date": "2026-02-29"}, {"period": "today", "last_days": 3},
+            {"last_days": 0}, {"start_date": "2026-12-07", "end_date": "2026-12-06"},
+        ]:
+            with self.assertRaises(HTTPException) as exc:
+                self.execute("get_library_stats", params)
+            self.assertEqual(exc.exception.status_code, 422)
+
     def test_search_filters_hidden_missing_and_has_bounded_paging(self):
         page = self.execute("search_media", {"limit": 50})
         self.assertEqual(page["total"], 62)

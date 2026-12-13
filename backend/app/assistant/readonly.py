@@ -1,5 +1,7 @@
 """Bounded metadata reads. Never open media files or call view/history routes."""
 
+from datetime import datetime, timedelta, timezone
+
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import case, func, or_
@@ -29,7 +31,7 @@ class DetailQuery(schemas.ScopeQuery):
 ARGS = {
     "search_media": schemas.MediaQuery,
     "get_media_detail": DetailQuery,
-    "get_library_stats": schemas.ScopeQuery,
+    "get_library_stats": schemas.StatsQuery,
     "recommend_media": schemas.RecommendationQuery,
     "list_duplicate_candidates": schemas.PageQuery,
     "list_tags": schemas.PageQuery,
@@ -88,6 +90,8 @@ def media_dto(row):
         site = None
     return schemas.MediaDetailDTO(
         id=row.id,
+        added_at=(row.created_at.replace(tzinfo=timezone.utc).astimezone(LOCAL).isoformat()
+                  if row.created_at else None),
         title=(row.title or "")[:500],
         artist=(row.artist[:500] if row.artist else None),
         media_type=row.media_type,
@@ -140,6 +144,115 @@ def page(items, total, args):
     }
 
 
+LOCAL = timezone(timedelta(hours=8))
+GROUP_LIMIT = 100
+
+
+def local_now():
+    return datetime.now(LOCAL)
+
+
+def as_utc(value):
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def date_bounds(query):
+    """Inclusive local dates to a half-open interval. SQLite stores naive UTC."""
+    now = local_now()
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    one = timedelta(days=1)
+    if query.last_days:
+        return day - (query.last_days - 1) * one, day + one
+    if query.last_hours:
+        return now - timedelta(hours=query.last_hours), now
+    if query.period:
+        week = day - timedelta(days=day.weekday())
+        month = day.replace(day=1)
+        year = month.replace(month=1)
+        return {
+            "today": (day, day + one),
+            "yesterday": (day - one, day),
+            "this_week": (week, day + one),
+            "last_week": (week - 7 * one, week),
+            "this_month": (month, day + one),
+            "last_month": ((month - one).replace(day=1), month),
+            "this_year": (year, day + one),
+            "last_year": (year.replace(year=year.year - 1), year),
+        }[query.period]
+    start = datetime.fromisoformat(query.start_date).replace(tzinfo=LOCAL) if query.start_date else None
+    end = datetime.fromisoformat(query.end_date).replace(tzinfo=LOCAL) + one if query.end_date else None
+    return start, end
+
+
+def filtered_media(db, query):
+    rows = scoped(db, query.scope)
+    media = models.Media
+    if query.query:
+        rows = rows.filter(media.title.icontains(query.query, autoescape=True))
+    if query.tag:
+        rows = rows.filter(media.tags.any(models.Tag.name == query.tag))
+    for field in ("media_type", "favorite", "view_status", "folder_id", "rating"):
+        value = getattr(query, field)
+        if value is not None:
+            rows = rows.filter(getattr(media, field) == value)
+    start, end = date_bounds(query)
+    if start:
+        rows = rows.filter(media.created_at >= as_utc(start))
+    if end:
+        rows = rows.filter(media.created_at < as_utc(end))
+    return rows, start, end
+
+
+def inclusive_end(end, rolling):
+    if end is None:
+        return None
+    last = end - timedelta(microseconds=1)
+    return last.isoformat() if rolling else last.date().isoformat()
+
+
+def library_stats(db, query):
+    rows, start, end = filtered_media(db, query)
+    m = models.Media
+    summary = rows.with_entities(
+        m.media_type, func.count(m.id),
+        func.sum(case((m.favorite.is_(True), 1), else_=0)),
+        func.sum(case((m.view_status == "viewed", 1), else_=0)),
+        func.sum(case((m.file_size > 0, m.file_size), else_=0)),
+    ).group_by(m.media_type).all()
+    result = {
+        "scope": query.scope, "total": sum(x[1] for x in summary),
+        "by_type": {x[0]: x[1] for x in summary},
+        "favorite_count": sum(x[2] for x in summary),
+        "watched_count": sum(x[3] for x in summary),
+        "added_from": (start.isoformat() if query.last_hours else start.date().isoformat()) if start else None,
+        "added_through": inclusive_end(end, query.last_hours),
+    }
+    if query.include_size:
+        result["size_bytes"] = sum(x[4] for x in summary)
+    if query.group_by:
+        formats = {"day": "%Y-%m-%d", "month": "%Y-%m", "year": "%Y"}
+        if query.group_by in formats:
+            # SQLite rounds fractional seconds. Cut off subseconds before grouping.
+            field = func.strftime(formats[query.group_by], func.substr(m.created_at, 1, 19), "+8 hours")
+        else:
+            field = {"rating": m.rating, "folder_id": m.folder_id,
+                     "view_status": m.view_status, "duplicate_status": m.duplicate_status}[query.group_by]
+        groups = (rows.with_entities(field, func.count(m.id)).group_by(field)
+                  .order_by(field).offset(query.group_offset).limit(GROUP_LIMIT + 1).all())
+        result["group_by"] = query.group_by
+        result["groups"] = {str(k) if k is not None else "unknown": n for k, n in groups[:GROUP_LIMIT]}
+        if (query.group_by == "day" and start and end and not query.last_hours
+                and (end - start).days <= GROUP_LIMIT and query.group_offset == 0):
+            counts = result["groups"]
+            result["groups"] = {}
+            for index in range((end - start).days):
+                day = (start.date() + timedelta(days=index)).isoformat()
+                result["groups"][day] = counts.get(day, 0)
+        if len(groups) > GROUP_LIMIT:
+            result["next_group_offset"] = query.group_offset + GROUP_LIMIT
+    return result
+
+
 def execute_read_tool(db, principal, context, name, args):
     if name not in READ_TOOLS:
         raise HTTPException(404, "assistant_unknown_tool")
@@ -149,23 +262,15 @@ def execute_read_tool(db, principal, context, name, args):
     except ValidationError:
         raise HTTPException(422, "assistant_invalid_tool_args") from None
     if name == "search_media":
-        rows = scoped(db, query.scope).options(selectinload(models.Media.tags))
-        if query.query:
-            rows = rows.filter(
-                models.Media.title.icontains(query.query, autoescape=True)
-            )
-        if query.media_type:
-            rows = rows.filter(models.Media.media_type == query.media_type)
-        if query.tag:
-            rows = rows.filter(models.Media.tags.any(models.Tag.name == query.tag))
-        if query.favorite is not None:
-            rows = rows.filter(models.Media.favorite == query.favorite)
-        if query.view_status:
-            rows = rows.filter(models.Media.view_status == query.view_status)
+        rows, _, _ = filtered_media(db, query)
+        rows = rows.options(selectinload(models.Media.tags))
+        m = models.Media
+        order = {"id_desc": (m.id.desc(),), "title": (m.title, m.id),
+                 "newest": (m.created_at.desc(), m.id.desc()), "oldest": (m.created_at, m.id)}
         total = rows.count()
         items = [
             media_dto(x)
-            for x in rows.order_by(*((models.Media.title, models.Media.id) if query.sort == "title" else (models.Media.id.desc(),)))
+            for x in rows.order_by(*order[query.sort])
             .offset(query.offset)
             .limit(query.limit)
         ]
@@ -181,19 +286,7 @@ def execute_read_tool(db, principal, context, name, args):
             raise HTTPException(404, "assistant_media_not_found")
         result = media_dto(row)
     elif name == "get_library_stats":
-        rows = scoped(db, query.scope)
-        counts = dict(
-            rows.with_entities(models.Media.media_type, func.count(models.Media.id))
-            .group_by(models.Media.media_type)
-            .all()
-        )
-        result = {
-            "scope": query.scope,
-            "total": sum(counts.values()),
-            "by_type": counts,
-            "favorite_count": rows.filter(models.Media.favorite == True).count(),
-            "watched_count": rows.filter(models.Media.view_status == "viewed").count(),
-        }
+        result = library_stats(db, query)
     elif name == "recommend_media":
         if query.media_type in (None, "manga"):
             reply = recommendations.recommend_manga(
