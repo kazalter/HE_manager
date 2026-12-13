@@ -14,6 +14,13 @@ media_tags = Table(
     Column("tag_id", Integer, ForeignKey("tags.id"), primary_key=True),
 )
 
+class VideoCoverPreference(Base):
+    __tablename__ = "video_cover_preferences"
+
+    id = Column(Integer, primary_key=True)
+    options = Column(Text, nullable=False)
+
+
 class Folder(Base):
     __tablename__ = "folders"
 

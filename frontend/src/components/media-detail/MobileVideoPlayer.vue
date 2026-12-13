@@ -730,6 +730,7 @@ defineExpose({
       <div v-else class="flex-1"></div>
 
       <div class="flex shrink-0 items-center gap-2">
+        <slot name="cover-action" />
         <button
           v-if="isAdmin"
           type="button"

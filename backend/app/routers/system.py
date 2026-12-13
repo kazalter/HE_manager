@@ -6,6 +6,7 @@ from sqlalchemy import or_
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
+from . import video_covers
 from .. import metadata_enrichment, models, scanner
 from ..database import SQLALCHEMY_DATABASE_URL, get_db
 from ..services import backup, external_metadata_backfill, storage_guard
@@ -14,6 +15,7 @@ from ..services.media_operation_guard import guarded_mutation
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/system", tags=["system"])
+router.include_router(video_covers.router)
 
 
 def _get_live_db_path() -> str:
