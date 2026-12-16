@@ -14,6 +14,16 @@ media_tags = Table(
     Column("tag_id", Integer, ForeignKey("tags.id"), primary_key=True),
 )
 
+class MangaChapterIndex(Base):
+    __tablename__ = "manga_chapter_indexes"
+
+    media_id = Column(Integer, ForeignKey("media.id", ondelete="CASCADE"), primary_key=True)
+    chapters_json = Column(Text, nullable=False)
+    page_count = Column(Integer, nullable=False)
+    page_signature = Column(String, nullable=False)
+    revision = Column(String, nullable=False)
+
+
 class VideoCoverPreference(Base):
     __tablename__ = "video_cover_preferences"
 

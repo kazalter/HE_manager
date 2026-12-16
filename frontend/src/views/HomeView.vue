@@ -918,7 +918,9 @@ const updateMediaInList = (media: Media) => {
 const canKeepImageReader = (mediaId: number) => selectedMedia.value?.media_type === 'image'
   && viewerMediaList.value.some(item => item.id === mediaId && item.media_type === 'image' && !item.is_missing)
 
-const openMedia = (media: Media, replace = false) => {
+const chapterStart = ref<{ id: number; page: number }>()
+const openMedia = (media: Media, replace = false, page?: number) => {
+  chapterStart.value = page === undefined ? undefined : { id: media.id, page }
   if (!replace || viewerMediaList.value.length === 0) resetViewerMediaList(media)
   if (!replace || !canKeepImageReader(media.id)) selectedMedia.value = null
   const location = {
@@ -937,6 +939,7 @@ const openMedia = (media: Media, replace = false) => {
 }
 
 const closeMedia = () => {
+  chapterStart.value = undefined
   if (worth.value && mediaList.value.some(item => item.favorite)) void fetchMedia()
   ++detailRequestId; controllers.get('detail')?.abort(); openingMedia.value = false
   selectedMedia.value = null
@@ -2081,13 +2084,14 @@ onMounted(async () => {
       :initial-media="selectedMedia"
       :current-image-id="selectedMedia.media_type === 'image' ? Number(route.query.media) : undefined"
       :verified-for-open="true"
+      :start-page="chapterStart?.id === selectedMedia.id ? chapterStart.page : undefined"
       :all-media="viewerMediaList"
       :has-adjacent-media-page="hasAdjacentViewerPage"
       :load-adjacent-media-page="loadAdjacentViewerPage"
       @close="closeMedia"
       @discarded="afterDiscard"
       @updated="updateMediaInList"
-      @navigate="openMedia($event, true)"
+      @navigate="(target, page) => openMedia(target, true, page)"
     />
   </div>
 </template>

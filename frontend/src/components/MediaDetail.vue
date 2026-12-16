@@ -11,6 +11,7 @@ import { audioPlaybackStore } from '../stores/audioPlaybackStore'
 import { useCompactViewport } from '../composables/useCompactViewport'
 const compact = useCompactViewport()
 import MangaReader from './media-detail/MangaReader.vue'
+import ChapterDirectory from './media-detail/ChapterDirectory.vue'
 import MetadataPanel from './media-detail/MetadataPanel.vue'
 import { desktopBridge } from '../desktop'
 import DesktopVideoPlayer from './media-detail/DesktopVideoPlayer.vue'
@@ -32,6 +33,7 @@ const fieldRevision = new Map<string, number>()
 const pendingWrites = new Set<Promise<unknown>>()
 const props = defineProps<{
   initialMedia: Media
+  startPage?: number
   currentImageId?: number
   allMedia: Media[]
   hasAdjacentMediaPage?: (direction: -1 | 1) => boolean
@@ -41,7 +43,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   updated: [media: Media]
-  navigate: [media: Media]
+  navigate: [media: Media, startPage?: number]
   discarded: [record: DiscardRecord]
 }>()
 
@@ -438,7 +440,8 @@ watch(
   () => [currentMedia.value.id, currentMedia.value.media_type] as const,
   async () => {
     const media = currentMedia.value
-    currentPage.value = media.media_type === 'manga' ? Math.max(0, media.progress || 0) : 0
+    const requested = props.initialMedia.id === media.id ? props.startPage : undefined
+    currentPage.value = media.media_type === 'manga' ? Math.max(0, requested ?? media.progress ?? 0) : 0
     if (media.media_type !== 'manga') return
     totalMangaPages.value = null
     mangaPageDimensions.value = []
@@ -511,6 +514,20 @@ const autoAdvanceSeconds = ref(
 )
 const autoAdvanceSecondsInput = ref(String(autoAdvanceSeconds.value))
 const isAutoAdvancing = ref(false)
+const directoryOpen = ref(false)
+watch(directoryOpen, visible => { if (visible) isAutoAdvancing.value = false })
+const jumpToChapter = async (book: Media, page: number) => {
+  if (openedIdentity !== authIdentity() || viewerDisposed) return
+  const source = currentMedia.value.id
+  if (book.id === source) {
+    currentPage.value = page
+    return
+  }
+  await flushMediaProgress()
+  if (!viewerDisposed && directoryOpen.value && source === currentMedia.value.id && openedIdentity === authIdentity()) {
+    emit('navigate', book, page)
+  }
+}
 const toggleAutoAdvance = (event: MouseEvent) => {
   isAutoAdvancing.value = !isAutoAdvancing.value
   if (event.detail > 0) (event.currentTarget as HTMLElement).blur()
@@ -620,7 +637,7 @@ onUnmounted(() => {
 })
 
 const handleKeydown = (e: KeyboardEvent) => {
-  if (discardTarget.value) return
+  if (discardTarget.value || directoryOpen.value) return
   const target = e.target as HTMLElement | null
   const el = target && typeof target.closest === 'function' ? target : null
   if (
@@ -635,6 +652,11 @@ const handleKeydown = (e: KeyboardEvent) => {
     return
   }
 
+  if (isManga.value && !currentMedia.value.is_missing && e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing) {
+    e.preventDefault()
+    directoryOpen.value = true
+    return
+  }
   if (e.key === 'Escape') {
     if (desktopBridge?.isFullscreen && desktopBridge?.exitFullscreen) {
       const isFullscreen = desktopBridge.isFullscreen
@@ -771,6 +793,7 @@ const handleKeydown = (e: KeyboardEvent) => {
 }
 
 const handleKeyup = (e: KeyboardEvent) => {
+  if (directoryOpen.value) return
   if (discardTarget.value) return
   const target = e.target as HTMLElement | null
   if (
@@ -837,7 +860,12 @@ useMediaKeyboard(handleKeydown, handleKeyup, handleWindowBlur)
                 ]"
             class="he-viewer-header z-50 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 pb-6 pt-3 transition-[opacity,transform] duration-200 ease-out focus-within:pointer-events-auto focus-within:translate-y-0 focus-within:opacity-100 sm:flex-nowrap sm:px-6 sm:pt-4"
           >
-            <h2 class="min-w-0 flex-1 select-none truncate text-body font-medium text-white sm:text-heading sm:font-semibold">{{ currentMedia.title }}</h2>
+            <div class="he-viewer-title flex min-w-0 flex-1 items-center gap-2">
+              <ChapterDirectory v-if="isManga && !currentMedia.is_missing" :key="currentMedia.id"
+                v-model:open="directoryOpen" :media="currentMedia" :page="currentPage + 1" :jump="jumpToChapter"
+                :admin="!!authState.user?.is_admin" />
+              <h2 class="min-w-0 flex-1 select-none truncate text-body font-medium text-white sm:text-heading sm:font-semibold">{{ currentMedia.title }}</h2>
+            </div>
             <div class="he-viewer-actions flex shrink-0 items-center gap-1 rounded-2xl bg-black/70 p-1 text-white">
               <button v-if="isVideo && !currentMedia.is_missing && authState.user?.is_admin" type="button"
                 class="he-chrome-btn w-11 text-white/85 hover:bg-white/10" aria-label="设当前画面为封面" title="设当前画面为封面"
@@ -1080,7 +1108,7 @@ useMediaKeyboard(handleKeydown, handleKeyup, handleWindowBlur)
 .he-metadata-scrim { position: absolute; inset: 0; z-index: 55; background: rgb(0 0 0 / 0.6); }
 @media (max-width: 899px) {
   .he-viewer-header { padding-inline: 12px; padding-bottom: 16px; }
-  .he-media-layout:not(.is-video) .he-viewer-header h2 { flex-basis: 100%; }
+  .he-media-layout:not(.is-video) .he-viewer-title { flex-basis: 100%; }
   .he-media-layout:not(.is-video) .he-viewer-header { justify-content: flex-end; }
   .he-viewer-header [aria-label="自动播放设置"] button span { display: none; }
   .he-media-layout.is-video > section { overflow-y: auto; overscroll-behavior: contain; padding-bottom: var(--he-safe-bottom, env(safe-area-inset-bottom, 0px)); }

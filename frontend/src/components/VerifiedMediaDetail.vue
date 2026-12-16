@@ -10,13 +10,15 @@ import MediaDetail from './MediaDetail.vue'
 import { EmptyState, UiButton } from './ui'
 const props = defineProps<{
   initialMedia: Media
+  startPage?: number
   currentImageId?: number
   allMedia: Media[]
   verifiedForOpen?: boolean
   hasAdjacentMediaPage?: (direction: -1 | 1) => boolean
   loadAdjacentMediaPage?: (direction: -1 | 1) => Promise<boolean>
 }>()
-const emit = defineEmits<{ close: []; updated: [media: Media]; navigate: [media: Media]; discarded: [record: DiscardRecord] }>()
+const emit = defineEmits<{ close: []; updated: [media: Media]; navigate: [media: Media, startPage?: number]; discarded: [record: DiscardRecord] }>()
+const chapter = ref<{ id: number; page: number }>()
 const verified = ref<Media | null>(null), error = ref('')
 let controller: AbortController | undefined, epoch = 0
 async function verify() {
@@ -39,12 +41,14 @@ async function verify() {
     error.value = failure instanceof Error ? failure.message : '无法打开作品，请重试'
   }
 }
-function navigate(media: Media) {
+function navigate(media: Media, startPage?: number) {
+  chapter.value = startPage === undefined ? undefined : { id: media.id, page: startPage }
   if (desktopBridge) {
     ++epoch; controller?.abort()
     if (!props.verifiedForOpen || verified.value?.media_type !== 'image' || media.media_type !== 'image' || media.is_missing) verified.value = null
   }
-  emit('navigate', media)
+  if (startPage === undefined) emit('navigate', media)
+  else emit('navigate', media, startPage)
 }
 watch([() => props.initialMedia.id, () => authIdentity()], () => { void verify() }, { immediate: true })
 const onOpeningKeydown = (event: KeyboardEvent) => {
@@ -55,7 +59,8 @@ onBeforeUnmount(() => { ++epoch; controller?.abort(); window.removeEventListener
 </script>
 <template>
   <div>
-    <MediaDetail v-if="verified" :key="desktopBridge ? (verified.media_type === 'image' ? 'images' : verified.id) : undefined" :initial-media="verified" :current-image-id="currentImageId" :all-media="allMedia"
+    <MediaDetail v-if="verified" :key="desktopBridge || verified.media_type === 'manga' ? (verified.media_type === 'image' ? 'images' : verified.id) : undefined" :initial-media="verified" :current-image-id="currentImageId" :all-media="allMedia"
+      :start-page="chapter?.id === verified.id ? chapter.page : startPage"
       :has-adjacent-media-page="hasAdjacentMediaPage" :load-adjacent-media-page="loadAdjacentMediaPage"
       @close="emit('close')" @updated="emit('updated', $event)" @navigate="navigate" @discarded="emit('discarded', $event)" />
     <Teleport to="body">
