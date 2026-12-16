@@ -7,6 +7,14 @@ export default defineConfig({
     vue(),
     tailwindcss(),
   ],
+  server: {
+    proxy: {
+      '/l2d': {
+        target: 'http://127.0.0.1:5174',
+        changeOrigin: false,
+      },
+    },
+  },
   build: {
     rollupOptions: {
       output: {

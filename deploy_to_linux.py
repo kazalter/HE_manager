@@ -27,12 +27,13 @@ def load_env():
     return env
 
 _env = load_env()
-HOSTNAME = _env["DEPLOY_HOST"]
-USERNAME = _env["DEPLOY_USER"]
-PASSWORD = _env.get("DEPLOY_PASSWORD", "")
-REMOTE_ROOT = _env.get("REMOTE_ROOT", "/opt/stacks/he-manager")
+HOSTNAME = os.environ.get("DEPLOY_HOST", _env["DEPLOY_HOST"])
+USERNAME = os.environ.get("DEPLOY_USER", _env["DEPLOY_USER"])
+PASSWORD = os.environ.get("DEPLOY_PASSWORD", _env.get("DEPLOY_PASSWORD", ""))
+PORT = int(os.environ.get("DEPLOY_PORT", _env.get("DEPLOY_PORT", "22")))
+REMOTE_ROOT = os.environ.get("REMOTE_ROOT", _env.get("REMOTE_ROOT", "/opt/stacks/he-manager"))
 
-def run_local_build(frontend_dir):
+def run_local_build(frontend_dir, viewer_dir):
     print("==> Running local Vite build in Windows...")
     try:
         # Run npm run build in frontend folder
@@ -48,9 +49,28 @@ def run_local_build(frontend_dir):
         )
         print(result.stdout)
         print("Vite build completed successfully!")
-        return True
     except subprocess.CalledProcessError as e:
         print("Vite build failed!")
+        print("STDOUT:", e.stdout)
+        print("STDERR:", e.stderr)
+        return False
+
+    try:
+        result = subprocess.run(
+            "npm run build:manager",
+            shell=True,
+            cwd=viewer_dir,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
+        )
+        print(result.stdout)
+        print("Live2D viewer build completed successfully!")
+        return True
+    except subprocess.CalledProcessError as e:
+        print("Live2D viewer build failed!")
         print("STDOUT:", e.stdout)
         print("STDERR:", e.stderr)
         return False
@@ -92,16 +112,17 @@ def deploy():
     # Resolve local paths relative to this script
     script_dir = os.path.dirname(os.path.abspath(__file__))
     frontend_dir = os.path.join(script_dir, "frontend")
+    viewer_dir = os.path.abspath(os.path.join(script_dir, "..", "L2Dviewer"))
     frontend_dist = os.path.join(frontend_dir, "dist")
     backend_app_dir = os.path.join(script_dir, "backend", "app")
     
     # 1. Run local build
-    if not run_local_build(frontend_dir):
+    if not run_local_build(frontend_dir, viewer_dir):
         print("Aborting deployment due to build failure.")
         return
         
     # Connect SSH to clear directories
-    print("\n==> Connecting to Linux SSH...")
+    print(f"\n==> Connecting to Linux SSH at {USERNAME}@{HOSTNAME}:{PORT}...")
     ssh = paramiko.SSHClient()
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     
@@ -128,13 +149,23 @@ def deploy():
     try:
         if pkey:
             try:
-                ssh.connect(HOSTNAME, username=USERNAME, pkey=pkey, timeout=15)
+                ssh.connect(HOSTNAME, port=PORT, username=USERNAME, pkey=pkey, timeout=15)
                 print("SSH connection authenticated with key.")
             except Exception as key_err:
+                if not PASSWORD:
+                    raise
                 print(f"Key authentication failed, trying password: {key_err}")
-                ssh.connect(HOSTNAME, username=USERNAME, password=PASSWORD, timeout=15)
+                ssh.connect(HOSTNAME, port=PORT, username=USERNAME, password=PASSWORD, timeout=15)
         else:
-            ssh.connect(HOSTNAME, username=USERNAME, password=PASSWORD, timeout=15)
+            ssh.connect(
+                HOSTNAME,
+                port=PORT,
+                username=USERNAME,
+                password=PASSWORD or None,
+                timeout=15,
+                look_for_keys=True,
+                allow_agent=True,
+            )
     except Exception as e:
         print(f"SSH connection failed: {e}")
         return
@@ -149,7 +180,7 @@ def deploy():
 
     # Connect SFTP for uploading
     print("\n==> Connecting to Linux SFTP...")
-    transport = paramiko.Transport((HOSTNAME, 22))
+    transport = paramiko.Transport((HOSTNAME, PORT))
     try:
         try:
             if pkey:

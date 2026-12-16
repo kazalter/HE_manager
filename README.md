@@ -9,6 +9,7 @@
 ## 功能特性
 
 - **多模态媒体管理**：支持视频流畅播放、漫画分页读取、ASMR 歌词解析与背景播放、外部收藏数据去重与维护。
+- **碧蓝航线 Live2D 图鉴**：通过侧栏打开独立的 L2Dviewer 页面；解包模型放在服务器 HDD 的 `/mnt/hdd/azurlane-l2dviewer/models`，通过 HE Manager 登录令牌读取。
 - **意图结构化解析**：集成 DeepSeek API，编写定制的 System Prompt 及格式约束，将用户模糊的自然语言偏好精准解析为作者、题材、风格等结构化过滤参数（Pydantic Schema）。
 - **双路混合推荐**：自主手写设计向量相似度与 BM25-lite 关键字检索的两路召回推荐算法，围绕用户 Profile 与阅读进度构建定制化的多维特征排序。
 - **流式传输与同步**：开发高效的音视频 Range 流式分块传输接口，支持 Web 端与 Android 客户端的实时播放与阅读进度多端同步。
@@ -48,6 +49,12 @@ HE_manager/
 ├─ docker-compose.yml   Linux 生产环境部署编排
 └─ deploy_to_linux.py   构建、上传并重启 Linux Docker 服务的部署脚本
 ```
+
+### Live2D viewer
+
+Linux 部署会将 L2Dviewer 构建到 `frontend/dist/l2d`。模型资源单独放在挂载的 HDD 目录 `/mnt/hdd/azurlane-l2dviewer/models`，不会打进 Docker 镜像或 Git。Web 端通过 HE Manager 登录后访问受认证保护的模型接口。
+
+Windows 全栈开发由 `he.ps1` 同时启动 L2Dviewer dev server；点击侧栏「舰娘 Live2D」即可预览。
 
 ---
 

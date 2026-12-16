@@ -20,6 +20,7 @@ from .routers import creators as creators_routes
 from .routers import dedup as dedup_routes
 from .routers import external as external_routes
 from .routers import media as media_routes
+from .routers import l2d as l2d_routes
 from .routers import recommend as recommend_routes
 from .routers import root as root_routes
 from .routers import stats as stats_routes
@@ -87,6 +88,7 @@ app.include_router(auto_sync_routes.router)
 app.include_router(bd2_routes.router)
 app.include_router(auth_routes.router)
 app.include_router(media_routes.router)
+app.include_router(l2d_routes.router)
 app.include_router(audio_routes.router)
 app.include_router(recommend_routes.router)
 app.include_router(x_import_routes.router)

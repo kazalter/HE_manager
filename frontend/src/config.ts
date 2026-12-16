@@ -1,4 +1,7 @@
-const configuredApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+// Follow the host the page was opened from (desktop: localhost, LAN device: 192.168.x.x),
+// so the API is reachable from any device on the same network.
+const defaultApiBase = `http://${window.location.hostname}:8010`;
+const configuredApiBase = (import.meta.env.VITE_API_BASE_URL || defaultApiBase).trim().replace(/\/+$/, '');
 
 export const API_BASE_URL = configuredApiBase;
 export const THUMBNAIL_URL = `${API_BASE_URL}/thumbnails`;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { BarChart3, Book, Box, ChevronLeft, ChevronRight, CopyMinus, Film, Globe2, Headphones, Home, Image as ImageIcon, LogOut, Palette, Settings as SettingsIcon, Sparkles, Star, Users, RefreshCw } from 'lucide-vue-next'
+import { BarChart3, Book, Box, ChevronLeft, ChevronRight, CopyMinus, Film, Globe2, Headphones, Heart, Home, Image as ImageIcon, LogOut, Palette, Settings as SettingsIcon, Sparkles, Star, Users, RefreshCw } from 'lucide-vue-next'
 import type { User } from '../types'
 
 const props = defineProps<{
@@ -114,6 +114,11 @@ const toggle = () => {
       <router-link to="/bd2-spine" :class="baseLinkClass" :active-class="activeLinkClass" title="BD2 动态">
         <Box :size="22" class="group-hover:scale-110 transition-transform shrink-0" />
         <span v-if="!collapsed" class="font-medium whitespace-nowrap overflow-hidden">BD2 动态</span>
+      </router-link>
+
+      <router-link to="/live2d" :class="baseLinkClass" :active-class="activeLinkClass" title="碧蓝航线 Live2D">
+        <Heart :size="22" class="group-hover:scale-110 transition-transform shrink-0" />
+        <span v-if="!collapsed" class="font-medium whitespace-nowrap overflow-hidden">舰娘 Live2D</span>
       </router-link>
 
       <router-link to="/stats" :class="baseLinkClass" :active-class="activeLinkClass" title="统计">

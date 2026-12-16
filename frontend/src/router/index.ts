@@ -68,6 +68,11 @@ const router = createRouter({
       path: '/bd2-spine/embed',
       name: 'bd2-spine-embed',
       component: () => import('../views/EmbedSpineView.vue')
+    },
+    {
+      path: '/live2d',
+      name: 'live2d',
+      component: () => import('../views/Live2dView.vue')
     }
   ]
 })

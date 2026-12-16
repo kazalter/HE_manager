@@ -16,17 +16,39 @@ const modeText = computed(() => props.hasUsers ? '登录' : '创建管理员')
 const hintText = computed(() => props.hasUsers ? '输入账号密码进入媒体库' : '第一次使用，请先创建管理员账号')
 
 const submit = async () => {
-  if (!username.value.trim() || !password.value) return
+  const u = username.value.trim()
+  const p = password.value
+  if (!u || !p) return
+
   loading.value = true
   errorMessage.value = ''
+
+  if (!props.hasUsers) {
+    if (u.length < 3 || u.length > 40) {
+      errorMessage.value = '用户名长度需在 3 到 40 个字符之间'
+      loading.value = false
+      return
+    }
+    if (p.length < 10 || p.length > 128) {
+      errorMessage.value = '密码长度需在 10 到 128 个字符之间'
+      loading.value = false
+      return
+    }
+  }
+
   try {
     if (props.hasUsers) {
-      await login(username.value.trim(), password.value)
+      await login(u, p)
     } else {
-      await bootstrapAdmin(username.value.trim(), password.value)
+      await bootstrapAdmin(u, p)
     }
   } catch (err: any) {
-    errorMessage.value = err.response?.data?.detail || `${modeText.value}失败`
+    const detail = err.response?.data?.detail
+    if (Array.isArray(detail)) {
+      errorMessage.value = detail.map((d: any) => `${d.loc.join('.')}: ${d.msg}`).join(', ')
+    } else {
+      errorMessage.value = detail || `${modeText.value}失败`
+    }
   } finally {
     loading.value = false
   }

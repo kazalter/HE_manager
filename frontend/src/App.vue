@@ -47,6 +47,7 @@ onUnmounted(() => window.removeEventListener('resize', updateResponsiveShell))
 const isEmbed = computed(() => {
   return route.path.endsWith('/embed') || route.query.embed === 'true'
 })
+const isLive2d = computed(() => route.path === '/live2d')
 
 </script>
 
@@ -94,14 +95,14 @@ const isEmbed = computed(() => {
 
     <main
       class="flex-1 min-w-0 relative z-10 box-border main-scroll-container"
-      :class="isEmbed ? 'h-screen overflow-hidden' : 'h-screen overflow-y-auto overflow-x-hidden scroll-smooth custom-scrollbar'"
+      :class="isEmbed || isLive2d ? 'h-screen overflow-hidden' : 'h-screen overflow-y-auto overflow-x-hidden scroll-smooth custom-scrollbar'"
     >
       <router-view v-slot="{ Component }">
         <transition name="page-fade" mode="out-in">
           <component :is="Component" />
         </transition>
       </router-view>
-      <div v-if="!isEmbed" class="h-20 w-full"></div>
+      <div v-if="!isEmbed && !isLive2d" class="h-20 w-full"></div>
     </main>
   </div>
   <div v-else class="h-screen w-full bg-background text-white/50 flex items-center justify-center">
