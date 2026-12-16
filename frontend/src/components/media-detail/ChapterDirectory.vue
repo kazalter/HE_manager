@@ -125,7 +125,7 @@ function save() {
 </script>
 
 <template>
-  <button type="button" class="he-chrome-btn gap-1.5 px-3 text-body font-medium text-white hover:bg-white/15"
+  <button type="button" class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-black/65 px-3 text-body font-medium text-white hover:bg-black/85 pointer-coarse:h-11"
     title="目录 (C)" aria-label="目录" @click="open = true"><ListTree :size="18" />目录</button>
   <UiModal v-model:open="open" placement="right" layer="viewer" :title="draft ? '编辑本册目录' : '目录'"
     :description="media.title" :close-on-backdrop="!draft && !busy" :hide-close="!!draft || busy">

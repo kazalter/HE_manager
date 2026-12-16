@@ -1,5 +1,5 @@
 import { desktopBridge, desktopSession } from './desktop'
-const developmentApi = import.meta.env.DEV && !desktopBridge && typeof window !== 'undefined'
+const developmentApi = import.meta.env.MODE === 'development' && !desktopBridge && typeof window !== 'undefined'
     ? `${window.location.protocol}//${window.location.hostname}:8010` : '';
 const configuredApiBase = (import.meta.env.VITE_API_BASE_URL ?? developmentApi).trim().replace(/\/+$/, '');
 
