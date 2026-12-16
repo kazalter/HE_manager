@@ -27,13 +27,22 @@ const submit = async () => {
   loading.value = true
   errorMessage.value = ''
   try {
+    if (!props.hasUsers) {
+      const length = Array.from(username.value.trim()).length
+      const passwordLength = Array.from(password.value).length
+      if (length < 3 || length > 40) { errorMessage.value = '用户名长度需在 3 到 40 个字符之间'; return }
+      if (passwordLength < 10 || passwordLength > 128) { errorMessage.value = '密码长度需在 10 到 128 个字符之间'; return }
+    }
     if (props.hasUsers) {
       await login(username.value.trim(), password.value)
     } else {
       await bootstrapAdmin(username.value.trim(), password.value)
     }
   } catch (err: any) {
-    errorMessage.value = err.response?.data?.detail || err.message || `${modeText.value}失败`
+    const detail = err.response?.data?.detail
+    errorMessage.value = Array.isArray(detail)
+      ? detail.map(item => [item.loc?.at(-1), item.msg].filter(Boolean).join(' · ')).join('，')
+      : detail || err.message || `${modeText.value}失败`
   } finally {
     loading.value = false
   }

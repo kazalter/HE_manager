@@ -4,6 +4,7 @@
   Two entry points (this file is the engine for both):
 
     he.ps1                  Full stack: backend (--reload) + frontend (vite)
+                            + Live2D viewer (vite)
                             + open browser. Use for desktop development.
 
     he-server.ps1           Backend-only service: backend without --reload,
@@ -97,11 +98,14 @@ namespace HE {
 $Root        = Split-Path -Parent $MyInvocation.MyCommand.Path
 $BackendDir  = Join-Path $Root "backend"
 $FrontendDir = Join-Path $Root "frontend"
+$L2dDir      = Join-Path $Root "integrations/l2dviewer"
 $LogDir      = Join-Path $Root "logs"
 $BackendLog  = Join-Path $LogDir "backend.log"
 $FrontendLog = Join-Path $LogDir "frontend.log"
+$L2dLog      = Join-Path $LogDir "l2d-viewer.log"
 $BackendPort  = 8010
 $FrontendPort = 5173
+$L2dPort      = 5174
 # Live SQLite database (read by backend/app/database.py via __file__).
 $DbFile      = Join-Path $BackendDir "app\library.db"
 $BackupDir   = Join-Path $BackendDir "backups"
@@ -375,6 +379,7 @@ function Stop-Child($Proc) {
 
 $backend = $null
 $frontend = $null
+$l2d = $null
 $prevCtrlC = if ($Headless) { $false } else { [Console]::TreatControlCAsInput }
 
 try {
@@ -417,6 +422,15 @@ try {
     $backend = Start-Child "python" $backendArgs $BackendDir "BE" "Cyan" $BackendLog
 
     if (-not $Server) {
+        if (-not (Test-Path (Join-Path $L2dDir "node_modules"))) {
+            Write-Warning "Live2D skipped. Run npm --prefix integrations/l2dviewer ci to enable it."
+        } elseif (Wait-Port $L2dPort 1) {
+            Write-Host "  reusing existing Live2D viewer on :$L2dPort" -ForegroundColor DarkGray
+        } else {
+            Write-Banner "Starting Live2D viewer"
+            $l2d = Start-Child "cmd.exe" "/c npm run dev:manager -- --host 127.0.0.1 --port $L2dPort --strictPort" $L2dDir "L2D" "DarkCyan" $L2dLog
+        }
+
         Write-Banner "Starting frontend"
         $frontend = Start-Child "cmd.exe" "/c npm run dev -- --host" $FrontendDir "FE" "Magenta" $FrontendLog
     }
@@ -425,6 +439,8 @@ try {
     if (Wait-Port $BackendPort)  { Write-Host "  [OK] backend  :$BackendPort"  -ForegroundColor Green }
     else                         { Write-Host "  [!] backend timed out, continuing" -ForegroundColor Yellow }
     if (-not $Server) {
+        if ($l2d -and (Wait-Port $L2dPort)) { Write-Host "  [OK] Live2D  :$L2dPort" -ForegroundColor Green }
+        elseif ($l2d) { Write-Host "  [!] Live2D viewer timed out, continuing" -ForegroundColor Yellow }
         if (Wait-Port $FrontendPort) { Write-Host "  [OK] frontend :$FrontendPort" -ForegroundColor Green }
         else                         { Write-Host "  [!] frontend timed out, continuing" -ForegroundColor Yellow }
         if (-not $Headless) { Start-Process "http://localhost:$FrontendPort" | Out-Null }
@@ -441,6 +457,7 @@ try {
         Write-Host "  Logs    $BackendLog"
     } else {
         Write-Host "  Local   http://localhost:$FrontendPort"
+        Write-Host "  Live2D  http://localhost:$FrontendPort/l2d/"
         if ($lan) { Write-Host "  LAN     http://${lan}:$FrontendPort   (phone / API: http://${lan}:$BackendPort)" }
         Write-Host "  Logs    $BackendLog"
         Write-Host "          $FrontendLog"
@@ -453,6 +470,7 @@ try {
     while ($true) {
         if ($backend.HasExited)  { Write-Host "[BE] process exited ($($backend.ExitCode))"  -ForegroundColor Yellow; break }
         if ($frontend -and $frontend.HasExited) { Write-Host "[FE] process exited ($($frontend.ExitCode))" -ForegroundColor Yellow; break }
+        if ($l2d -and $l2d.HasExited) { Write-Host "[L2D] process exited ($($l2d.ExitCode))" -ForegroundColor Yellow; break }
         if (-not $Headless -and [Console]::KeyAvailable) {
             $k = [Console]::ReadKey($true)
             $isCtrlC = ($k.Modifiers -band [ConsoleModifiers]::Control) -and ($k.Key -eq 'C')
@@ -465,6 +483,7 @@ finally {
     if (-not $Headless) { [Console]::TreatControlCAsInput = $prevCtrlC }
     Stop-Child $backend
     Stop-Child $frontend
+    Stop-Child $l2d
     # Belt-and-suspenders: free the ports in case a grandchild lingered.
     Stop-PortListeners @($BackendPort, $FrontendPort)
     Stop-StrayBackends

@@ -13,9 +13,7 @@ if hasattr(sys.stderr, 'reconfigure'):
 def load_env():
     env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
     if not os.path.exists(env_path):
-        print(f"Error: .env file not found at {env_path}")
-        print("Create it with: DEPLOY_HOST, DEPLOY_USER, DEPLOY_PASSWORD")
-        sys.exit(1)
+        return {}
     env = {}
     with open(env_path, encoding="utf-8") as f:
         for line in f:
@@ -27,33 +25,20 @@ def load_env():
     return env
 
 _env = load_env()
-HOSTNAME = _env["DEPLOY_HOST"]
-USERNAME = _env["DEPLOY_USER"]
-PASSWORD = _env.get("DEPLOY_PASSWORD", "")
-REMOTE_ROOT = _env.get("REMOTE_ROOT", "/opt/stacks/he-manager")
+HOSTNAME = os.environ.get("DEPLOY_HOST") or _env["DEPLOY_HOST"]
+USERNAME = os.environ.get("DEPLOY_USER") or _env["DEPLOY_USER"]
+PASSWORD = os.environ.get("DEPLOY_PASSWORD", _env.get("DEPLOY_PASSWORD", ""))
+PORT = int(os.environ.get("DEPLOY_PORT", _env.get("DEPLOY_PORT", "22")))
+REMOTE_ROOT = os.environ.get("REMOTE_ROOT", _env.get("REMOTE_ROOT", "/opt/stacks/he-manager"))
 
-def run_local_build(frontend_dir):
-    print("==> Running local Vite build in Windows...")
-    try:
-        # Run npm run build in frontend folder
-        result = subprocess.run(
-            "npm run build", 
-            shell=True, 
-            cwd=frontend_dir, 
-            check=True, 
-            capture_output=True, 
-            text=True,
-            encoding="utf-8",
-            errors="ignore"
-        )
-        print(result.stdout)
-        print("Vite build completed successfully!")
-        return True
-    except subprocess.CalledProcessError as e:
-        print("Vite build failed!")
-        print("STDOUT:", e.stdout)
-        print("STDERR:", e.stderr)
-        return False
+def run_local_build(frontend_dir, viewer_dir):
+    # The integrated viewer builds into frontend/public/l2d before Vite copies public assets.
+    for directory, target in ((viewer_dir, "build:manager"), (frontend_dir, "build")):
+        print(f"==> Running {target} in {directory}...")
+        if subprocess.run(f"npm run {target}", shell=True, cwd=directory).returncode:
+            return False
+    return True
+
 
 def upload_dir_sftp(sftp, local_dir, remote_dir, ignore_files=None, ignore_dirs=None):
     if ignore_files is None:
@@ -92,16 +77,17 @@ def deploy():
     # Resolve local paths relative to this script
     script_dir = os.path.dirname(os.path.abspath(__file__))
     frontend_dir = os.path.join(script_dir, "frontend")
+    viewer_dir = os.path.join(script_dir, "integrations", "l2dviewer")
     frontend_dist = os.path.join(frontend_dir, "dist")
     backend_app_dir = os.path.join(script_dir, "backend", "app")
     
     # 1. Run local build
-    if not run_local_build(frontend_dir):
+    if not run_local_build(frontend_dir, viewer_dir):
         print("Aborting deployment due to build failure.")
         return
         
     # Connect SSH to clear directories
-    print("\n==> Connecting to Linux SSH...")
+    print(f"\n==> Connecting to Linux SSH at {USERNAME}@{HOSTNAME}:{PORT}...")
     ssh = paramiko.SSHClient()
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     
@@ -128,13 +114,23 @@ def deploy():
     try:
         if pkey:
             try:
-                ssh.connect(HOSTNAME, username=USERNAME, pkey=pkey, timeout=15)
+                ssh.connect(HOSTNAME, port=PORT, username=USERNAME, pkey=pkey, timeout=15)
                 print("SSH connection authenticated with key.")
             except Exception as key_err:
+                if not PASSWORD:
+                    raise
                 print(f"Key authentication failed, trying password: {key_err}")
-                ssh.connect(HOSTNAME, username=USERNAME, password=PASSWORD, timeout=15)
+                ssh.connect(HOSTNAME, port=PORT, username=USERNAME, password=PASSWORD, timeout=15)
         else:
-            ssh.connect(HOSTNAME, username=USERNAME, password=PASSWORD, timeout=15)
+            ssh.connect(
+                HOSTNAME,
+                port=PORT,
+                username=USERNAME,
+                password=PASSWORD or None,
+                timeout=15,
+                look_for_keys=True,
+                allow_agent=True,
+            )
     except Exception as e:
         print(f"SSH connection failed: {e}")
         return
@@ -149,21 +145,8 @@ def deploy():
 
     # Connect SFTP for uploading
     print("\n==> Connecting to Linux SFTP...")
-    transport = paramiko.Transport((HOSTNAME, 22))
     try:
-        try:
-            if pkey:
-                transport.connect(username=USERNAME, pkey=pkey)
-                print("SFTP connection authenticated with key.")
-            else:
-                transport.connect(username=USERNAME, password=PASSWORD)
-        except Exception as key_err:
-            if pkey:
-                print(f"SFTP key authentication failed, trying password: {key_err}")
-                transport.connect(username=USERNAME, password=PASSWORD)
-            else:
-                raise key_err
-        sftp = paramiko.SFTPClient.from_transport(transport)
+        sftp = ssh.open_sftp()
     except Exception as e:
         print(f"SFTP connection failed: {e}")
         ssh.close()
@@ -197,13 +180,11 @@ def deploy():
     except Exception as e:
         print(f"Error during file sync: {e}")
         sftp.close()
-        transport.close()
         ssh.close()
         return
         
     # Close SFTP connection
     sftp.close()
-    transport.close()
     
     # 4. Restart Docker container via SSH
     print("\n==> Restarting Docker Containers on Linux...")

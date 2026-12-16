@@ -18,6 +18,12 @@ const source = sourceInfo()
 const buildInfo = { buildId, sourceRevision: source.revision, sourceDirty: source.dirty }
 
 export default defineConfig({
+  server: {
+    proxy: {
+      '/l2d/models/': { target: 'http://127.0.0.1:8010' },
+      '/l2d/': { target: 'http://127.0.0.1:5174', ws: true },
+    },
+  },
   define: { 'import.meta.env.HE_BUILD_ID': JSON.stringify(buildId), 'import.meta.env.HE_SOURCE_REVISION': JSON.stringify(source.revision), 'import.meta.env.HE_SOURCE_DIRTY': JSON.stringify(source.dirty) },
   plugins: [
     vue(),

@@ -1,5 +1,7 @@
 import { desktopBridge, desktopSession } from './desktop'
-const configuredApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+const developmentApi = import.meta.env.DEV && !desktopBridge && typeof window !== 'undefined'
+    ? `${window.location.protocol}//${window.location.hostname}:8010` : '';
+const configuredApiBase = (import.meta.env.VITE_API_BASE_URL ?? developmentApi).trim().replace(/\/+$/, '');
 
 export const API_BASE_URL = desktopBridge ? '' : configuredApiBase;
 export const THUMBNAIL_URL = `${API_BASE_URL}/thumbnails`;
