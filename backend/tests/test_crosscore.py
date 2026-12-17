@@ -167,3 +167,54 @@ def test_scene_join_preserves_he_ids_and_splits_shared_actions():
     assert [a["index"] for a in skins["legacy"]["actions"]["items"]] == [1, 3]
     assert skins["prefabs_spine_demo_b"]["actions"]["items"][0]["switch"] == {
         "target": "legacy", "via": "prefabs_spine_demo_c", "ms": 900, "follow": "3"}
+
+
+
+def test_client_action_variants_and_subactions(client, tmp_path):
+    folder = tmp_path / "skins/sample"
+    fixture_files(folder)
+    (tmp_path / "catalog.json").write_text(json.dumps([
+        {"id": "sample", "scenes": ["sample", "second"], "asmrScene": "second"}
+    ]))
+    (folder / "actions.json").write_text(json.dumps({"items": [
+        {"index": 1, "areas": [[0, 0, 50, 30]], "content": {"orderActions": ["x", "y"]}},
+        {"index": 2, "areas": [[0, 0, 10, 20]], "content": {"randomActions": [["a", .8], ["b", .2]]}},
+        {"index": 3, "areas": [[0, 0, 100, 100]], "subAction": True, "sName": "child", "audioId": [7, 8]},
+    ], "audio": {"7": {"text": "line"}}}))
+    scene = client.get("sample/scene").json()
+    assert scene["asmrScene"] == "second"
+    first, second, child = scene["actions"]
+    assert first["order"] == ["x", "y"] and first["name"] == "x"
+    assert second["random"] == [["a", .8], ["b", .2]] and second["name"] == "a"
+    assert child["subAction"] and not child["rects"]
+    assert child["audio"] == [{"file": "", "text": "line"}]
+
+
+def test_client_catalog_requires_pinned_bytes(tmp_path, monkeypatch):
+    import hashlib
+    from pathlib import Path
+    import runpy
+
+    apply = runpy.run_path(str(Path(__file__).resolve().parents[2] / "integrations/crosscore/scenes.py"))["apply_client"]
+    data = {"sample": {"switchTip": 3, "name": "Demo"}}
+    path = tmp_path / "client-340.json"
+    assert apply(data, path)["sample"]["switchTip"] == 3
+    path.write_text('{"sample": {"actions": {}}, "new": {"name": "New"}}')
+    with pytest.raises(ValueError):
+        apply(data, path)
+    monkeypatch.setitem(apply.__globals__, "CLIENT_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+    apply(data, path)
+    assert data == {"sample": {"name": "Demo", "actions": {}}, "new": {"name": "New"}}
+
+
+
+def test_mirrored_prefab_has_positive_world_hitbox(client, tmp_path):
+    folder = tmp_path / "skins/sample"
+    fixture_files(folder)
+    (folder / "spine.json").write_text(json.dumps({"ui": {"pos": [-5, 10], "scale": -.5}}))
+    (folder / "actions.json").write_text(json.dumps({"items": [
+        {"sName": "click1", "areas": [[2, 0, 50, 30, 8]]}
+    ]}))
+    scene = client.get("sample/scene").json()
+    assert scene["ui"]["scale"] == -.5
+    assert scene["actions"][0]["rects"] == [[14, -20, 100, 60, 8]]

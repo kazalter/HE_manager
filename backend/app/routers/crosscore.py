@@ -166,7 +166,9 @@ def _actions(folder, row=None):
     data = _read(folder / "actions.json", {})
     ui = _read(folder / "spine.json", {}).get("ui") or {}
     ox, oy = ui.get("pos") or [0, 0]
-    scale = ui.get("scale") or 1
+    # The renderer mirrors the skeleton for negative X scales. The world
+    # coordinates and extents of its touch rectangles use the magnitude.
+    scale = abs(ui.get("scale") or 1)
     result = []
     for item in data.get("items", []):
         # Wallpaper exports are already in skeleton coordinates. Workshop
@@ -174,6 +176,11 @@ def _actions(folder, row=None):
         raw = "sName" in item or "areas" in item or "content" in item
         name = item.get("sName" if raw else "name") or ""
         content = (item.get("content") or {}) if raw else item
+        order = [x for x in content.get("orderActions", []) if isinstance(x, str) and x]
+        random = [x for x in content.get("randomActions", []) if isinstance(x, list) and len(x) == 2
+                  and isinstance(x[0], str) and x[0] and isinstance(x[1], (int, float)) and x[1] > 0]
+        if not name:
+            name = order[0] if order else random[0][0] if random else ""
         switch = _switch(item, row or {})
         if name == "in" or not (name or switch or content.get("changeIdle") or content.get("activation")):
             continue
@@ -186,6 +193,10 @@ def _actions(folder, row=None):
                 x, y, w, h = (x - ox) / scale, (y - oy) / scale, w / scale, h / scale
             if w > 0 and h > 0:
                 rects.append([x, y, w, h, angle[0] if angle else 0])
+        if item.get("subAction"):
+            # The client handles these through a nested UI. Placeholder areas
+            # coincide at the origin, so expose them only in the action picker.
+            rects = []
         if not rects and not (row and row.get("scenes")):
             continue
         change = content.get("changeIdle")
@@ -197,10 +208,15 @@ def _actions(folder, row=None):
             filename = line.get("file") or (str(line.get("cue") or "") + ".wav")
             if not _SOUND.fullmatch(filename) or not (folder / "voice" / filename).is_file():
                 filename = ""
+            if not filename and not line.get("text"):
+                continue
             audio.append({"file": filename, "text": "" if item.get("hideTxt") else line.get("text", "")})
         # The source expresses short multi-click windows in seconds.
         timeout = float(content.get("clickTime") or 3)
         result.append({
+            **({"order": order} if order else {}),
+            **({"random": random} if random else {}),
+            **({"subAction": True} if item.get("subAction") else {}),
             **({"switch": switch} if switch else {}),
             "id": str(item.get("index", len(result))), "name": name, "rects": rects,
             "hidden": bool(content.get("isHide")), "activation": content.get("activation") or {},
@@ -251,6 +267,8 @@ def scene(key: str):
             result["ui"] = ui
         if key in scenes:
             result["scenes"] = scenes
+            if row.get("asmrScene") in scenes:
+                result["asmrScene"] = row["asmrScene"]
             cuts = _scene_ids(row, "cuts")
             if len(scenes) == 2 and len(cuts) == 1 and row.get("switchTip"):
                 result["tipSwitch"] = {"tip": row["switchTip"], "via": cuts[0], "ms": 2667,

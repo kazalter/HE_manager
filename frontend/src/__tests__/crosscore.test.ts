@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dragFraction, entryIdle, hitTest, mapActivation, nextStep, tapClips, transitionClip, type Action } from '../crosscore/interaction'
+import { dragFraction, entryIdle, hitTest, mapActivation, nextStep, selectClip, tapClips, transitionClip, type Action } from '../crosscore/interaction'
 import { maskWindow, prefabWindow, tipActions } from '../crosscore/framing'
 
 const action: Action = {
@@ -8,6 +8,16 @@ const action: Action = {
 }
 
 describe('CrossCore', () => {
+  it('cycles ordered variants and samples only available weighted clips', () => {
+    const cursor = new Map([['3', 7]])
+    const clips = ['a', 'b']
+    const ordered = { ...action, order: ['a', 'missing', 'b'] }
+    expect([1, 2, 3].map(() => selectClip(ordered, clips, cursor))).toEqual(['a', 'b', 'a'])
+    expect(cursor.get('3')).toBe(7)
+    const weighted: Action = { ...action, random: [['a', .2], ['missing', .5], ['b', .3]] }
+    expect(selectClip(weighted, clips, cursor, .39)).toBe('a')
+    expect(selectClip(weighted, clips, cursor, .41)).toBe('b')
+  })
   it('rotates around the center and prioritizes overlapping front regions', () => {
     expect(hitTest([action], { x: 30, y: 50 })).toBeUndefined()
     expect(hitTest([action, { ...action, id: '9' }], { x: 20, y: 65 })?.id).toBe('9')

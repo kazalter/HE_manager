@@ -5,13 +5,14 @@ import { Check, Focus, ListVideo, Maximize, Minimize, Minus, Move, Pause, Scan, 
 import { desktopBridge } from '../desktop'
 import { UiButton, UiSpinner } from '../components/ui'
 import { mountSpine, type Stage } from '../bd2/spineStage'
-import { dragFraction, entryIdle, hitTest, library, mapActivation, nextStep, tapClips, transitionClip, type Action, type SceneSwitch, type Sequence } from './interaction'
+import { dragFraction, entryIdle, hitTest, library, mapActivation, nextStep, selectClip, tapClips, transitionClip, type Action, type SceneSwitch, type Sequence } from './interaction'
 import { measureWindow, prefabWindow, tipActions } from './framing'
 
 const props = defineProps<{ skin: string; voiceReady?: boolean }>()
-type Scene = { ui?: { pos: number[]; scale: number }; actions: Action[]; voices?: Action['audio']; scenes?: string[]; tipSwitch?: SceneSwitch & { tip: number } }
+type Scene = { ui?: { pos: number[]; scale: number }; actions: Action[]; voices?: Action['audio']; scenes?: string[]; asmrScene?: string; tipSwitch?: SceneSwitch & { tip: number } }
 const currentId = ref(props.skin)
 const scenes = ref<string[]>([])
+const asmrScene = ref<string>()
 const switching = ref(false)
 let loadingScene: AbortController | undefined
 const host = ref<HTMLElement>()
@@ -190,13 +191,16 @@ function tap(action?: Action) {
     return
   }
   const clips = fallback.value
-  const name = action?.name ?? clips[tapIndex]
-  if (name) {
+  const name = action ? selectClip(action, names.value, cursor) : clips[tapIndex]
+  if (name || action) {
     if (clips.length) tapIndex = (clips.indexOf(name) + 1) % clips.length
-    run(name, action)
+    run(name ?? '', action)
   } else if (!actions.value.length && voices.value.length) {
     speak()
   }
+}
+function previewClip(name: string) {
+  run(name, actions.value.find(a => a.subAction && a.name === name))
 }
 function zoom(factor: number) {
   camera.value.zoom = Math.max(.4, Math.min(8, camera.value.zoom * factor))
@@ -281,9 +285,15 @@ async function prepare(id: string, signal: AbortSignal, cut = false) {
     frame(current, delta) { if (stage === current) tick(current, delta) },
     draw(current) { if (stage === current) draw(current) },
     initialViewport(skeleton, runtime) {
+      let ui = data.ui
+      if (ui && ui.scale < 0) {
+        skeleton.scaleX = -Math.abs(skeleton.scaleX)
+        skeleton.updateWorldTransform(runtime.Physics.update)
+        ui = { ...ui, scale: -ui.scale }
+      }
       const mask = measureWindow(skeleton, runtime)
-      const linked = !!data.scenes || cut
-      const box = mask ?? prefabWindow(skeleton.data, data.ui, linked)
+      const linked = !!data.scenes || cut || !!ui && Math.max(skeleton.data.width, skeleton.data.height) * ui.scale > 6000
+      const box = mask ?? prefabWindow(skeleton.data, ui, linked)
       if (!box) return { padLeft: '2%', padRight: '2%', padTop: '2%', padBottom: '2%' }
       inferred = tipActions(skeleton.data.animations.map(a => a.name), skeleton.bones, box, data.tipSwitch)
       if (!mask && !linked && !inferred.length && !id.includes('_asmr')) {
@@ -314,9 +324,11 @@ function activate(next: Prepared, change?: SceneSwitch) {
   stage = next.model
   currentId.value = next.id
   scenes.value = next.data.scenes ?? []
+  asmrScene.value = next.data.asmrScene
   voices.value = next.data.voices ?? []
   names.value = next.clips
-  actions.value = next.data.actions.filter(a => a.switch || names.value.includes(a.name) || a.audio.length || a.idle || Object.keys(a.activation).length)
+  actions.value = next.data.actions.filter(a => a.switch || names.value.includes(a.name) || a.order?.some(n => names.value.includes(n)) ||
+    a.random?.some(([n]) => names.value.includes(n)) || a.audio.length || a.idle || Object.keys(a.activation).length)
   fallback.value = actions.value.some(a => a.rects.length) ? [] : tapClips(names.value, next.inferred)
   if (!actions.value.some(a => a.rects.length)) actions.value.push(...next.inferred)
   reset()
@@ -464,12 +476,12 @@ onBeforeUnmount(() => {
       </div>
       <div v-else class="picker">
         <select v-if="scenes.length > 1" aria-label="切换场景" :value="currentId" @change="switchScene(($event.target as HTMLSelectElement).value)">
-          <option v-for="(id, index) in scenes" :key="id" :value="id">场景 {{ index + 1 }}</option>
+          <option v-for="(id, index) in scenes" :key="id" :value="id">{{ id === asmrScene ? 'ASMR 动画' : '场景 ' + (index + 1) }}</option>
         </select>
         <button v-if="actions.length" type="button" :aria-pressed="hints" @click="hints = !hints"><Focus :size="16" />热区 {{ visible.length }}</button>
         <span v-else-if="canTapAnywhere && !preview">点击画面互动</span>
         <button type="button" title="预览动作" :aria-pressed="preview" @click="preview = !preview"><ListVideo :size="17" /></button>
-        <select v-if="preview" aria-label="预览动作" :value="animation" @change="run(($event.target as HTMLSelectElement).value)">
+        <select v-if="preview" aria-label="预览动作" :value="animation" @change="previewClip(($event.target as HTMLSelectElement).value)">
           <option value="" disabled>预览动作</option>
           <option v-for="name in names" :key="name" :value="name">{{ name }}</option>
         </select>

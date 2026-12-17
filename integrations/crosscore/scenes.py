@@ -1,4 +1,6 @@
 """Join the pinned interaction catalog to the HE painting IDs, not file names."""
+import hashlib
+import json
 import re
 
 PREFIX = "Custom/prefabs_spine_"
@@ -111,3 +113,21 @@ def supplement(skins):
             row.update(scenes=[a["painting"], b["painting"]], cuts=[cut["painting"]], switchTip=tip)
     _add(skins, {}, {"character": "岁稔"}, "70430_skin_harvest04_spine", "窃心娇兔")
     _add(skins, {}, {"character": "拉"}, "70360_skin_ra05_spine", "惑情媚兔")
+
+
+# The optional client export stays in the private library. Pin its bytes because
+# rows include source keys and audio banks used by the download worker.
+CLIENT_SHA256 = "2704eebe3504f29898140a4413d546bf414c2cd3fc5fa9aabbb764d6df5a830b"
+
+
+def apply_client(skins, path):
+    if path.is_symlink() or not path.is_file():
+        return skins
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != CLIENT_SHA256:
+        raise ValueError("Unexpected CrossCore client catalog")
+    for key, patch in json.loads(data).items():
+        row = skins.setdefault(key, {})
+        row.pop("switchTip", None)
+        row.update(patch)
+    return skins

@@ -7,7 +7,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from scenes import attach_scenes, supplement
+from scenes import apply_client, attach_scenes, supplement
 
 ROOT = Path("/library")
 REQUEST = ROOT / "request"
@@ -21,7 +21,8 @@ def catalog():
         if row.get("type") == "spine" and re.fullmatch(r"[a-z0-9_-]+", row["painting"])
     }
     supplement(skins)
-    return attach_scenes(skins, json.loads(source.with_name("interactions.json").read_text(encoding="utf8")))
+    attach_scenes(skins, json.loads(source.with_name("interactions.json").read_text(encoding="utf8")))
+    return apply_client(skins, ROOT / "client-340.json")
 
 
 def publish(path, value):
@@ -95,12 +96,15 @@ def import_one(key, temp):
 def summary(key, skin):
     actions = [
         item for item in (skin.get("actions") or {}).get("items", [])
-        if (item.get("sName") or item.get("switch")) and item.get("sName") != "in"
+        if not item.get("subAction") and item.get("sName") != "in"
+        and (item.get("sName") or item.get("switch") or any(
+            (item.get("content") or {}).get(k) for k in ("orderActions", "randomActions", "changeIdle", "activation")
+        ))
         and any(len(rect) >= 4 and rect[2] > 0 and rect[3] > 0 for rect in item.get("areas", []))
     ]
     return {
         "id": key, "character": skin["character"], "name": skin["name"],
-        **{field: skin[field] for field in ("scenes", "cuts", "transition", "switchTip") if field in skin},
+        **{field: skin[field] for field in ("scenes", "cuts", "transition", "switchTip", "asmrScene") if field in skin},
         "actions": len(actions), "voice": has_voice(skin),
         "drags": sum(bool((a.get("content") or {}).get("gestureDatas")) for a in actions),
         "sequences": sum(bool((a.get("content") or {}).get("clicks")) for a in actions),

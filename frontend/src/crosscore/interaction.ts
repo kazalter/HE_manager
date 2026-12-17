@@ -11,6 +11,9 @@ export interface SceneSwitch {
 }
 export interface Action {
   switch?: SceneSwitch
+  order?: string[]
+  random?: [string, number][]
+  subAction?: boolean
   id: string
   name: string
   rects: Rect[]
@@ -22,6 +25,25 @@ export interface Action {
   gesture: number
   drag?: { speed: number; limitPerc: number }
   audio: { file: string; text: string }[]
+}
+
+export function selectClip(action: Action, clips: string[], cursor: Map<string, number>, roll = Math.random()) {
+  const ordered = action.order?.filter(name => clips.includes(name))
+  if (ordered?.length) {
+    const key = 'order:' + action.id
+    const index = cursor.get(key) ?? 0
+    cursor.set(key, index + 1)
+    return ordered[index % ordered.length]!
+  }
+  const choices = action.random?.filter(([name]) => clips.includes(name))
+  if (choices?.length) {
+    let remaining = roll * choices.reduce((sum, [, weight]) => sum + weight, 0)
+    for (const [name, weight] of choices) {
+      remaining -= weight
+      if (remaining < 0) return name
+    }
+  }
+  return action.name
 }
 
 export function hitTest(actions: Action[], point: Point) {
