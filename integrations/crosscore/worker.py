@@ -7,6 +7,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from scenes import attach_scenes, supplement
+
 ROOT = Path("/library")
 REQUEST = ROOT / "request"
 STATUS = ROOT / "status.json"
@@ -14,10 +16,12 @@ STATUS = ROOT / "status.json"
 
 def catalog():
     source = Path(__file__).parent / "resources/metadata/skins.json"
-    return {
+    skins = {
         row["painting"]: row for row in json.loads(source.read_text(encoding="utf8"))
         if row.get("type") == "spine" and re.fullmatch(r"[a-z0-9_-]+", row["painting"])
     }
+    supplement(skins)
+    return attach_scenes(skins, json.loads(source.with_name("interactions.json").read_text(encoding="utf8")))
 
 
 def publish(path, value):
@@ -61,6 +65,10 @@ def import_one(key, temp):
     dest = ROOT / "skins" / key
     if dest.exists():
         raise FileExistsError(key)
+    # HE does not use the optional gallery cover. Avoid fetching a second bundle.
+    skin["draw_key"] = ""
+    if skin.get("gk_spine"):
+        skin["gk_spine"].pop("cover", None)
     if not CrossCoreSource().download(skin, str(temp)):
         raise RuntimeError("Source unavailable")
     publish(STATUS, {"id": key, "state": "extracting"})
@@ -87,15 +95,29 @@ def import_one(key, temp):
 def summary(key, skin):
     actions = [
         item for item in (skin.get("actions") or {}).get("items", [])
-        if item.get("sName") and item["sName"] != "in"
+        if (item.get("sName") or item.get("switch")) and item.get("sName") != "in"
         and any(len(rect) >= 4 and rect[2] > 0 and rect[3] > 0 for rect in item.get("areas", []))
     ]
     return {
         "id": key, "character": skin["character"], "name": skin["name"],
+        **{field: skin[field] for field in ("scenes", "cuts", "transition", "switchTip") if field in skin},
         "actions": len(actions), "voice": has_voice(skin),
         "drags": sum(bool((a.get("content") or {}).get("gestureDatas")) for a in actions),
         "sequences": sum(bool((a.get("content") or {}).get("clicks")) for a in actions),
     }
+
+
+def install_group(key, skins):
+    row = skins[key]
+    members = [*row.get("cuts", []), *row.get("scenes", [key])]
+    # Publish the requested scene last. Retries retain already validated files.
+    for member in sorted(members, key=lambda name: name == key):
+        (ROOT / "heartbeat").touch()
+        if (ROOT / "skins" / member / "character.json").is_file():
+            continue
+        publish(STATUS, {"id": key, "state": "downloading"})
+        with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+            subprocess.run([sys.executable, __file__, member, temp], timeout=600, check=True)
 
 
 def serve():
@@ -115,11 +137,8 @@ def serve():
                         raise ValueError("No voice metadata")
                     with tempfile.TemporaryDirectory(dir=ROOT) as temp:
                         add_voice(key, Path(temp))
-                elif not (ROOT / "skins" / key / "character.json").exists():
-                    publish(STATUS, {"id": key, "state": "downloading"})
-                    # Bound network retries and native decoders, and clean staging on timeout.
-                    with tempfile.TemporaryDirectory(dir=ROOT) as temp:
-                        subprocess.run([sys.executable, __file__, key, temp], timeout=600, check=True)
+                else:
+                    install_group(key, skins)
                 publish(STATUS, {"id": key, "state": "done"})
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 print("Import failed:", type(exc).__name__)

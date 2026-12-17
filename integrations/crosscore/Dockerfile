@@ -15,5 +15,6 @@ ADD --checksum=sha256:2dfdfddda68e0e36e62f20dc050a4e45f4bc3318c7efeadf8a063df646
 RUN python -m zipfile -e /tmp/vgmstream.zip . && chmod 755 vgmstream-cli && chmod -R a+rX /worker
 USER 1000:1000
 RUN python -c 'from plugins.sources.crosscore_cdn import CrossCoreSource; from plugins.extractors.crosscore_spine import CrossCoreSpineExtractor'
-COPY worker.py .
+ADD --checksum=sha256:36bb97a0151e34b51cd92d13e26f490a61fc24a328b03ad620f69d2907ea9af8 --chmod=644 https://assets-crosscore.arthub.skin/crosscore-interaction/catalog/catalog.json resources/metadata/interactions.json
+COPY scenes.py worker.py .
 CMD ["python", "worker.py"]

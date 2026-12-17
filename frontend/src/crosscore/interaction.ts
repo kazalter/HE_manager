@@ -2,7 +2,15 @@ import type { Point } from '../bd2/spineStage'
 
 export const library = '/l2d/models/crosscore'
 export type Rect = [number, number, number, number, number]
+export interface SceneSwitch {
+  target: string
+  via?: string
+  ms: number
+  follow?: string
+  map?: Record<string, string>
+}
 export interface Action {
+  switch?: SceneSwitch
   id: string
   name: string
   rects: Rect[]
@@ -44,6 +52,25 @@ export function nextStep(action: Action, previous: Sequence | undefined, now: nu
 
 // Only cycle tap clips. A transition or an alternate idle is not a tap.
 export function tapClips(names: string[], inferred: Action[]) {
-  return inferred.length ? [...new Set(inferred.map(a => a.name))]
+  return inferred.length ? [...new Set(inferred.filter(a => !a.switch).map(a => a.name))]
     : names.filter(n => /^(click|touch|tap)/i.test(n)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+}
+
+export function entryIdle(names: string[]) {
+  return names.find(n => /^idle$/i.test(n))
+    || names.filter(n => /^idle/i.test(n)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))[0]
+    || names[0] || ''
+}
+
+export function transitionClip(names: string[], returning: boolean) {
+  const transitions = names.filter(n => /^guochang|^transition/i.test(n))
+  return transitions[returning ? 1 : 0] ?? transitions[0] ?? names[0]
+}
+
+export function mapActivation(enabled: Record<string, number>, change?: SceneSwitch) {
+  const result: Record<string, number> = {}
+  for (const [from, to] of Object.entries(change?.map ?? {})) {
+    if (enabled[from] !== undefined) result[to] = enabled[from]
+  }
+  return result
 }

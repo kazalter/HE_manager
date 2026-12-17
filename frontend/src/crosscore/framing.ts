@@ -1,4 +1,4 @@
-import type { Action } from './interaction'
+import type { Action, SceneSwitch } from './interaction'
 
 type Spine = typeof import('@esotericsoftware/spine-player-42')
 type Skeleton = InstanceType<Spine['Skeleton']>
@@ -35,20 +35,38 @@ export function measureWindow(skeleton: Skeleton, runtime: Spine) {
   return maskWindow(masks)
 }
 
-export function tipActions(names: string[], bones: { data: { name: string }; worldX: number; worldY: number }[], frame: Box) {
+export function tipActions(names: string[], bones: { data: { name: string }; worldX: number; worldY: number }[], frame: Box, tipSwitch?: SceneSwitch & { tip: number }) {
   const result: Action[] = []
   const { left, right, bottom, top } = frame
   const size = Math.min(right - left, top - bottom) * .26
   for (const bone of bones) {
     const id = /^tip_?(\d+)$/i.exec(bone.data.name)?.[1]
-    const name = id && names.find(n => n.toLowerCase() === 'click' + id)
+    const change = tipSwitch && Number(id) === tipSwitch.tip ? tipSwitch : undefined
+    const name = change ? 'guochang' : id && (names.find(n => n.toLowerCase() === 'click' + id)
+      ?? names.find(n => n.toLowerCase() === 'click' + id + '_1'))
     const { worldX: x, worldY: y } = bone
     // Off-camera markers can represent a help overlay instead of an interaction.
     if (!name || !id || x < left || x > right || y < bottom || y > top) continue
     const cx = Math.min(right - size / 2, Math.max(left + size / 2, x))
     const cy = Math.min(top - size / 2, Math.max(bottom + size / 2, y))
-    result.push({ id, name, rects: [[cx, cy, size, size, 0]], hidden: false,
+    result.push({ id, name, switch: change, rects: [[cx, cy, size, size, 0]], hidden: false,
       activation: {}, clicks: [], timeout: 0, gesture: 0, audio: [] })
   }
   return result
+}
+
+// Some exports have enormous off-screen effects and no four-sided mask.
+// Use the game UI coordinates for the interaction area in that case.
+export function prefabWindow(bounds: { width: number; height: number; x: number; y: number },
+  ui: { pos: number[]; scale: number } | undefined, linked: boolean): Box | undefined {
+  if (!ui || !(ui.scale > 0)) return
+  const [x, y] = ui.pos
+  if (x == null || y == null || ![x, y, ui.scale].every(Number.isFinite)) return
+  if (linked || Math.max(bounds.width, bounds.height) * ui.scale > 6000) {
+    return { left: (-1280 - x) / ui.scale, right: (1280 - x) / ui.scale,
+      bottom: (-720 - y) / ui.scale, top: (720 - y) / ui.scale }
+  }
+  if (bounds.width > 0 && bounds.height > 0 && Math.max(bounds.width, bounds.height) < 10000) {
+    return { left: bounds.x, right: bounds.x + bounds.width, bottom: bounds.y, top: bounds.y + bounds.height }
+  }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { dragFraction, hitTest, nextStep, tapClips, type Action } from '../crosscore/interaction'
-import { maskWindow, tipActions } from '../crosscore/framing'
+import { dragFraction, entryIdle, hitTest, mapActivation, nextStep, tapClips, transitionClip, type Action } from '../crosscore/interaction'
+import { maskWindow, prefabWindow, tipActions } from '../crosscore/framing'
 
 const action: Action = {
   id: '3', name: 'motion', rects: [[20, 50, 40, 10, 90]], hidden: false,
@@ -52,4 +52,28 @@ describe('CrossCore masked scenes', () => {
     expect(tapClips(['click10', 'idle2', 'click2', 'in'], [])).toEqual(['click2', 'click10'])
     expect(tapClips(['idle', 'transition'], [])).toEqual([])
   })
+})
+
+describe('CrossCore scene changes', () => {
+  it('selects a stable idle and handles reverse transitions and single-clip cutaways', () => {
+    expect(entryIdle(['click1', 'idle10', 'idle2'])).toBe('idle2')
+    expect(transitionClip(['guochang1', 'guochang2'], true)).toBe('guochang2')
+    expect(transitionClip(['click11'], true)).toBe('click11')
+  })
+  it('carries only the configured activations across roles, including disabled states', () => {
+    expect(mapActivation({ 1: 0, 2: 1, 3: 1 }, {
+      target: 'second', ms: 300, map: { 1: '7', 2: '9', 4: '5' },
+    })).toEqual({ 7: 0, 9: 1 })
+  })
+})
+
+it('resolves a shared tip to a switch without cycling the transition as a click', () => {
+  const bounds = { width: 210000, height: 98000, x: -100000, y: -45000 }
+  const box = prefabWindow(bounds, { pos: [0, -640], scale: .32 }, true)!
+  const actions = tipActions(['click1_1', 'guochang'], [
+    { data: { name: 'tip_1' }, worldX: 0, worldY: 2000 },
+    { data: { name: 'tip_4' }, worldX: -3000, worldY: 2000 },
+  ], box, { tip: 4, target: 'next', via: 'cut', ms: 2667 })
+  expect(hitTest(actions, { x: -3000, y: 2000 })?.switch?.target).toBe('next')
+  expect(tapClips([], actions)).toEqual(['click1_1'])
 })

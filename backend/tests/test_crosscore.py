@@ -121,3 +121,49 @@ def test_touch_voices_without_action_metadata(client, tmp_path):
     assert client.get("sample/scene").json() == {"actions": [], "voices": [{"file": "speech.wav", "text": "Hello"}]}
     manifest.write_text("invalid")
     assert client.get("sample/scene").json() == {"actions": [], "voices": []}
+
+
+def test_scene_links_are_limited_to_the_group_and_accept_nameless_hotspots(client, tmp_path):
+    (tmp_path / "catalog.json").write_text(json.dumps([
+        {"id": "sample", "scenes": ["sample", "second", "../other"], "cuts": ["cut"]},
+        {"id": "second"}, {"id": "cut", "transition": True},
+    ]))
+    folder = tmp_path / "skins/sample"
+    fixture_files(folder)
+    fixture_files(tmp_path / "skins/cut")
+    (folder / "actions.json").write_text(json.dumps({"items": [
+        {"index": 1, "areas": [[3, 4, 5, 6]], "switch": {
+            "target": "second", "via": "cut", "ms": 1800, "follow": "4", "map": {"8": "9"}}},
+        {"index": 2, "areas": [[0, 0, 2, 2]], "switch": {"target": "../other", "ms": 5}},
+        {"index": 3, "areas": [[1, 2, 3, 4]], "content": {"activation": {"1": 1}}},
+        {"index": 4, "sName": "after", "content": {"isHide": 1}},
+    ]}))
+    scene = client.get("sample/scene").json()
+    assert scene["scenes"] == ["sample", "second"]
+    first, activate, follow = scene["actions"]
+    assert first["name"] == "" and first["rects"] == [[3, 4, 5, 6, 0]]
+    assert first["switch"] == {"target": "second", "via": "cut", "ms": 1800,
+                               "follow": "4", "map": {"8": "9"}}
+    assert activate["activation"] == {"1": 1}
+    assert follow["hidden"] and follow["rects"] == []
+    assert [skin["id"] for skin in client.get("catalog").json()["skins"]] == ["sample", "second"]
+
+
+def test_scene_join_preserves_he_ids_and_splits_shared_actions():
+    from pathlib import Path
+    import runpy
+
+    attach = runpy.run_path(str(Path(__file__).resolve().parents[2] / "integrations/crosscore/scenes.py"))["attach_scenes"]
+    skins = {"legacy": {"character": "Alice", "name": "Demo", "painting": "legacy",
+                        "spine_key": "Custom/prefabs_spine_demo_a"}}
+    items = [
+        {"index": 1, "role": 1, "content": {"changerole": ["Demo_B", "Demo_C", 800]}},
+        {"index": 2, "role": 2, "content": {"changerole": ["Demo_A", "Demo_C", 900, 3]}},
+        {"index": 3, "role": 1, "sName": "follow"},
+    ]
+    attach(skins, {"models": [{"actions": items}], "cues": {}})
+    assert skins["legacy"]["scenes"] == ["legacy", "prefabs_spine_demo_b"]
+    assert skins["prefabs_spine_demo_c"]["transition"]
+    assert [a["index"] for a in skins["legacy"]["actions"]["items"]] == [1, 3]
+    assert skins["prefabs_spine_demo_b"]["actions"]["items"][0]["switch"] == {
+        "target": "legacy", "via": "prefabs_spine_demo_c", "ms": 900, "follow": "3"}

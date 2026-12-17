@@ -5,19 +5,21 @@ import { Check, Focus, ListVideo, Maximize, Minimize, Minus, Move, Pause, Scan, 
 import { desktopBridge } from '../desktop'
 import { UiButton, UiSpinner } from '../components/ui'
 import { mountSpine, type Stage } from '../bd2/spineStage'
-import { dragFraction, hitTest, library, nextStep, tapClips, type Action, type Sequence } from './interaction'
-import { measureWindow, tipActions } from './framing'
+import { dragFraction, entryIdle, hitTest, library, mapActivation, nextStep, tapClips, transitionClip, type Action, type SceneSwitch, type Sequence } from './interaction'
+import { measureWindow, prefabWindow, tipActions } from './framing'
 
 const props = defineProps<{ skin: string; voiceReady?: boolean }>()
-type Scene = { actions: Action[]; voices?: Action['audio'] }
-const base = library + '/' + props.skin
-const files = base + '/files/'
+type Scene = { ui?: { pos: number[]; scale: number }; actions: Action[]; voices?: Action['audio']; scenes?: string[]; tipSwitch?: SceneSwitch & { tip: number } }
+const currentId = ref(props.skin)
+const scenes = ref<string[]>([])
+const switching = ref(false)
+let loadingScene: AbortController | undefined
 const host = ref<HTMLElement>()
 const panel = ref<HTMLElement>()
 const marks = ref<SVGGElement>()
 const actions = ref<Action[]>([])
 const enabled = ref<Record<string, number>>({})
-const visible = computed(() => actions.value.filter(a => enabled.value[a.id] ?? !a.hidden))
+const visible = computed(() => actions.value.filter(a => a.rects.length && (enabled.value[a.id] ?? !a.hidden)))
 const names = ref<string[]>([])
 const idle = ref('')
 const animation = ref('')
@@ -34,6 +36,11 @@ const adjusting = ref(false)
 const preview = ref(false)
 const camera = ref({ zoom: 1, x: 0, y: 0 })
 const fallback = ref<string[]>([])
+const legend = computed(() => {
+  if (fallback.value.length) return scenes.value.length > 1
+    ? '推测触点，绿色切换场景，蓝色播放动作' : '蓝色为推测触点，点击其他位置轮播动作'
+  return scenes.value.length > 1 ? '蓝色可点击，金色可拖拽，绿色切换场景' : '蓝色可点击，金色可拖拽'
+})
 const canTapAnywhere = computed(() => !adjusting.value && (fallback.value.length > 0 || (!actions.value.length && voices.value.length > 0)))
 const viewKey = 'he-crosscore-view:' + props.skin
 let tapIndex = 0
@@ -66,7 +73,7 @@ function speak(action?: Action, step = 0) {
   caption.value = line.text
   captionTimer = setTimeout(() => { caption.value = '' }, Math.max(3500, line.text.length * 160))
   if (line.file && !muted.value) {
-    audio = new Audio(files + 'voice/' + encodeURIComponent(line.file))
+    audio = new Audio(library + '/' + currentId.value + '/files/voice/' + encodeURIComponent(line.file))
     const playing = audio
     void playing.play().catch(() => {
       if (audio === playing && !caption.value) {
@@ -139,7 +146,7 @@ function draw(current: Stage) {
   if (group.getAttribute('transform') !== transform) group.setAttribute('transform', transform)
 }
 function down(event: PointerEvent) {
-  if (!stage || !ready.value || pointer || event.button !== 0 || !event.isPrimary) return
+  if (!stage || !ready.value || switching.value || pointer || event.button !== 0 || !event.isPrimary) return
   const x = event.clientX, y = event.clientY
   const action = adjusting.value ? undefined : hitTest(visible.value, stage.world(x, y))
   pointer = { id: event.pointerId, x, y, action, moved: false }
@@ -177,6 +184,11 @@ function up(event: PointerEvent) {
   }
 }
 function tap(action?: Action) {
+  if (switching.value) return
+  if (action?.switch) {
+    void switchScene(action.switch.target, action)
+    return
+  }
   const clips = fallback.value
   const name = action?.name ?? clips[tapIndex]
   if (name) {
@@ -224,7 +236,7 @@ function reset() {
   cursor.clear()
   silence()
   stopClip()
-  idle.value = names.value.find(n => /^idle$/i.test(n)) || names.value.find(n => /^idle/i.test(n)) || names.value[0] || ''
+  idle.value = entryIdle(names.value)
   if (idle.value) stage?.player.setAnimation(idle.value, true)
   paused.value = false
   stage?.player.play()
@@ -247,7 +259,7 @@ watch(() => props.voiceReady, async available => {
   const signal = controller?.signal
   if (!available || !signal) return
   try {
-    const { data } = await axios.get<Scene>(base + '/scene', { signal })
+    const { data } = await axios.get<Scene>(library + '/' + currentId.value + '/scene', { signal })
     if (signal.aborted) return
     voices.value = data.voices ?? []
     for (const action of actions.value) {
@@ -258,50 +270,140 @@ watch(() => props.voiceReady, async available => {
     if (!signal.aborted) caption.value = '语音读取失败，请刷新页面'
   }
 })
+async function prepare(id: string, signal: AbortSignal, cut = false) {
+  const path = library + '/' + id
+  let inferred: Action[] = []
+  const { data } = await axios.get<Scene>(path + '/scene', { signal, timeout: 15000 })
+  signal.throwIfAborted()
+  const model = await mountSpine(host.value!, {
+    id, skeleton_url: path + '/files/character.json', atlas_url: path + '/files/character.atlas', runtime: '4.2',
+  }, signal, { assetBase: '', camera: camera.value,
+    frame(current, delta) { if (stage === current) tick(current, delta) },
+    draw(current) { if (stage === current) draw(current) },
+    initialViewport(skeleton, runtime) {
+      const mask = measureWindow(skeleton, runtime)
+      const linked = !!data.scenes || cut
+      const box = mask ?? prefabWindow(skeleton.data, data.ui, linked)
+      if (!box) return { padLeft: '2%', padRight: '2%', padTop: '2%', padBottom: '2%' }
+      inferred = tipActions(skeleton.data.animations.map(a => a.name), skeleton.bones, box, data.tipSwitch)
+      if (!mask && !linked && !inferred.length && !id.includes('_asmr')) {
+        return { padLeft: '2%', padRight: '2%', padTop: '2%', padBottom: '2%' }
+      }
+      return { x: box.left, y: box.bottom, width: box.right - box.left, height: box.top - box.bottom,
+        padLeft: 0, padRight: 0, padTop: 0, padBottom: 0 }
+    },
+    error(current) {
+      if (current !== stage) return
+      ready.value = false
+      silence()
+      error.value = '播放中断，请重新加载'
+    },
+  })
+  signal.throwIfAborted()
+  const clips = model.player.skeleton.data.animations.map(a => a.name)
+  if (!clips.length) { model.dispose(); throw new Error('empty model') }
+  if (!cut) model.player.setAnimation(entryIdle(clips), true)
+  model.player.pause()
+  return { id, model, clips, data, inferred }
+}
+
+type Prepared = Awaited<ReturnType<typeof prepare>>
+function activate(next: Prepared, change?: SceneSwitch) {
+  const previous = stage
+  const activation = mapActivation(enabled.value, change)
+  stage = next.model
+  currentId.value = next.id
+  scenes.value = next.data.scenes ?? []
+  voices.value = next.data.voices ?? []
+  names.value = next.clips
+  actions.value = next.data.actions.filter(a => a.switch || names.value.includes(a.name) || a.audio.length || a.idle || Object.keys(a.activation).length)
+  fallback.value = actions.value.some(a => a.rects.length) ? [] : tapClips(names.value, next.inferred)
+  if (!actions.value.some(a => a.rects.length)) actions.value.push(...next.inferred)
+  reset()
+  enabled.value = activation
+  stage.show()
+  previous?.dispose()
+  ready.value = true
+  const follow = actions.value.find(a => a.id === change?.follow)
+  if (follow) run(follow.name, follow)
+  if (document.hidden) stage.player.pause()
+}
+
+async function switchScene(target: string, action?: Action) {
+  if (!stage || switching.value || !scenes.value.includes(target) || target === currentId.value) return
+  const change = action?.switch ?? actions.value.find(a => a.switch?.target === target)?.switch
+  const pending = new AbortController()
+  const bridge = new AbortController()
+  loadingScene = pending
+  switching.value = true
+  preview.value = false
+  pointer = undefined
+  clearTimeout(idleTimer)
+  stopClip()
+  if (action) speak(action)
+  else silence()
+  const timeout = setTimeout(() => pending.abort(), 45000)
+  const cutTimeout = setTimeout(() => bridge.abort(), 18000)
+  const cancelBridge = () => bridge.abort()
+  pending.signal.addEventListener('abort', cancelBridge, { once: true })
+  try {
+    const [next, cut] = await Promise.all([
+      prepare(target, pending.signal),
+      change?.via ? prepare(change.via, bridge.signal, true).catch(() => undefined) : undefined,
+    ])
+    clearTimeout(cutTimeout)
+    pending.signal.throwIfAborted()
+    const clipName = cut && transitionClip(cut.clips, scenes.value.indexOf(target) < scenes.value.indexOf(currentId.value))
+    if (change && change.ms && cut && clipName && !bridge.signal.aborted) {
+      stage.player.pause()
+      const entry = cut.model.player.animationState.setAnimation(0, clipName, false)
+      entry.timeScale = entry.animationEnd * 1000 / change.ms
+      cut.model.show()
+      cut.model.player.play()
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, change.ms)
+        pending.signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+      })
+    }
+    pending.signal.throwIfAborted()
+    const old = controller
+    activate(next, change)
+    controller = pending
+    old?.abort()
+  } catch {
+    pending.abort()
+    if (loadingScene === pending) {
+      if (!paused.value && !document.hidden) stage.player.play()
+      silence()
+      caption.value = '场景未能加载，已保留原画面，请重试'
+      captionTimer = setTimeout(() => { caption.value = '' }, 3800)
+    }
+  } finally {
+    clearTimeout(timeout)
+    clearTimeout(cutTimeout)
+    pending.signal.removeEventListener('abort', cancelBridge)
+    bridge.abort()
+    loadingScene = undefined
+    switching.value = false
+  }
+}
+
 async function load() {
   controller?.abort()
+  stage = undefined
   controller = new AbortController()
   const { signal } = controller
   ready.value = false
   error.value = ''
   try {
-    const [scene] = await Promise.all([
-      axios.get<Scene>(base + '/scene', { signal }),
-      desktopBridge ? undefined : axios.post('/l2d/models/session', null, { signal }),
-    ])
-    signal.throwIfAborted()
-    actions.value = scene.data.actions
-    voices.value = scene.data.voices ?? []
+    if (!desktopBridge) await axios.post('/l2d/models/session', null, { signal })
     restoreView()
-    let inferred: Action[] = []
-    stage = await mountSpine(host.value!, {
-      id: props.skin, skeleton_url: files + 'character.json', atlas_url: files + 'character.atlas', runtime: '4.2',
-    }, signal, { assetBase: '', camera: camera.value, frame: tick, draw,
-      initialViewport(skeleton, runtime) {
-        const box = measureWindow(skeleton, runtime)
-        if (!box) return { padLeft: '2%', padRight: '2%', padTop: '2%', padBottom: '2%' }
-        inferred = tipActions(skeleton.data.animations.map(a => a.name), skeleton.bones, box)
-        return { x: box.left, y: box.bottom, width: box.right - box.left, height: box.top - box.bottom,
-          padLeft: 0, padRight: 0, padTop: 0, padBottom: 0 }
-      },
-      error: () => {
-        ready.value = false
-        silence()
-        error.value = '播放中断，请重新加载'
-      },
-    })
+    const initial = await prepare(props.skin, signal)
     signal.throwIfAborted()
-    names.value = stage.player.skeleton.data.animations.map(a => a.name)
-    actions.value = actions.value.filter(a => names.value.includes(a.name) || a.audio.length || a.idle || Object.keys(a.activation).length)
-    if (!names.value.length) throw new Error()
-    fallback.value = actions.value.length ? [] : tapClips(names.value, inferred)
-    if (!actions.value.length) actions.value = inferred
-    reset()
-    stage.show()
-    ready.value = true
+    activate(initial)
   } catch (reason) {
     if (!signal.aborted) {
-      stage?.dispose()
+      controller.abort()
       error.value = axios.isAxiosError(reason) && typeof reason.response?.data?.detail === 'string'
         ? reason.response.data.detail : '装束加载失败，请检查 Spine 4.2 素材和浏览器的 WebGL 支持'
     }
@@ -313,6 +415,8 @@ onMounted(() => {
   void load()
 })
 onBeforeUnmount(() => {
+  loadingScene?.abort()
+  loadingScene = undefined
   controller?.abort()
   clearTimeout(idleTimer)
   silence()
@@ -323,20 +427,21 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="panel" class="stage">
-    <div ref="host" class="host" :class="{ adjusting }" :data-animation="animation || idle"
+    <div ref="host" class="host" :class="{ adjusting }" :data-animation="animation || idle" :data-scene="currentId" :aria-busy="switching"
       :role="canTapAnywhere ? 'button' : undefined" :tabindex="canTapAnywhere ? 0 : undefined"
       @keydown.enter.prevent="canTapAnywhere && tap()" @keydown.space.prevent="canTapAnywhere && tap()"
       :aria-label="adjusting ? '拖动调整画面位置' : '点击画面互动'" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @lostpointercapture="up" @wheel="wheel"></div>
-    <svg v-if="hints && ready && !adjusting" class="marks" aria-hidden="true">
+    <svg v-if="hints && ready && !adjusting && !switching" class="marks" aria-hidden="true">
       <g ref="marks">
         <g v-for="action in visible" :key="action.id">
           <rect v-for="([x,y,w,h,angle], i) in action.rects" :key="i" :x="-w/2" :y="-h/2" :width="w" :height="h"
-            :transform="'translate(' + x + ' ' + y + ') rotate(' + angle + ')'" :class="{ drag: action.drag }" vector-effect="non-scaling-stroke" />
+            :transform="'translate(' + x + ' ' + y + ') rotate(' + angle + ')'" :class="{ drag: action.drag, change: action.switch }" :data-target="action.switch?.target" vector-effect="non-scaling-stroke" />
         </g>
       </g>
     </svg>
     <div v-if="error" class="notice" role="alert">{{ error }}<UiButton size="sm" @click="load">重新加载</UiButton></div>
     <div v-else-if="!ready" class="notice" role="status"><UiSpinner :size="18" />正在读取装束</div>
+    <div v-else-if="switching" class="switching" role="status"><UiSpinner :size="15" />切换场景中</div>
     <template v-else>
       <div class="controls" role="group" aria-label="播放与视角">
         <template v-if="!adjusting">
@@ -358,6 +463,9 @@ onBeforeUnmount(() => {
         <button type="button" title="还原视角" @click="resetView"><Scan :size="16" />还原</button>
       </div>
       <div v-else class="picker">
+        <select v-if="scenes.length > 1" aria-label="切换场景" :value="currentId" @change="switchScene(($event.target as HTMLSelectElement).value)">
+          <option v-for="(id, index) in scenes" :key="id" :value="id">场景 {{ index + 1 }}</option>
+        </select>
         <button v-if="actions.length" type="button" :aria-pressed="hints" @click="hints = !hints"><Focus :size="16" />热区 {{ visible.length }}</button>
         <span v-else-if="canTapAnywhere && !preview">点击画面互动</span>
         <button type="button" title="预览动作" :aria-pressed="preview" @click="preview = !preview"><ListVideo :size="17" /></button>
@@ -366,7 +474,7 @@ onBeforeUnmount(() => {
           <option v-for="name in names" :key="name" :value="name">{{ name }}</option>
         </select>
       </div>
-      <span v-if="hints && !adjusting" class="legend">{{ fallback.length ? '蓝色为推测触点，点击其他位置轮播动作' : '蓝色可点击，金色可拖拽' }}</span>
+      <span v-if="hints && !adjusting" class="legend">{{ legend }}</span>
     </template>
   </div>
 </template>
@@ -383,6 +491,8 @@ onBeforeUnmount(() => {
 .marks { pointer-events: none; }
 rect { stroke: #8ccfff; fill: #5ac5ff30; stroke-width: 1.5px; }
 rect.drag { fill: #ffb45238; stroke: #ffd392; }
+rect.change { fill: #37deaa40; stroke: #68ffc0; }
+.switching { position: absolute; bottom: 12px; left: 12px; display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 8px; background: #101216db; font-size: .83rem; }
 .controls, .picker, .legend, .subtitle { position: absolute; padding: 4px; background: #101216db; border: 1px solid #ffffff26; border-radius: 10px; font-size: .83rem; }
 .controls, .picker { display: flex; align-items: center; gap: 2px; }
 .controls { top: 12px; right: 12px; }

@@ -91,13 +91,13 @@ def list_skins():
             rows[folder.name]["canImportVoice"] = bool(
                 rows[folder.name].get("voice") and path == folder and not (path / "voice").exists()
             )
-    return {"skins": list(rows.values()), **import_status()}
+    return {"skins": [row for row in rows.values() if not row.get("transition")], **import_status()}
 
 
 @router.post("/{key}/import", status_code=202)
 def enqueue(key: str, voice: bool = False, _admin=Depends(auth.require_admin)):
     row = _index().get(key)
-    if not row:
+    if not row or row.get("transition"):
         raise HTTPException(404, "装束不在导入清单中")
     folder = _assets(key)
     if voice:
@@ -143,7 +143,26 @@ def _voices(folder):
     return touches or lobby
 
 
-def _actions(folder):
+def _scene_ids(row, field):
+    return [key for key in row.get(field, []) if isinstance(key, str) and _ID.fullmatch(key)]
+
+
+def _switch(item, row):
+    # Only use the worker's resolved IDs, never a path from an action file.
+    value = item.get("switch")
+    if not isinstance(value, dict) or value.get("target") not in _scene_ids(row, "scenes"):
+        return None
+    result = {"target": value["target"], "ms": min(10000, max(0, int(value.get("ms", 0))))}
+    if value.get("via") in _scene_ids(row, "cuts"):
+        result["via"] = value["via"]
+    if str(value.get("follow")).isdigit():
+        result["follow"] = str(value["follow"])
+    if isinstance(value.get("map"), dict):
+        result["map"] = {k: v for k, v in value["map"].items() if k.isdigit() and str(v).isdigit()}
+    return result
+
+
+def _actions(folder, row=None):
     data = _read(folder / "actions.json", {})
     ui = _read(folder / "spine.json", {}).get("ui") or {}
     ox, oy = ui.get("pos") or [0, 0]
@@ -152,11 +171,12 @@ def _actions(folder):
     for item in data.get("items", []):
         # Wallpaper exports are already in skeleton coordinates. Workshop
         # extraction folders instead contain prefab positions and audio IDs.
-        raw = "sName" in item
-        name = item.get("sName") if raw else item.get("name")
-        if not name or name == "in":
-            continue
+        raw = "sName" in item or "areas" in item or "content" in item
+        name = item.get("sName" if raw else "name") or ""
         content = (item.get("content") or {}) if raw else item
+        switch = _switch(item, row or {})
+        if name == "in" or not (name or switch or content.get("changeIdle") or content.get("activation")):
+            continue
         rects = []
         for area in item.get("areas" if raw else "rects", []):
             if len(area) < 4:
@@ -166,7 +186,7 @@ def _actions(folder):
                 x, y, w, h = (x - ox) / scale, (y - oy) / scale, w / scale, h / scale
             if w > 0 and h > 0:
                 rects.append([x, y, w, h, angle[0] if angle else 0])
-        if not rects:
+        if not rects and not (row and row.get("scenes")):
             continue
         change = content.get("changeIdle")
         if isinstance(change, list) and change:
@@ -181,6 +201,7 @@ def _actions(folder):
         # The source expresses short multi-click windows in seconds.
         timeout = float(content.get("clickTime") or 3)
         result.append({
+            **({"switch": switch} if switch else {}),
             "id": str(item.get("index", len(result))), "name": name, "rects": rects,
             "hidden": bool(content.get("isHide")), "activation": content.get("activation") or {},
             "idle": change, "clicks": content.get("clicks") or [], "timeout": timeout * 1000 if timeout <= 60 else timeout,
@@ -216,13 +237,25 @@ def scene(key: str):
     _local_path(folder, "character.json")
     try:
         _atlas(folder)
-        actions = _actions(folder)
+        row = _index().get(key, {})
+        scenes = _scene_ids(row, "scenes")
+        actions = _actions(folder, row)
         try:
             voices = _voices(folder)
         except (HTTPException, TypeError, AttributeError, OSError):
             # An optional voice manifest must not prevent animation playback.
             voices = []
-        return {"actions": actions, "voices": voices}
+        result = {"actions": actions, "voices": voices}
+        ui = (_read(folder / "spine.json", {}).get("ui") or {})
+        if ui.get("pos") and ui.get("scale"):
+            result["ui"] = ui
+        if key in scenes:
+            result["scenes"] = scenes
+            cuts = _scene_ids(row, "cuts")
+            if len(scenes) == 2 and len(cuts) == 1 and row.get("switchTip"):
+                result["tipSwitch"] = {"tip": row["switchTip"], "via": cuts[0], "ms": 2667,
+                                       "target": scenes[1 - scenes.index(key)]}
+        return result
     except (TypeError, KeyError, IndexError, ValueError, AttributeError, OSError):
         raise HTTPException(422, "无法读取装束的图集或互动配置") from None
 

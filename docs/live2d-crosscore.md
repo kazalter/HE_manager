@@ -4,11 +4,17 @@
 
 ## 交错战线
 
-在 `#/live2d?game=crosscore` 搜索角色或装束。「含热区」仅显示带有可用部位配置的装束。管理员选择「导入这套装束」后，服务器只处理当前选择。切走页面不影响导入，失败可以重试。其他登录用户可播放已经导入的装束。
+在 `#/live2d?game=crosscore` 搜索角色或装束。「含热区」仅显示带有可用部位配置的装束。管理员选择「导入这套装束」后，服务器同时导入这套装束关联的场景与转场。切走页面不影响导入，失败可以重试。其他登录用户可播放已经导入的装束。
 
 直接点画面互动。打开「热区」可查看点按区域和拖拽区域。多段动作需在配置时间内连续点按。没有热区配置时，播放器尝试匹配遮罩内的编号触点与同编号点击动画，点其他位置轮播点击动作。「昆仑·不朽 / 烛光晚宴·场景二」由此匹配到三个触点。推测触点与原游戏可能有差异。特殊 Lua 脚本不会执行。左下角的列表按钮可展开「预览动作」。
 
 带四周黑色遮罩的场景按遮罩内沿取景。普通模式锁定画面位置和缩放，保留装束本身的拖拽互动。「调整画面」模式下可拖动移位，用滚轮或加减按钮缩放，点「还原」回到默认视角，点「完成」在当前浏览器按装束保存。重置互动不会改变视角。
+
+### 多场景互动
+
+开启「热区」后点绿色区域切换场景。场景选择器可以直接跳转，适合没有可用热区或需要先完成其他互动的场景。蓝色区域播放动作，金色区域可拖拽。转场素材仅用于切换，图鉴不把它们列成单独的装束。每个场景的动作、字幕和语音各自加载，按配置衔接动作并映射指定的热区状态。转场素材读取失败时直接显示目标场景，目标场景读取失败时保留原画面。
+
+导入器按动作的 `role` 拆分热区，通过 `changerole` 找到目标预制体、转场和毫秒时长，兼容没有 `sName` 的切换。Android 3.4.0 的《炽热侵袭》和《静谧夜吟》暂时根据两场景共有的编号触点推测切换位置，按转场动画长度播放。ASMR 条目提供动态画面，独立音轨取决于语音来源。
 
 ### 语音与字幕
 
@@ -36,4 +42,4 @@ docker compose --profile crosscore up -d --build crosscore
 
 ## 依赖
 
-导入容器构建时获取 [crosscore-dynamic-wallpaper 的固定版本](https://github.com/sxc4real/crosscore-dynamic-wallpaper/tree/2b415fe7f36d17992103442e39372a798b7271fe) 中的 Python 工具及装束索引，并使用 [vgmstream r2168](https://github.com/vgmstream/vgmstream/releases/tag/r2168) Linux CLI。下载文件均校验 SHA-256。更新索引需要检查上游格式、更新 Dockerfile 的版本和校验值，再重新构建该容器。HE 的页面使用已有 Spine 4.2 运行时。仓库和前端包不含游戏装束。请仅导入有权使用的资源。
+导入容器构建时获取 [crosscore-dynamic-wallpaper 的固定版本](https://github.com/sxc4real/crosscore-dynamic-wallpaper/tree/2b415fe7f36d17992103442e39372a798b7271fe) 中的 Python 工具及装束索引，并使用 [vgmstream r2168](https://github.com/vgmstream/vgmstream/releases/tag/r2168) Linux CLI。多场景分组和动作补充来自 [ArtHub 互动配置](https://assets-crosscore.arthub.skin/crosscore-interaction/catalog/catalog.json)，构建时核对固定的 SHA-256。更新配置时先核对场景映射、目标动作和素材名，确认兼容后再更新校验值。下载文件均校验 SHA-256。更新索引需要检查上游格式、更新 Dockerfile 的版本和校验值，再重新构建该容器。HE 的页面使用已有 Spine 4.2 运行时。仓库和前端包不含游戏装束。请仅导入有权使用的资源。
