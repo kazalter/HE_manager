@@ -48,6 +48,7 @@ export interface Stage {
 interface Hooks {
   // Same-origin model sessions also work through the Vite /l2d/models proxy.
   assetBase?: string
+  useAtlasPma?: boolean
   initialViewport?(skeleton: InstanceType<Runtime42['Skeleton']>, runtime: Runtime42): Partial<SpinePlayerConfig['viewport']>
   frame?(stage: Stage, delta: number): void
   posed?(stage: Stage, delta: number): void
@@ -136,6 +137,12 @@ export async function mountSpine(
       },
       success: (ready: Player) => {
         if (closed) return
+        // Spine reads this setting at draw time. Use the loaded atlas before the
+        // first frame so soft edges on PMA textures don't get multiplied twice.
+        if (hooks.useAtlasPma) {
+          const atlas: InstanceType<Runtime42['TextureAtlas']> | undefined = ready.assetManager.get(config.atlasUrl)
+          config.premultipliedAlpha = atlas?.pages[0]?.pma ?? false
+        }
         stage = createStage(ready, runtime, layer, dispose, {
           frameGuest(name, points, anchor) {
             if ('Physics' in runtime) {

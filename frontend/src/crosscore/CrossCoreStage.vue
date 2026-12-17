@@ -291,7 +291,7 @@ async function prepare(id: string, signal: AbortSignal, cut = false) {
   signal.throwIfAborted()
   const model = await mountSpine(host.value!, {
     id, skeleton_url: path + '/files/character.json', atlas_url: path + '/files/character.atlas', runtime: '4.2',
-  }, signal, { assetBase: '', camera: camera.value,
+  }, signal, { assetBase: '', useAtlasPma: true, camera: camera.value,
     frame(current, delta) { if (stage === current) tick(current, delta) },
     draw(current) { if (stage === current) draw(current) },
     initialViewport(skeleton, runtime) {
