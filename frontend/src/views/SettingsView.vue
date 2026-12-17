@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import { Check, CheckCircle2, FolderOpen, FolderPlus, HardDrive, Layers, Pipette, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { EmptyState, PageHeader, SectionHeader, UiBadge, UiButton, UiCard, UiIconButton, UiModal, UiSpinner, controlClass, fieldHintClass, fieldLabelClass } from '../components/ui'
@@ -281,6 +282,9 @@ const formatLocalTime = (timeStr: string | null) => {
   return minutes.startsWith(`${new Date().getFullYear()}-`) ? minutes.slice(5) : minutes
 }
 
+const route = useRoute()
+const router = useRouter()
+const structured = computed(() => themeState.design === 'astryx')
 const activeSettingsSection = ref('settings-folders')
 let settingsObserver: IntersectionObserver | null = null
 let manualSettingsScrollTimer: number | undefined
@@ -290,9 +294,25 @@ const settingsSections = computed(() => ([
   { id: 'settings-folders', label: '媒体库目录' },
   ...(authState.user?.is_admin ? [{ id: 'settings-viewing', label: '观看统计' }, { id: 'settings-video-covers', label: '视频封面' }, { id: 'settings-assistant', label: '智能与元数据' }] : []),
   { id: 'settings-appearance', label: '外观与舒适度' },
+  ...(structured.value && desktopBridge && desktopState.platform === 'win32'
+    ? [{ id: 'settings-wallpaper', label: '桌面壁纸' }] : []),
   { id: 'settings-proxy', label: '网络代理' },
   { id: 'settings-shortcuts', label: '键盘快捷键' },
 ]))
+
+const currentSection = computed(() => {
+  if (!structured.value) return activeSettingsSection.value
+  const key = typeof route.query.section === 'string' ? route.query.section : ''
+  return settingsSections.value.find(item => item.id === 'settings-' + key)?.id ?? 'settings-folders'
+})
+const showSection = (id: string) => !structured.value || currentSection.value === id
+const sectionLink = (id: string) => ({
+  path: route.path,
+  query: { ...route.query, section: id === 'settings-folders' ? undefined : id.slice('settings-'.length) },
+})
+const changeSection = (event: Event) => {
+  void router.push(sectionLink((event.target as HTMLSelectElement).value))
+}
 
 const scrollToSettingsSection = (id: string) => {
   activeSettingsSection.value = id
@@ -306,7 +326,7 @@ const scrollToSettingsSection = (id: string) => {
 }
 
 const initSettingsObserver = () => {
-  if (typeof IntersectionObserver === 'undefined') return
+  if (structured.value || typeof IntersectionObserver === 'undefined') return
   settingsObserver?.disconnect()
   settingsObserver = new IntersectionObserver(
     entries => {
@@ -325,6 +345,20 @@ const initSettingsObserver = () => {
   }
 }
 
+// Keep fields mounted when switching panels so drafts and running jobs survive.
+watch(structured, async enabled => {
+  settingsObserver?.disconnect()
+  if (enabled) {
+    await router.replace(sectionLink(activeSettingsSection.value))
+    document.getElementById('he-main-content')?.scrollTo({ top: 0, behavior: 'instant' })
+  } else {
+    const key = typeof route.query.section === 'string' ? 'settings-' + route.query.section : ''
+    await nextTick()
+    initSettingsObserver()
+    if (settingsSections.value.some(s => s.id === key)) scrollToSettingsSection(key)
+  }
+})
+
 onMounted(() => {
   void fetchFolders()
   void fetchExternalProxy()
@@ -342,21 +376,38 @@ onUnmounted(() => {
 
 <template>
   <div class="min-h-full">
-    <PageHeader title="设置" description="配置媒体库来源、扫描行为和界面主题">
-      <template #actions>
+    <PageHeader title="设置" :description="structured ? undefined : '配置媒体库来源、扫描行为和界面主题'">
+      <template v-if="showSection('settings-folders')" #actions>
         <UiButton variant="primary" class="pointer-coarse:h-11" @click="openAddModal">
           <template #icon><FolderPlus :size="16" /></template>
           添加媒体库
         </UiButton>
       </template>
-      <p class="text-caption text-subtle tabular-nums">界面源码版本：{{ sourceVersion }}</p>
+      <template v-if="!structured" #default>
+        <p class="text-caption text-subtle tabular-nums">界面源码版本：{{ sourceVersion }}</p>
+      </template>
     </PageHeader>
 
     <div class="page-gutter pb-12">
       <div class="page-container">
-        <div class="max-w-[1180px] lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:items-start lg:gap-10">
-          <!-- Sticky Section Index (Desktop) / Horizontal Pills (Mobile/Tablet) -->
-          <nav
+        <div class="max-w-[1180px]" :class="structured ? 'settings-layout' : 'lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:items-start lg:gap-10'">
+          <div v-if="structured" class="settings-index">
+            <nav aria-label="设置分区" class="settings-nav">
+              <RouterLink
+                v-for="item in settingsSections" :key="item.id" v-slot="{ href, navigate }"
+                :to="sectionLink(item.id)" custom
+              >
+                <a :href="href" class="focus-ring-inset" :aria-current="currentSection === item.id ? 'page' : undefined"
+                  @click="navigate">{{ item.label }}</a>
+              </RouterLink>
+            </nav>
+            <select :class="controlClass('lg')" class="settings-picker" aria-label="设置分区"
+              :value="currentSection" @change="changeSection">
+              <option v-for="item in settingsSections" :key="item.id" :value="item.id">{{ item.label }}</option>
+            </select>
+            <p class="settings-version text-caption text-subtle tabular-nums">界面源码版本：{{ sourceVersion }}</p>
+          </div>
+          <nav v-else
             aria-label="设置分区"
             class="he-scroll-fade-x -mx-4 mb-6 flex gap-1.5 overflow-x-auto px-4 scrollbar-none sm:-mx-6 sm:px-6 lg:sticky lg:top-6 lg:mx-0 lg:mb-0 lg:flex-col lg:gap-1 lg:overflow-visible lg:px-0"
           >
@@ -375,10 +426,10 @@ onUnmounted(() => {
             </button>
           </nav>
 
-          <div class="min-w-0 space-y-10">
-          <WallpaperSettings v-if="desktopBridge && desktopState.platform === 'win32'" />
+          <div class="min-w-0" :class="structured ? 'settings-content' : 'space-y-10'">
+          <WallpaperSettings v-if="desktopBridge && desktopState.platform === 'win32'" v-show="showSection('settings-wallpaper')" />
           <!-- 媒体库目录 -->
-          <section id="settings-folders" class="scroll-mt-6">
+          <section id="settings-folders" v-show="showSection('settings-folders')" class="scroll-mt-6">
             <SectionHeader title="媒体库目录" :count="folders.length ? `${folders.length} 个` : undefined" description="扫描这些目录中的视频、漫画、图片和音频">
               <template #actions>
                 <UiButton
@@ -442,16 +493,16 @@ onUnmounted(() => {
             </UiCard>
           </section>
 
-          <ViewingSettings v-if="authState.user?.is_admin" />
-          <VideoCoverSettings v-if="authState.user?.is_admin" />
+          <ViewingSettings v-if="authState.user?.is_admin" v-show="showSection('settings-viewing')" />
+          <VideoCoverSettings v-if="authState.user?.is_admin" v-show="showSection('settings-video-covers')" />
 
-          <div v-if="authState.user?.is_admin" id="settings-assistant" class="scroll-mt-6 space-y-10">
+          <div v-if="authState.user?.is_admin" id="settings-assistant" v-show="showSection('settings-assistant')" class="scroll-mt-6 space-y-10">
             <AssistantModelSettings />
             <MetadataEnrichmentSettings />
           </div>
 
           <!-- 界面主题与布局舒适度 -->
-          <section id="settings-appearance" class="scroll-mt-6">
+          <section id="settings-appearance" v-show="showSection('settings-appearance')" class="scroll-mt-6">
             <SectionHeader title="界面主题与舒适度" description="明暗模式、强调色与画廊留白可独立调整，自动记住你的偏好" />
             <DesignSelect class="mb-4" />
             <ColorModeSelect class="mb-5" />
@@ -555,7 +606,7 @@ onUnmounted(() => {
           </section>
 
           <!-- 外部收藏代理 -->
-          <section id="settings-proxy" class="scroll-mt-6">
+          <section id="settings-proxy" v-show="showSection('settings-proxy')" class="scroll-mt-6">
             <SectionHeader title="网络代理" description="统一用于 WNACG、X 收藏和 Pawchive 的服务端请求">
               <template #actions>
                 <span v-if="loadingProxy" role="status" class="flex items-center gap-1.5 text-meta text-subtle">
@@ -603,7 +654,7 @@ onUnmounted(() => {
           </section>
 
           <!-- 全站键盘快捷键指南 -->
-          <section id="settings-shortcuts" class="scroll-mt-6 pointer-coarse:hidden">
+          <section id="settings-shortcuts" v-show="showSection('settings-shortcuts')" class="scroll-mt-6" :class="{ 'pointer-coarse:hidden': !structured }">
             <SectionHeader title="键盘快捷键" description="熟悉快捷键，浏览与播放更顺手" />
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <UiCard v-for="group in shortcutGroups" :key="group.title" padding="none">
@@ -617,6 +668,7 @@ onUnmounted(() => {
               </UiCard>
             </div>
           </section>
+          <p v-if="structured" class="settings-mobile-version mt-6 text-caption text-subtle tabular-nums">界面源码版本：{{ sourceVersion }}</p>
           </div>
         </div>
       </div>
@@ -726,6 +778,24 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.settings-layout { display: grid; grid-template-columns: clamp(180px, 21%, 224px) minmax(0, 1fr); gap: 28px; align-items: start; }
+.settings-index { position: sticky; top: 20px; min-width: 0; }
+.settings-nav { display: grid; gap: 3px; }
+.settings-nav a { padding: 10px 12px; border-radius: var(--he-radius-element); color: rgb(var(--color-muted)); font-size: .875rem; }
+.settings-nav a:hover { background: var(--he-hover); color: rgb(var(--color-ink)); }
+.settings-nav a[aria-current] { background: rgb(var(--color-surface)); font-weight: 600; color: rgb(var(--color-ink)); }
+.settings-version { margin: 16px 12px 0; padding-top: 14px; border-top: 1px solid var(--he-divider); overflow-wrap: anywhere; }
+.settings-content { padding: clamp(16px, 2vw, 28px); border-radius: var(--he-radius-container); background: rgb(var(--color-surface)); border: 1px solid var(--he-divider); }
+.settings-picker, .settings-mobile-version { display: none; }
+@media (max-width: 1023px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .settings-index { position: static; }
+  .settings-nav, .settings-version { display: none; }
+  .settings-picker, .settings-mobile-version { display: block; }
+}
+@media (max-width: 600px) {
+  .settings-content { padding: 0; border: none; background: transparent; }
+}
 @media (max-width: 899px) {
   .settings-toast {
     left: 16px;

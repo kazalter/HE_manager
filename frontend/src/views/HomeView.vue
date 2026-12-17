@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PageTabs from '../components/ui/PageTabs.vue'
+import { themeState } from '../theme'
 import LibrarySearch from '../components/ui/LibrarySearch.vue'
 import { vCoverPreview } from '../directives/coverPreview'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -521,8 +523,10 @@ const scrollToTop = (behavior: ScrollBehavior = 'auto') => {
   }
 }
 
+const structured = computed(() => themeState.design === 'astryx')
 const pageTitle = computed(() => {
   if (worth.value) return '推荐收藏'
+  if (structured.value) return favoriteOnly.value ? '我的收藏' : '媒体库'
   if (props.mediaType === 'video') return '所有视频'
   if (props.mediaType === 'manga') return '所有漫画'
   if (props.mediaType === 'image') return '所有杂图'
@@ -1087,7 +1091,18 @@ const filterKeydown = (event: KeyboardEvent) => {
   if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
 }
-const mobileCategories = [ { label: '全部', path: '/' }, { label: '漫画', path: '/type/manga' }, { label: '视频', path: '/type/video' }, { label: '音频', path: '/type/audio' }, { label: '图片', path: '/type/image' } ]
+const categories = [
+  { label: '全部', path: '/' },
+  { label: '漫画', path: '/type/manga' },
+  { label: '视频', path: '/type/video' },
+  { label: '音频', path: '/type/audio' },
+  { label: '图片', path: '/type/image' },
+]
+const categoryLinks = computed(() => categories.map(({ label, path }) => ({
+  id: path, label,
+  // Include text typed just before the route debounce fires.
+  to: { path, query: { ...route.query, search: searchQuery.value || undefined, page: undefined, media: undefined } },
+})))
 watch(() => route.query.media, () => {
   syncSelectedMediaFromRoute()
 })
@@ -1174,7 +1189,10 @@ onMounted(async () => {
 <template>
   <div class="relative z-10 min-h-full">
     <PageHeader class="relative z-30" :title="pageTitle" :description="worth ? '已看至少 3 次，分布在至少 2 天。这里只列出还没收藏的作品。' : undefined" :count="loading && !totalItems ? undefined : `${totalItems.toLocaleString()} 项`">
-      <template #actions>
+      <template v-if="structured" #navigation>
+        <PageTabs class="he-media-categories" label="媒体分类" :items="categoryLinks" :active="route.path" />
+      </template>
+      <template v-if="!structured || delayedLoading" #actions>
         <div role="status" class="min-h-5 w-28 text-right text-meta text-subtle"><span v-if="delayedLoading">正在加载媒体…</span></div>
       </template>
       <p v-if="discardNotice" role="alert" class="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-meta text-warning backdrop-blur-md">
@@ -1668,15 +1686,15 @@ onMounted(async () => {
         </Transition>
       </Teleport>
 
-      <nav v-if="compact" aria-label="媒体分类" class="he-media-categories he-scroll-fade-x -mx-4 mt-3 overflow-x-auto px-4 scrollbar-none">
+      <nav v-if="compact && !structured" aria-label="媒体分类" class="he-media-categories he-scroll-fade-x -mx-4 mt-3 overflow-x-auto px-4 scrollbar-none">
         <div class="flex w-max gap-2">
           <router-link
-            v-for="category in mobileCategories"
-            :key="category.path"
-            :to="{ path: category.path, query: { ...route.query, page: undefined, media: undefined } }"
-            :aria-current="route.path === category.path ? 'page' : undefined"
+            v-for="category in categoryLinks"
+            :key="category.id"
+            :to="category.to"
+            :aria-current="route.path === category.id ? 'page' : undefined"
             class="inline-flex min-h-10 shrink-0 items-center rounded-full border px-4 text-meta font-medium transition-colors duration-150 focus-ring"
-            :class="route.path === category.path ? 'border-accent/50 bg-accent/15 text-accent-glow shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]' : 'border-line bg-surface text-muted'"
+            :class="route.path === category.id ? 'border-accent/50 bg-accent/15 text-accent-glow shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]' : 'border-line bg-surface text-muted'"
           >{{ category.label }}</router-link>
         </div>
       </nav>

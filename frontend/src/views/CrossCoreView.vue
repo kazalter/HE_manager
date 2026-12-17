@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { useCompactViewport } from '../composables/useCompactViewport'
+import { themeState } from '../theme'
+import CharacterLayout from '../components/CharacterLayout.vue'
 import LibrarySearch from '../components/ui/LibrarySearch.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import axios from 'axios'
-import { Check, ChevronDown, Download, Focus, RefreshCw, Search, ScanLine } from 'lucide-vue-next'
+import { Check, Download, Focus, RefreshCw, Search, ScanLine } from 'lucide-vue-next'
 import { authState } from '../auth'
 import { EmptyState, UiButton, UiSpinner } from '../components/ui'
 import CrossCoreStage from '../crosscore/CrossCoreStage.vue'
@@ -36,10 +39,14 @@ const groups = computed(() => {
   }
   return result
 })
-const visible = computed(() => Array.from(groups.value.values()).flat())
+// Searching in a modal must not unload the player behind it. Commit the
+// selection only on a character click, including when no results are found.
+const compact = useCompactViewport()
+const pickingInSheet = computed(() => compact.value && themeState.design === 'astryx')
+const visible = computed(() => pickingInSheet.value ? skins.value : Array.from(groups.value.values()).flat())
 const current = computed(() => visible.value.find(skin => skin.id === selected.value)
   ?? visible.value.find(skin => skin.installed) ?? visible.value.find(skin => skin.actions) ?? visible.value[0])
-const costumes = computed(() => groups.value.get(current.value?.character || '') || [])
+const costumes = computed(() => visible.value.filter(skin => skin.character === current.value?.character))
 const interactionSummary = computed(() => {
   const { actions, drags = 0, sequences = 0 } = current.value || { actions: 0 }
   const taps = actions - drags - sequences
@@ -115,11 +122,9 @@ onBeforeUnmount(() => { clearTimeout(timer); controller.abort() })
       </p>
       <div v-if="!skins.length && loading" class="flex min-h-64 items-center justify-center gap-2 text-meta" role="status"><UiSpinner :size="18" />正在读取装束</div>
       <EmptyState v-else-if="!skins.length" :icon="ScanLine" title="暂未读取到交错战线图鉴" description="启动服务器上的交错战线导入服务，或放入已解包的装束后刷新。" />
-      <div v-else class="cc-layout">
-        <button type="button" class="choose focus-ring" :aria-expanded="open" aria-controls="cc-list" @click="open = !open">
-          选择角色 <strong>{{ current?.character || '无匹配' }}</strong><ChevronDown :size="16" />
-        </button>
-        <aside id="cc-list" :class="{ open }" aria-label="交错战线角色">
+      <CharacterLayout v-else v-model:open="open" class="cc-layout" panel-id="cc-list"
+        label="交错战线角色" :selected="current?.character">
+        <template #panel>
           <div class="filters">
             <LibrarySearch v-model="query" label="搜索角色或装束" />
             <div class="flex flex-wrap items-center gap-1 text-caption text-muted">
@@ -135,8 +140,12 @@ onBeforeUnmount(() => { clearTimeout(timer); controller.abort() })
               <Check v-if="items.some(i => i.installed)" :size="14" aria-label="已有装束" class="text-success" />
               <small>{{ items.length }} 套</small>
             </button>
+            <div v-if="pickingInSheet && !groups.size" class="px-3 py-6 text-center text-meta text-muted">
+              没有匹配的角色
+              <button type="button" class="block mx-auto mt-2 text-accent-glow focus-ring" @click="resetFilters">清除筛选</button>
+            </div>
           </div>
-        </aside>
+        </template>
         <section v-if="current" class="viewer" :aria-label="current.character">
           <div class="selection">
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -169,17 +178,15 @@ onBeforeUnmount(() => { clearTimeout(timer); controller.abort() })
         <EmptyState v-else :icon="Search" title="没有匹配的装束">
           <UiButton size="sm" @click="resetFilters">清除筛选</UiButton>
         </EmptyState>
-      </div>
+      </CharacterLayout>
     </div>
   </div>
 </template>
 
 <style scoped>
-.cc-layout { display: grid; grid-template-columns: clamp(228px, 22%, 272px) minmax(0, 1fr); align-items: start; gap: 14px; }
-aside, .viewer, .choose { background: rgb(var(--color-surface)); border: 1px solid rgb(var(--color-line)); border-radius: 13px; min-width: 0; }
-.choose { display: none; }
+.viewer { background: rgb(var(--color-surface)); border: 1px solid rgb(var(--color-line)); border-radius: 13px; min-width: 0; }
 .filters, .selection { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 14px; border-bottom: 1px solid rgb(var(--color-line)); }
-.characters { overflow: auto; scrollbar-width: thin; max-height: max(310px, 100dvh - 262px); padding: 5px; }
+.characters { overflow: auto; scrollbar-width: thin; max-height: max(310px, 100dvh - 300px); padding: 5px; }
 .character { display: flex; align-items: center; gap: 6px; padding: 10px 12px; width: 100%; border-radius: 7px; font-size: .88rem; }
 .character small { margin-left: auto; color: rgb(var(--color-subtle)); white-space: nowrap; }
 .character[aria-pressed=true] { box-shadow: inset 3px 0 rgb(var(--color-accent)); font-weight: 600; }
@@ -191,10 +198,6 @@ button[aria-pressed=true] { color: rgb(var(--color-ink)); background: rgb(var(--
 .preview h3 { margin-top: 8px; }
 .preview :deep(button) { margin-top: 12px; }
 @media (max-width: 800px) {
-  .cc-layout { grid-template-columns: 1fr; gap: 9px; }
-  .choose { display: flex; align-items: center; padding: 12px; gap: 10px; font-size: .9rem; }
-  .choose strong { margin-left: auto; }
-  aside:not(.open) { display: none; }
   .characters { max-height: 35dvh; }
   .preview { min-height: 37dvh; }
   .costumes { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }

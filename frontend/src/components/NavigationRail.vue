@@ -15,6 +15,7 @@ import {
   Home,
   Image as ImageIcon,
   Layers,
+  Library,
   LogOut,
   MessageSquare,
   Palette,
@@ -61,9 +62,35 @@ interface RailItem {
 const isHomeActive = computed(() => route.path === '/' && route.query.favorite !== 'true' && route.query.worth !== '1')
 const isFavoriteActive = computed(() => route.path === '/' && route.query.favorite === 'true')
 
+const structured = computed(() => themeState.design === 'astryx')
+const inLibrary = computed(() => route.path === '/' || route.path.startsWith('/type/'))
 const navSections = computed(() => {
   const isAdmin = Boolean(props.user?.is_admin)
-  const sections: Array<{ label: string; items: RailItem[] }> = [
+  const live: RailItem = { to: '/live2d', label: 'Live2D', icon: Palette }
+  const collection: RailItem = {
+    to: { path: '/', query: { favorite: 'true' } }, label: '收藏', icon: Star,
+    active: structured.value ? inLibrary.value && route.query.favorite === 'true' && route.query.worth !== '1' : isFavoriteActive.value,
+  }
+  const suggested: RailItem = { to: '/?worth=1&sort=watch_days', label: '推荐收藏', icon: Heart, active: route.query.worth === '1' }
+  const creators: RailItem = { to: '/creators', label: '创作者', icon: Users }
+  const external: RailItem = { to: '/external', label: '外部收藏', icon: Compass, admin: true }
+  const tags: RailItem = { to: '/tags', label: '标签管理', icon: Tags }
+  const downloads: RailItem = { to: '/downloads', label: '下载任务', icon: Download }
+  const stats: RailItem = { to: '/stats', label: '统计看板', icon: BarChart3 }
+  const duplicates: RailItem = { to: '/dedup', label: '重复管理', icon: CopyMinus, admin: true }
+  const discarded: RailItem = { to: '/discarded', label: '丢弃记录', icon: ArchiveX, admin: true }
+  const users: RailItem = { to: '/users', label: '用户管理', icon: Users, admin: true }
+  const sections: Array<{ label: string; items: RailItem[] }> = structured.value ? [
+    {
+      label: '浏览',
+      items: [
+        { to: '/', label: '媒体库', icon: Library, active: inLibrary.value && !collection.active && !suggested.active },
+        collection, suggested, live,
+      ],
+    },
+    { label: '整理与工具', items: [creators, tags, external, downloads, stats] },
+    { label: '维护', items: [duplicates, discarded, users] },
+  ] : [
     {
       label: '媒体库',
       items: [
@@ -72,16 +99,13 @@ const navSections = computed(() => {
         { to: '/type/manga', label: '漫画', icon: Book },
         { to: '/type/image', label: '杂图', icon: ImageIcon },
         { to: '/type/audio', label: '音频', icon: Headphones },
-        { to: { path: '/', query: { favorite: 'true' } }, label: '收藏', icon: Star, active: isFavoriteActive.value },
+        collection,
       ],
     },
     {
       label: '发现与整理',
       items: [
-        { to: '/?worth=1&sort=watch_days', label: '推荐收藏', icon: Heart, active: route.query.worth === '1', },
-        { to: '/creators', label: '创作者', icon: Users },
-        { to: '/tags', label: '标签管理', icon: Tags },
-        { to: '/external', label: '外部收藏', icon: Compass, admin: true },
+        suggested, creators, tags, external,
         {
           label: '媒体库管家',
           icon: MessageSquare,
@@ -95,18 +119,14 @@ const navSections = computed(() => {
     {
       label: '系统与工具',
       items: [
-        { to: '/downloads', label: '下载任务', icon: Download },
-        { to: '/stats', label: '统计看板', icon: BarChart3 },
-        { to: '/live2d', label: 'Live2D', icon: Palette },
-        { to: '/dedup', label: '重复管理', icon: CopyMinus, admin: true },
-        { to: '/discarded', label: '丢弃记录', icon: ArchiveX, admin: true },
+        downloads, stats, live, duplicates, discarded,
       ],
     },
     {
       label: '管理',
       items: [
         { to: '/settings', label: '设置', icon: Settings, admin: true },
-        { to: '/users', label: '用户管理', icon: Users, admin: true },
+        users,
       ],
     },
   ]
@@ -289,15 +309,21 @@ onBeforeUnmount(() => window.clearTimeout(densityBadgeTimer))
 
     <!-- Bottom Quiet Utility Dock -->
     <div
-      class="mt-3 shrink-0 border-t border-line/55 pt-3"
+      class="he-rail-dock mt-3 shrink-0 border-t border-line/55 pt-3"
       :class="collapsed ? 'flex w-full flex-col items-center gap-2' : 'space-y-2.5'"
     >
 
       <div
         class="flex items-center"
-        :class="collapsed ? 'flex-col gap-1.5' : 'justify-between gap-1 px-0.5'"
+        :class="collapsed ? 'flex-col gap-1.5' : structured ? 'he-rail-expanded' : 'justify-between gap-1 px-0.5'"
       >
-        <div class="flex items-center" :class="collapsed ? 'flex-col gap-1.5' : 'gap-1'">
+        <RouterLink
+          v-if="structured && user?.is_admin" to="/settings" aria-label="设置" :title="collapsed ? '设置' : undefined"
+          class="he-rail-settings focus-ring-inset" :class="{ 'is-compact': collapsed }"
+        >
+          <Settings :size="17" aria-hidden="true" /><span v-if="!collapsed">设置</span>
+        </RouterLink>
+        <div class="he-rail-preferences flex items-center" :class="collapsed ? 'flex-col gap-1.5' : 'gap-1'">
           <ColorModeToggle compact :show-tooltip="false" />
           <button
             type="button"
@@ -312,10 +338,10 @@ onBeforeUnmount(() => window.clearTimeout(densityBadgeTimer))
           </button>
         </div>
 
-        <div class="flex min-w-0 items-center gap-1.5">
+        <div class="he-account flex min-w-0 items-center gap-1.5">
           <div
             v-if="user && !collapsed"
-            class="flex min-w-0 items-center gap-1.5 rounded-xl border border-line/65 bg-surface/50 pl-1.5 pr-2 py-1 shadow-[inset_0_1px_0_var(--he-border-specular)]"
+            class="he-account-name flex min-w-0 items-center gap-1.5 rounded-xl border border-line/65 bg-surface/50 pl-1.5 pr-2 py-1 shadow-[inset_0_1px_0_var(--he-border-specular)]"
             :title="user.username"
           >
             <span class="grid size-5 shrink-0 place-items-center rounded-md bg-accent/20 text-[10px] font-semibold text-accent-glow" aria-hidden="true">{{ userInitial }}</span>

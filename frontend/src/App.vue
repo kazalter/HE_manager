@@ -28,12 +28,19 @@ const isWideDesktop = useDesktopRailViewport()
 useStandaloneViewport()
 const route = useRoute(), router = useRouter()
 const commandPaletteOpen = ref(false)
-const railCollapsed = ref((() => {
+const desktopCollapsed = ref((() => {
   try { return localStorage.getItem('he_rail_collapsed') === 'true' } catch { return false }
 })())
+// Narrow desktop uses the icon rail without overwriting the full-size preference.
+const narrowCollapsed = ref(true)
+const railCollapsed = computed(() => isWideDesktop.value ? desktopCollapsed.value : narrowCollapsed.value)
 const toggleRail = () => {
-  railCollapsed.value = !railCollapsed.value
-  try { localStorage.setItem('he_rail_collapsed', String(railCollapsed.value)) } catch { /* optional */ }
+  if (!isWideDesktop.value) {
+    narrowCollapsed.value = !narrowCollapsed.value
+    return
+  }
+  desktopCollapsed.value = !desktopCollapsed.value
+  try { localStorage.setItem('he_rail_collapsed', String(desktopCollapsed.value)) } catch { /* optional */ }
 }
 
 watch(() => desktopSession.generation, () => {
@@ -58,8 +65,8 @@ const showBackToTop = ref(false)
 const chromeRetracted = ref(false)
 let lastScrollTop = 0
 const isEmbed = computed(() => route.path.endsWith('/embed') || route.query.embed === 'true')
-const showRail = computed(() => !isEmbed.value && !compact.value && isWideDesktop.value)
-const showTopBar = computed(() => !isEmbed.value && !compact.value && !isWideDesktop.value)
+const showRail = computed(() => !isEmbed.value && !compact.value && (isWideDesktop.value || themeState.design === 'astryx'))
+const showTopBar = computed(() => !isEmbed.value && !compact.value && !showRail.value)
 const showAssistantHost = computed(() =>
   !isEmbed.value && Boolean(authState.user?.is_admin) && assistantPanelStore.state.activated && route.path !== '/assistant',
 )
@@ -205,7 +212,7 @@ onBeforeUnmount(() => {
         @click="commandPaletteOpen = true"
       >
         <Search :size="16" aria-hidden="true" />
-        <span class="truncate">搜索或跳转</span>
+        <span class="truncate">快速跳转</span>
         <kbd>{{ isMac ? '⌘ K' : 'Ctrl K' }}</kbd>
       </button>
       <ClockWeather compact />

@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import CharacterLayout from '../components/CharacterLayout.vue'
 import LibrarySearch from '../components/ui/LibrarySearch.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import axios from 'axios'
-import { Check, ChevronRight, Download, Film, Heart, ListFilter, RefreshCw, Settings2, UserRound } from 'lucide-vue-next'
+import { Check, Download, Film, Heart, ListFilter, RefreshCw, Settings2, UserRound } from 'lucide-vue-next'
 import { EmptyState, UiButton, UiSpinner, controlClass } from '../components/ui'
 import { API_BASE_URL } from '../config'
 import { authState } from '../auth'
@@ -248,20 +249,12 @@ onBeforeUnmount(() => {
         <EmptyState v-else-if="!characters.length" :icon="Film" title="素材库里还没有角色" />
         <template v-else>
           <p v-if="error" class="text-meta text-danger" role="alert">{{ error }}</p>
-          <button
-            type="button" class="bd2-library-toggle focus-ring"
-            :aria-expanded="mobileLibrary" aria-controls="bd2-characters" @click="mobileLibrary = !mobileLibrary"
-          >
-            <UserRound :size="17" /><span>选择角色</span>
-            <strong v-if="character">{{ character.name }}</strong>
-            <ChevronRight :size="16" :class="{ 'rotate-90': mobileLibrary }" />
-          </button>
-
-          <div class="bd2-layout">
-            <aside id="bd2-characters" class="bd2-library" :class="{ 'bd2-library-open': mobileLibrary }" aria-label="角色列表">
+          <CharacterLayout v-model:open="mobileLibrary" class="bd2-layout" panel-id="bd2-characters"
+            label="棕色尘埃 2 角色" :selected="character?.name">
+            <template #panel>
               <div class="bd2-library-header">
                 <div class="flex items-center justify-between gap-2">
-                  <h2 class="text-body font-semibold text-ink">角色 <span class="ml-1 align-middle text-caption font-normal text-muted">{{ visibleCharacters.length }}</span></h2>
+                  <span class="text-caption text-muted">{{ visibleCharacters.length }} 名角色</span>
                   <button type="button" class="bd2-guest-filter focus-ring" :aria-pressed="guestsOnly" title="只显示有缘之客" aria-label="只显示有缘之客" @click="guestsOnly = !guestsOnly">
                     <ListFilter :size="16" aria-hidden="true" /><span>仅看有缘之客</span>
                   </button>
@@ -284,7 +277,7 @@ onBeforeUnmount(() => {
                 </button>
                 <p v-if="!visibleCharacters.length" class="px-3 py-8 text-center text-meta text-muted">没有匹配的角色</p>
               </div>
-            </aside>
+            </template>
 
             <section v-if="character" class="bd2-viewer" :aria-label="character.name + '的动画'">
               <header class="bd2-viewer-head">
@@ -323,7 +316,7 @@ onBeforeUnmount(() => {
               <Bd2ViewerStage v-if="model || guest && mode === 'guest'" :mode="mode" :model="model" :guest="mode === 'guest' ? guest : null" :title="character.name" />
               <EmptyState v-else :icon="Film" title="这套服装还没有可播放素材" />
             </section>
-          </div>
+          </CharacterLayout>
         </template>
       </div>
     </div>
@@ -331,10 +324,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.bd2-layout { display: grid; grid-template-columns: minmax(195px, 258px) minmax(0, 1fr); gap: 14px; align-items: start; }
-.bd2-library, .bd2-viewer { min-width: 0; border: 1px solid rgb(var(--color-line)); border-radius: 13px; }
-.bd2-library { background: rgb(var(--color-surface-2)); }
-.bd2-viewer { overflow: clip; background: rgb(var(--color-surface)); }
+.bd2-viewer { min-width: 0; border: 1px solid rgb(var(--color-line)); border-radius: 13px; overflow: clip; background: rgb(var(--color-surface)); }
 .bd2-library-header { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 9px; padding: 12px 12px 10px; border-bottom: 1px solid rgb(var(--color-line)); }
 .bd2-character-items { max-height: min(70vh, 890px); overflow: auto; padding: 5px 6px; scrollbar-width: thin; }
 .bd2-character {
@@ -372,25 +362,7 @@ onBeforeUnmount(() => {
 .bd2-costume { flex: none; min-height: 32px; padding: 3px 10px; border: 1px solid transparent; font-size: .8rem; }
 .bd2-costume:hover { color: rgb(var(--color-ink)); }
 .bd2-costume[aria-pressed='true'] { border-color: rgb(var(--color-line)); color: rgb(var(--color-ink)); background: rgb(var(--color-surface-2)); }
-.bd2-library-toggle { display: none; }
-@media (max-width: 820px) {
-  .bd2-layout { grid-template-columns: minmax(0, 1fr); }
-  .bd2-library-toggle {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    min-height: 42px;
-    padding: 4px 12px;
-    border: 1px solid rgb(var(--color-line));
-    border-radius: 9px;
-    color: rgb(var(--color-muted));
-    background: rgb(var(--color-surface-2));
-    font-size: .84rem;
-  }
-  .bd2-library-toggle strong { margin-left: auto; color: rgb(var(--color-ink)); }
-  .bd2-library { display: none; }
-  .bd2-library-open { display: block; }
+@media (max-width: 899px) {
   .bd2-character-items { max-height: min(42svh, 330px); }
 }
 @media (max-width: 410px) {

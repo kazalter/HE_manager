@@ -245,6 +245,7 @@ describe('SettingsView visual density choice cards', () => {
     vi.spyOn(axios, 'get').mockResolvedValue({ data: [] })
     const wrapper = mount(SettingsView, {
       global: {
+        plugins: [router],
         stubs: {
           AssistantModelSettings: true,
           MetadataEnrichmentSettings: true,
