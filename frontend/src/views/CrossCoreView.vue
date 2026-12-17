@@ -12,7 +12,7 @@ import CrossCoreStage from '../crosscore/CrossCoreStage.vue'
 import { library } from '../crosscore/interaction'
 
 defineProps<{ embedded: boolean }>()
-interface Skin { id: string; character: string; name: string; actions: number; drags?: number; sequences?: number; installed?: boolean }
+interface Skin { id: string; character: string; name: string; actions: number; drags?: number; sequences?: number; installed?: boolean; canImportVoice?: boolean; voiceReady?: boolean }
 interface Status { online: boolean; pending: string | null; job: { id?: string; state?: string } }
 const admin = computed(() => Boolean(authState.user?.is_admin))
 const skins = ref<Skin[]>([])
@@ -88,12 +88,12 @@ async function refresh(poll = false) {
     if (attempt === revision && !controller.signal.aborted) error.value = message(reason)
   } finally { if (attempt === revision) loading.value = false }
 }
-async function install(item: Skin) {
+async function install(item: Skin, voice = false) {
   if (starting.value || status.value.pending || !admin.value) return
   starting.value = true
   try {
     select(item)
-    await axios.post(library + '/' + item.id + '/import', null, options)
+    await axios.post(library + '/' + item.id + '/import' + (voice ? '?voice=true' : ''), null, options)
     if (!controller.signal.aborted) await refresh()
   } catch (reason) {
     if (!controller.signal.aborted) error.value = message(reason)
@@ -151,6 +151,12 @@ onBeforeUnmount(() => { clearTimeout(timer); controller.abort() })
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h2 class="text-heading font-semibold">{{ current.character }}</h2>
               <span v-if="costumes.length === 1" class="text-meta text-muted">{{ current.name }}</span>
+              <template v-if="current.canImportVoice && admin">
+                <span v-if="status.job.id === current.id && status.job.state === 'error' && !status.pending" role="alert" class="text-caption text-danger">语音导入失败，可以重试</span>
+                <UiButton class="ml-auto" size="sm" variant="secondary" :disabled="!status.online || !!status.pending || starting" @click="install(current, true)">
+                  <template #icon><Download :size="15" /></template>{{ status.online ? '导入语音' : '语音导入服务离线' }}
+                </UiButton>
+              </template>
             </div>
             <div v-if="costumes.length > 1" class="costumes" role="group" aria-label="切换装束">
               <button v-for="item in costumes" :key="item.id" type="button" class="filter focus-ring"
@@ -159,11 +165,11 @@ onBeforeUnmount(() => { clearTimeout(timer); controller.abort() })
               </button>
             </div>
           </div>
-          <CrossCoreStage v-if="current.installed" :key="current.id" :skin="current.id" />
+          <CrossCoreStage v-if="current.installed" :key="current.id" :skin="current.id" :voice-ready="current.voiceReady" />
           <div v-else class="preview">
             <Focus :size="42" :stroke-width="1.3" class="text-accent" aria-hidden="true" />
             <h3 class="text-heading font-semibold">{{ current.character }} · {{ current.name }}</h3>
-            <p class="text-meta text-muted">{{ interactionSummary || '可播放立绘动作，未提供部位热区' }}</p>
+            <p class="text-meta text-muted">{{ interactionSummary || '未提供热区配置，导入后可尝试点击画面' }}</p>
             <p v-if="!admin" class="text-meta text-muted">请联系管理员导入这套装束</p>
             <p v-else-if="!status.online" class="text-meta text-muted">导入服务未连接，启动后请刷新</p>
             <template v-else>

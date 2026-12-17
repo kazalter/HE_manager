@@ -48,6 +48,7 @@ export interface Stage {
 interface Hooks {
   // Same-origin model sessions also work through the Vite /l2d/models proxy.
   assetBase?: string
+  initialViewport?(skeleton: InstanceType<Runtime42['Skeleton']>, runtime: Runtime42): Partial<SpinePlayerConfig['viewport']>
   frame?(stage: Stage, delta: number): void
   posed?(stage: Stage, delta: number): void
   draw?(stage: Stage, delta: number): void
@@ -158,6 +159,13 @@ export async function mountSpine(
             if (guestFrame && view) return guestFillCamera(guestFrame, width, height, view)
           },
         })
+        if (hooks.initialViewport && 'Physics' in runtime) {
+          // Set before the player's first viewport calculation, while the layer is hidden.
+          stage.updateWorld()
+          Object.assign(config.viewport, hooks.initialViewport(
+            ready.skeleton as unknown as InstanceType<Runtime42['Skeleton']>, runtime,
+          ))
+        }
         resolve(stage)
       },
       error: (_player: Player, message: string) => {

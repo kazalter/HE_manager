@@ -26,14 +26,31 @@ def publish(path, value):
     temp.replace(path)
 
 
+def has_voice(skin):
+    return bool((skin.get("actions") or {}).get("audio") or skin.get("voice_sheet"))
+
+
 def extract_voice(key, temp):
-    # Limit decoding to the cues referenced by this skin's actions.
     from core import voice
 
     voice.VGMSTREAM_CLI = Path("/worker/vgmstream-cli")
     voice.BUNDLE_ROOT = temp / "audio"
     voice.VOICE_ROOT = temp / "decoded"
-    voice.export_voice(catalog()[key], temp / "output")
+    if not voice.export_voice(catalog()[key], temp / "output"):
+        raise ValueError("No voice clips exported")
+
+
+def decode_voice(key, temp):
+    publish(STATUS, {"id": key, "state": "voice"})
+    subprocess.run([sys.executable, __file__, key, str(temp), "voice"], timeout=100, check=True)
+
+
+def add_voice(key, temp):
+    folder = ROOT / "skins" / key
+    if folder.is_symlink() or not (folder / "character.json").is_file() or (folder / "voice").exists():
+        raise ValueError("Expected installed skin without voice")
+    decode_voice(key, temp)
+    (temp / "output" / "voice").rename(folder / "voice")
 
 
 def import_one(key, temp):
@@ -56,11 +73,13 @@ def import_one(key, temp):
             raise ValueError("Missing atlas texture")
     (output / "asset.bin").unlink(missing_ok=True)
     publish(output / "actions.json", skin.get("actions") or {})
-    if (skin.get("actions") or {}).get("audio"):
-        publish(STATUS, {"id": key, "state": "voice"})
+    if has_voice(skin):
         try:
-            subprocess.run([sys.executable, __file__, key, str(temp), "voice"], timeout=100, check=True)
+            decode_voice(key, temp)
         except (subprocess.SubprocessError, OSError):
+            partial = output / "voice"
+            if partial.exists():
+                partial.rename(temp / "partial-voice")
             print("Voice unavailable. Keeping animation and subtitles.")
     output.rename(dest)
 
@@ -73,7 +92,7 @@ def summary(key, skin):
     ]
     return {
         "id": key, "character": skin["character"], "name": skin["name"],
-        "actions": len(actions),
+        "actions": len(actions), "voice": has_voice(skin),
         "drags": sum(bool((a.get("content") or {}).get("gestureDatas")) for a in actions),
         "sequences": sum(bool((a.get("content") or {}).get("clicks")) for a in actions),
     }
@@ -86,11 +105,17 @@ def serve():
     while True:
         (ROOT / "heartbeat").touch()
         if REQUEST.is_file():
-            key = REQUEST.read_text(encoding="utf8")
+            request = REQUEST.read_text(encoding="utf8")
+            key = request.removeprefix("voice:")
             try:
                 if key not in skins:
                     raise ValueError("Unknown skin")
-                if not (ROOT / "skins" / key / "character.json").exists():
+                if request.startswith("voice:"):
+                    if not has_voice(skins[key]):
+                        raise ValueError("No voice metadata")
+                    with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+                        add_voice(key, Path(temp))
+                elif not (ROOT / "skins" / key / "character.json").exists():
                     publish(STATUS, {"id": key, "state": "downloading"})
                     # Bound network retries and native decoders, and clean staging on timeout.
                     with tempfile.TemporaryDirectory(dir=ROOT) as temp:

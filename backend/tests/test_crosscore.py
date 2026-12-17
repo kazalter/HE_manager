@@ -81,3 +81,43 @@ def test_wallpaper_assets_keep_skeleton_coordinates_and_audio(client, tmp_path):
     assert action["timeout"] == 2000
     assert action["hidden"] and action["clicks"] == [0.5, 1]
     assert client.get("demo/files/voice/test.wav").content == b"audio"
+
+
+def test_voice_only_request_uses_same_queue_and_preserves_installed_files(client, tmp_path):
+    (tmp_path / "catalog.json").write_text('[{"id":"sample","voice":true},{"id":"second"}]')
+    (tmp_path / "heartbeat").touch()
+    url = "sample/import?voice=true"
+    assert client.post(url).status_code in (401, 403)
+    client.app.dependency_overrides[auth.require_admin] = lambda: object()
+    assert client.post(url).status_code == 409
+    folder = tmp_path / "skins/sample"
+    fixture_files(folder)
+    assert client.get("catalog").json()["skins"][0]["canImportVoice"]
+    assert client.post(url).status_code == 202
+    assert (tmp_path / "request").read_text() == "voice:sample"
+    assert client.get("status").json()["pending"] == "sample"
+    assert client.post("second/import").status_code == 409
+    (tmp_path / "request").unlink()
+    (folder / "voice").mkdir()
+    assert client.post(url).status_code == 409
+    assert not client.get("catalog").json()["skins"][0]["canImportVoice"]
+    assert (folder / "character.json").read_text() == "{}"
+
+
+def test_touch_voices_without_action_metadata(client, tmp_path):
+    folder = tmp_path / "skins/sample"
+    fixture_files(folder)
+    voice = folder / "voice"
+    voice.mkdir()
+    (voice / "speech.wav").write_bytes(b"data")
+    manifest = voice / "voice.json"
+    manifest.write_text(json.dumps({"lines": [
+        {"file": "speech.wav", "category": "看板"},
+        {"file": "../speech.wav", "category": "接触1"},
+        {"file": "missing.wav", "category": "接触2"},
+        {"file": "speech.wav", "category": "接触3", "text": "Hello"},
+    ]}))
+    assert client.get("catalog").json()["skins"][0]["voiceReady"]
+    assert client.get("sample/scene").json() == {"actions": [], "voices": [{"file": "speech.wav", "text": "Hello"}]}
+    manifest.write_text("invalid")
+    assert client.get("sample/scene").json() == {"actions": [], "voices": []}

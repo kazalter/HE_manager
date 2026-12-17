@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { dragFraction, hitTest, nextStep, type Action } from '../crosscore/interaction'
+import { dragFraction, hitTest, nextStep, tapClips, type Action } from '../crosscore/interaction'
+import { maskWindow, tipActions } from '../crosscore/framing'
 
 const action: Action = {
   id: '3', name: 'motion', rects: [[20, 50, 40, 10, 90]], hidden: false,
@@ -25,5 +26,30 @@ describe('CrossCore', () => {
     expect(dragFraction(action, 900, 0).progress).toBe(.8)
     expect(dragFraction({ ...action, gesture: 4 }, 0, -200).progress).toBe(.4)
     expect(dragFraction(action, -200, 0).progress).toBe(0)
+  })
+})
+
+describe('CrossCore masked scenes', () => {
+  const masks = [
+    { left: -6900, right: 6500, bottom: -3800, top: -500 },
+    { left: -6600, right: -980, bottom: -4500, top: 5800 },
+    { left: 1210, right: 6100, bottom: -4100, top: 5400 },
+    { left: -7000, right: 6800, bottom: 1130, top: 5500 },
+  ]
+  const names = ['click9', 'click10', 'click11', 'click12', 'guochang', 'idle3']
+  it('frames the opening only when all four mattes surround the artwork', () => {
+    expect(maskWindow(masks)).toEqual({ left: -980, right: 1210, bottom: -500, top: 1130 })
+    expect(maskWindow(masks.slice(1))).toBeUndefined()
+    expect(maskWindow([...masks.slice(0, 3), { ...masks[3]!, left: 1 }])).toBeUndefined()
+  })
+  it('maps numbered tips and excludes offscreen helpers from rotation', () => {
+    const bones = [[9, 159, 202], [10, -890, 763], [11, 848, -304], [12, -1363, 635]].map(
+      ([id, x, y]) => ({ data: { name: 'tip_' + id }, worldX: x!, worldY: y! }))
+    const tips = tipActions(names, bones, maskWindow(masks)!)
+    expect(tapClips(names, tips)).toEqual(['click9', 'click10', 'click11'])
+    expect(hitTest(tips, { x: -890, y: 763 })?.name).toBe('click10')
+    expect(hitTest(tips, { x: 848, y: -304 })?.name).toBe('click11')
+    expect(tapClips(['click10', 'idle2', 'click2', 'in'], [])).toEqual(['click2', 'click10'])
+    expect(tapClips(['idle', 'transition'], [])).toEqual([])
   })
 })

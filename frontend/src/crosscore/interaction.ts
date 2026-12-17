@@ -41,3 +41,9 @@ export function nextStep(action: Action, previous: Sequence | undefined, now: nu
   const final = index + 1 >= action.clicks.length
   return { index, start, end, final, next: final ? undefined : { id: action.id, index, at: now } }
 }
+
+// Only cycle tap clips. A transition or an alternate idle is not a tap.
+export function tapClips(names: string[], inferred: Action[]) {
+  return inferred.length ? [...new Set(inferred.map(a => a.name))]
+    : names.filter(n => /^(click|touch|tap)/i.test(n)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+}

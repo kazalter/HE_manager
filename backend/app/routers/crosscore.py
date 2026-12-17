@@ -65,6 +65,8 @@ def import_status():
     except FileNotFoundError:
         online = False
     job = _read(root / "status.json", {})
+    if pending:
+        pending = pending.removeprefix("voice:")
     if pending and job.get("id") != pending:
         job = {"id": pending, "state": "queued"}
     return {"online": online, "pending": pending, "job": job}
@@ -85,20 +87,31 @@ def list_skins():
                 rows[folder.name] = {"id": folder.name, "character": folder.name, "name": "本地装束",
                                      "actions": int((path / "actions.json").is_file())}
             rows[folder.name]["installed"] = True
+            rows[folder.name]["voiceReady"] = (path / "voice" / "voice.json").is_file()
+            rows[folder.name]["canImportVoice"] = bool(
+                rows[folder.name].get("voice") and path == folder and not (path / "voice").exists()
+            )
     return {"skins": list(rows.values()), **import_status()}
 
 
 @router.post("/{key}/import", status_code=202)
-def enqueue(key: str, _admin=Depends(auth.require_admin)):
-    if key not in _index():
+def enqueue(key: str, voice: bool = False, _admin=Depends(auth.require_admin)):
+    row = _index().get(key)
+    if not row:
         raise HTTPException(404, "装束不在导入清单中")
-    if _assets(key).exists():
+    folder = _assets(key)
+    if voice:
+        if not row.get("voice") or folder != _root() / "skins" / key or not (folder / "character.json").is_file():
+            raise HTTPException(409, "当前装束不支持补充语音")
+        if (folder / "voice").exists() or (folder / "voice").is_symlink():
+            raise HTTPException(409, "已有语音目录，请刷新图鉴")
+    elif folder.exists():
         raise HTTPException(409, "装束目录已存在，请刷新图鉴或检查目录")
     if not import_status()["online"]:
         raise HTTPException(503, "导入服务未运行，已导入的装束仍可播放")
     # Publish the complete key atomically, with a single slot shared by all admins.
     with tempfile.NamedTemporaryFile(dir=_root(), delete=False) as temp:
-        temp.write(key.encode("ascii"))
+        temp.write((("voice:" if voice else "") + key).encode("ascii"))
     try:
         os.link(temp.name, _root() / "request")
     except FileExistsError:
@@ -106,6 +119,28 @@ def enqueue(key: str, _admin=Depends(auth.require_admin)):
     finally:
         Path(temp.name).unlink(missing_ok=True)
     return {"id": key}
+
+
+def _voices(folder):
+    # Keep action-specific dialogue on its original trigger. When no mapping
+    # exists, rotate touch lines first and only use lobby lines as a fallback.
+    voice = folder / "voice"
+    if voice.is_symlink():
+        return []
+    touches, lobby = [], []
+    for line in _read(voice / "voice.json", {}).get("lines", []):
+        name = line.get("file") or ""
+        if not _SOUND.fullmatch(name) or not (voice / name).is_file() or (voice / name).is_symlink():
+            continue
+        category = line.get("category") or ""
+        if "接触" in category:
+            target = touches
+        elif category in ("看板", ""):
+            target = lobby
+        else:
+            continue
+        target.append({"file": name, "text": line.get("text") or ""})
+    return touches or lobby
 
 
 def _actions(folder):
@@ -181,7 +216,13 @@ def scene(key: str):
     _local_path(folder, "character.json")
     try:
         _atlas(folder)
-        return {"actions": _actions(folder)}
+        actions = _actions(folder)
+        try:
+            voices = _voices(folder)
+        except (HTTPException, TypeError, AttributeError, OSError):
+            # An optional voice manifest must not prevent animation playback.
+            voices = []
+        return {"actions": actions, "voices": voices}
     except (TypeError, KeyError, IndexError, ValueError, AttributeError, OSError):
         raise HTTPException(422, "无法读取装束的图集或互动配置") from None
 
