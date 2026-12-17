@@ -446,3 +446,77 @@ test('relation 104 (idle+time), type 5 remove_com_list, type 10 parameter_range,
     clock.restore()
   }
 })
+
+test('reset on a real idle change clears string-flagged offsets and listener counters only', async () => {
+  const { model } = makeParamModel()
+  const config = { entries: [
+    ...[6, 7, 8].map(id => ({ id, draw_able_name: 'TouchDrag' + id, parameter: 'p'+id,
+      action_trigger: { type: 2, target: 1, action: 'touch_drag'+id }, revert_idle_index: '1', range: [0,1] })),
+    { id: 69, parameter: 'touch_drag14', action_trigger: { type: 7 }, range: [0, 3], revert_idle_index: '1',
+      listener_data: { type: 2, change: [[1, ['TouchDrag6', 'TouchDrag7', 'TouchDrag8'], 1]] } },
+    ...['', '0', [0], true, '1', 1].map((flag, i) => ({ id: 80+i, revert_idle_index: flag, start_value: 2 })),
+  ] }
+  const orch = new DragOrchestrator(model, config, () => true)
+  for (const m of orch.machines.slice(0, 3)) await m.applyClickTrigger()
+  const counter = orch.machines[3]
+  assert.equal(counter.parameterTargetValue, 3)
+  for (const m of orch.machines.slice(4)) {
+    m.setTargetValue(9)
+    m.offsetDragX = m.offsetDragY = m.offsetDragTargetX = m.offsetDragTargetY = 9
+  }
+  orch.changeIdleIndex(0)
+  assert.equal(counter.parameterTargetValue, 3)
+  orch.changeIdleIndex(1)
+  assert.deepEqual(orch.machines.map(m => m.parameterTargetValue), [0,0,0,0,9,9,9,2,2,2])
+  for (const m of orch.machines.slice(-3)) {
+    assert.deepEqual([m.offsetDragX,m.offsetDragY,m.offsetDragTargetX,m.offsetDragTargetY], [2,2,2,2])
+  }
+  orch.changeIdleIndex(0)
+  assert.equal(orch.machines[6].parameterTargetValue, 2)
+})
+
+test('an empty Animator exit can return to base idle without playing a sibling', async () => {
+  const { model } = makeParamModel()
+  model.internalModel.settings.motions.idle.push({ File: 'idle19.motion3.json' })
+  const calls = []
+  const meta = { states: [{ name: 'touch_idle21', actionId: 222, clip: null }] }
+  const orch = new DragOrchestrator(model, { entries: [{ id: 1 }], idle_index: {0:'idle', 19:'idle19'} },
+    name => { calls.push([name, orch.idleIndex]); return name === 'idle' }, meta)
+  const exit = () => orch.onActionApply(orch.machines[0], 'touch_idle21', { idle: 0, enable: {}, ignore: {} })
+  orch.changeIdleIndex(19)
+  orch.ignorePlayActions = ['touch_idle21', 'touch_head']
+  await exit()
+  assert.equal(orch.idleIndex, 19)
+  assert.deepEqual(calls, [])
+  orch.ignorePlayActions = ['touch_head']
+  orch.isPlaying = true
+  await exit()
+  assert.equal(orch.idleIndex, 19)
+  orch.isPlaying = false
+  await exit()
+  assert.deepEqual(calls, [['idle',0]])
+  assert.equal(orch.idleIndex, 0)
+  assert.ok(orch.checkEnablePlay('touch_head'))
+  orch.changeIdleIndex(19)
+  orch.ignorePlayActions = ['touch_head']
+  orch.playAction = () => false
+  await exit()
+  assert.equal(orch.idleIndex, 19)
+  assert.equal(orch.checkEnablePlay('touch_head'), false)
+})
+
+test('ignore empty clip-only hints but retain parameter drags and available clips', async () => {
+  const { model } = makeParamModel()
+  model.internalModel.settings.motions.touch_drag = [{ File: 'motions/touch_drag3.motion3.json' }]
+  const calls = []
+  const states = [1,2,3].map(i => ({ name:'touch_drag'+i, actionId:101+i, clip:null }))
+  const orch = new DragOrchestrator(model, { entries: states.map(({name},i) => ({
+    id: i+1, draw_able_name: name, offset_x: i === 1 ? 5 : 0,
+    action_trigger: { type: 2, action: name },
+  })) }, name => { calls.push(name); return true }, { states })
+  assert.equal(orch.zoneInteractable('touch_drag1'), false)
+  assert.equal(orch.zoneInteractable('touch_drag2'), true)
+  assert.equal(orch.zoneInteractable('touch_drag3'), true)
+  for (const m of orch.machines) await m.applyClickTrigger()
+  assert.deepEqual(calls,['touch_drag3'])
+})

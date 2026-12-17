@@ -277,7 +277,7 @@ async function auditLayer2(item, { m3, l2d, interaction, fades }) {
 
     let orch = null
     if (l2d) {
-      orch = new DragOrchestrator(model, l2d, actions.playLuaAction)
+      orch = new DragOrchestrator(model, l2d, actions.playLuaAction, interaction?.animator)
       ctx.orch = orch
       orch.clipDurationOf = (clip) => interaction?.clips?.[clip]?.duration ?? clipMeta.get(clip)?.duration ?? 2
       orch.resetAll()

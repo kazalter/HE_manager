@@ -24,9 +24,10 @@ export async function loadL2dConfig(modelUrl) {
  * @param model pixi Live2DModel
  * @param config loadL2dConfig 的结果
  * @param playAction (clipName) => boolean 播放回调，L2dStage 提供：解析 clip 名 -> 动作组并播放（FORCE），返回是否真的播了
+ * @param animator Optional Animator state metadata from interaction.json.
  */
 export class DragOrchestrator {
-  constructor(model, config, playAction) {
+  constructor(model, config, playAction, animator = null) {
     this.model = model
     this.skinId = config.skin_id
     this.idleIndexMap = config.idle_index ?? {}
@@ -34,6 +35,15 @@ export class DragOrchestrator {
     this.dragRate = Array.isArray(config.l2d_drag_rate) && config.l2d_drag_rate.length ? config.l2d_drag_rate : null
     this.ignoreDrag = Boolean(config.l2d_ignore_drag)
     this.playAction = playAction
+    // Only explicitly empty Animator states are eligible. A missing file, an
+    // unknown name or a rejected motion must never authorize a state change.
+    const states = Array.isArray(animator?.states) ? animator.states : []
+    this._emptyActions = new Set(states.filter(s => s.name && s.actionId > 0 && s.clip === null).map(s => s.name))
+    const motions = model.internalModel?.settings?.motions ?? {}
+    for (const s of states) if (s.clip) this._emptyActions.delete(s.name)
+    for (const defs of Object.values(motions)) {
+      for (const def of defs) this._emptyActions.delete(def.File?.split('/').pop().replace(/\.motion3\.json$/, ''))
+    }
     this.idleIndex = 0 // 变体号不跨会话恢复，见 machines 读档处的注释
     this.enablePlayActions = []
     this.ignorePlayActions = []
@@ -117,6 +127,17 @@ export class DragOrchestrator {
       ? at.action_list[Math.min(Math.max(m.actionListIndex, 1), at.action_list.length) - 1]?.action
       : at.action
     if (Array.isArray(action)) return action.some((a) => a && this.checkEnablePlay(a))
+    // An empty button has no effect unless it changes parameters, exits a pose
+    // or another machine listens to its click. Drags keep their own handles.
+    if (
+      at.type === 2 && this._emptyActions.has(action) && at.target == null &&
+      !m.actionTriggerActive && !m.offsetX && !m.offsetY && !m.offsetCirclePos && !m.relations.length
+    ) {
+      return this.checkEnablePlay(action) && this.machines.some(({ listenerData }) =>
+        listenerData?.type === 2 && Array.isArray(listenerData.change) &&
+        listenerData.change.some(row => row[1]?.includes(m.drawAbleName)),
+      )
+    }
     return !action || this.checkEnablePlay(action)
   }
 
@@ -230,8 +251,19 @@ export class DragOrchestrator {
 
   /** 机器触发 -> 播放动作。action 非空且真的播出去（存在 + 白名单放行 + 引擎接受）才应用 activeData；action 为空则直接应用（游戏"空触发"分支）。 */
   async onActionApply(machine, action, activeData) {
-    const seq = (this._actionApplySeq = (this._actionApplySeq ?? 0) + 1)
     if (action) {
+      const requestedAction = action
+      if (this._emptyActions.has(action)) {
+        // The game dispatches the Animator ID even for an empty state. Only
+        // honor an explicit exit to idle 0. Parameter-only drags already ran.
+        if (this.isPlaying || !this.checkEnablePlay(action) || activeData?.idle !== 0 || !this.idleIndex) return
+        const base = this.idleClipFor(0)
+        const defs = this.model.internalModel.settings?.motions?.idle
+        if (!defs?.some(d => d.File?.split('/').pop() === `${base}.motion3.json`) ||
+            base === this.idleClipFor(this.idleIndex)) return
+        action = 'idle'
+      }
+      const seq = (this._actionApplySeq = (this._actionApplySeq ?? 0) + 1)
       // action='idle' 先切变体后播：游戏里 play("idle") 的 SetAction 与 applyActiveData 的 SetInteger("idle",n) 同帧落账（live2d.lua CT:286-291），Animator 下一帧才评估迁移——实际播出的就是 activeData 指向的新变体子状态，且游戏播放器（整数迁移）不存在"重播正在循环的同支 idle"这回事，恒成功
       // 移植端 playLuaAction 重播在循环的同支会被引擎 MotionState.reserve 以 "Motion is already playing" 拒绝（播放失败 → activeData 不入账）
       // 先落账变体再播，playLuaAction 按 idleClipFor(新变体) 解析出新 clip；游戏对 idle_focus=1 的空动作机同款先切后播先例（CT:280-284）
@@ -270,13 +302,14 @@ export class DragOrchestrator {
       )
       if (played) {
         // 游戏在 checkEnablePlay 通过后、applyActiveData 之前发 PLAY 通知（live2d.lua:288）：type 1 监听机在此改 target/换挡
-        this.notice(1, { action })
+        this.notice(1, { action: requestedAction })
         if (picked != null) this.applyActiveData(machine.id, activeData, true, null, picked)
         else this.applyActiveData(machine.id, activeData, true)
       } else if (picked != null) {
         this.changeIdleIndex(prevIdleIndex, false)
       }
     } else {
+      this._actionApplySeq = (this._actionApplySeq ?? 0) + 1
       this.applyActiveData(machine.id, activeData, true)
     }
   }

@@ -96,12 +96,11 @@ export class DragMachine {
     this.partsData = Array.isArray(entry.parts_data?.parts) ? entry.parts_data.parts : null
     // parts_data.type：吸附方向（1/缺省=最近档位、2=只吸附 ≤ 当前值的档位、3=只吸附 ≥ 当前值的档位；充能机 type 2 配升序档位，松手落在已达档位）
     this.partsDataType = entry.parts_data?.type ?? null
-    // revert_idle_index：idle 变体切到名单内时参数整体复位（true = 任意变体都复位）。bake 产物里的字符串形态（如 "1"）在游戏里同样不匹配任何分支，视为未配置
-    this.revertIdleIndex = Array.isArray(entry.revert_idle_index)
-      ? entry.revert_idle_index
-      : entry.revert_idle_index === true
-        ? true
-        : null
+    // live2ddrag.lua converts scalar "1" with tonumber. A list resets only on those idle indices.
+    const revertIdle = entry.revert_idle_index
+    this.revertIdleIndex = Array.isArray(revertIdle)
+      ? revertIdle
+      : revertIdle === true || revertIdle === 1 || revertIdle === '1'
     // relation_parameter 联动参数（游戏 _relationParameterList）：type 101/102 跟随拖动量、103 跟随连点下标查 relation_value、104 idle+计时，其余跟随机器参数目标值但 enable=false 恒不写。target 有值时直写不平滑；smooth/range/range_abs/drag_direct/mode 缺省回落机器自身配置
     this.relations = Array.isArray(entry.relation_parameter?.list)
       ? entry.relation_parameter.list.map((r) => ({
