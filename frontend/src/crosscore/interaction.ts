@@ -14,16 +14,30 @@ export interface Action {
   order?: string[]
   random?: [string, number][]
   subAction?: boolean
+  type?: number
+  trackIndex?: number
+  conditions?: [number, number, number?]
+  needIdle?: number
+  noClick?: number[]
+  needClicks?: number[]
+  reset7?: number[]
+  guochange?: number
+  nextClick?: number
+  noFade?: number
+  inIgnore?: number
+  inherit?: Record<string, string>
+  actions?: { stopTime: number; stopPerc: number; stopLimit: number; stopCount?: number }
+  object?: { rect: Rect; slots: string[]; targets: [number, number, string][]; radius: number; layer?: string }
   id: string
   name: string
   rects: Rect[]
   hidden: boolean
   activation: Record<string, number>
-  idle?: { anim: string; delay: number }
+  idle?: { anim: string; delay: number; keep?: number[] }
   clicks: number[]
   timeout: number
   gesture: number
-  drag?: { speed: number; limitPerc: number }
+  drag?: { speed: number; limitPerc: number; splitPerc?: number; stopTime?: number }
   audio: { file: string; text: string }[]
 }
 
@@ -56,20 +70,10 @@ export function hitTest(actions: Action[], point: Point) {
   }))
 }
 
-export function dragFraction(action: Action, dx: number, dy: number) {
-  const distance = action.gesture === 3 ? dx : -dy
+export function dragFraction(action: Action, dx: number, dy: number, current = 0) {
+  const distance = [0, -dx, dx, -dy, dy][action.gesture] ?? 0
   const limit = Math.min(1, Math.max(0.05, action.drag?.limitPerc || 1))
-  return { limit, progress: Math.min(limit, Math.max(0, distance * (action.drag?.speed || 2) / 1000)) }
-}
-
-export interface Sequence { id: string; at: number; index: number }
-export function nextStep(action: Action, previous: Sequence | undefined, now: number) {
-  const index = previous && previous.id === action.id && now - previous.at <= action.timeout
-    ? previous.index + 1 : 0
-  const end = action.clicks[index] ?? 1
-  const start = end === 0 ? 1 : action.clicks[index - 1] ?? 0
-  const final = index + 1 >= action.clicks.length
-  return { index, start, end, final, next: final ? undefined : { id: action.id, index, at: now } }
+  return { limit, progress: Math.min(limit, Math.max(0, current + distance * (action.drag?.speed || 2) / 1000)) }
 }
 
 // Only cycle tap clips. A transition or an alternate idle is not a tap.
@@ -87,12 +91,4 @@ export function entryIdle(names: string[]) {
 export function transitionClip(names: string[], returning: boolean) {
   const transitions = names.filter(n => /^guochang|^transition/i.test(n))
   return transitions[returning ? 1 : 0] ?? transitions[0] ?? names[0]
-}
-
-export function mapActivation(enabled: Record<string, number>, change?: SceneSwitch) {
-  const result: Record<string, number> = {}
-  for (const [from, to] of Object.entries(change?.map ?? {})) {
-    if (enabled[from] !== undefined) result[to] = enabled[from]
-  }
-  return result
 }

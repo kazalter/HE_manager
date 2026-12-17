@@ -243,3 +243,30 @@ def test_local_illustration_and_manual_voice(client, tmp_path):
     assert client.get("illustration/files/character.png").content == b"png"
     (folder / "character.png").unlink()
     assert client.get("illustration/scene").status_code == 404
+
+
+
+def test_native_programmatic_actions_and_object_targets(client, tmp_path):
+    folder = tmp_path / "skins/sample"
+    fixture_files(folder)
+    (folder / "spine.json").write_text('{"ui":{"pos":[2,6],"scale":0.5}}')
+    (folder / "interaction.json").write_text(json.dumps({
+        "prop": [2, 3, 4, 5, 0, 1], "target": [88, -45, 100, 100, 0, 1],
+    }))
+    (folder / "actions.json").write_text(json.dumps({"items": [
+        {"sName": "in", "sType": 1, "index": 1},
+        {"sName": "ring", "sType": 7, "index": 2, "content": {"clicks": [.4, 1], "trackIndex": 12}},
+        {"index": 3, "sType": 2, "content": {"nextClick": 4, "conditions": [2, .4],
+         "reset7": [5], "changeIdle": ["idle2", 300, 2], "jiCheng": "2_4"}},
+        {"index": 4, "sType": 5, "gesture": 5, "areas": [[6, 7, 10, 20]],
+         "content": {"drag": {"targetObjName": "prop", "slots": ["cap"], "targetPosObjNames": ["target_hit"]}}},
+    ]}))
+    scene = client.get("sample/scene").json()
+    assert scene["intro"]["id"] == "1"
+    ring, auto, prop = scene["actions"]
+    assert not ring["rects"] and ring["timeout"] == 0 and ring["trackIndex"] == 12
+    assert auto["nextClick"] == 4 and auto["conditions"] == [2, .4] and auto["reset7"] == [5]
+    assert auto["inherit"] == {"2": "4"} and auto["idle"]["keep"] == [2]
+    assert prop["object"] == {"rect": [2, 3, 4, 5, 0], "targets": [[88, -45, "hit"]],
+                              "slots": ["cap"], "radius": 20}
+    assert prop["rects"] == [[8, 2, 20, 40, 0]]

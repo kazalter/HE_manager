@@ -5,12 +5,14 @@ import { Check, Focus, ListVideo, Maximize, Minimize, Minus, Move, Pause, Scan, 
 import { desktopBridge } from '../desktop'
 import { UiButton, UiSpinner } from '../components/ui'
 import { mountSpine, type Stage } from '../bd2/spineStage'
-import { dragFraction, entryIdle, hitTest, library, mapActivation, nextStep, selectClip, tapClips, transitionClip, type Action, type SceneSwitch, type Sequence } from './interaction'
+import { entryIdle, hitTest, library, tapClips, transitionClip, type Action, type SceneSwitch } from './interaction'
+import { Playback } from './playback'
+import Challenge, { challengeKind } from './Challenge.vue'
 import { measureWindow, prefabWindow, tipActions } from './framing'
 
 const props = defineProps<{ skin: string; voiceReady?: boolean; still?: boolean }>()
 type Track = { file: string; category: string; text: string }
-type Scene = { tracks?: Track[]; ui?: { pos: number[]; scale: number }; actions: Action[]; voices?: Action['audio']; scenes?: string[]; asmrScene?: string; tipSwitch?: SceneSwitch & { tip: number } }
+type Scene = { model?: string; intro?: Action; tracks?: Track[]; ui?: { pos: number[]; scale: number }; actions: Action[]; voices?: Action['audio']; scenes?: string[]; asmrScene?: string; tipSwitch?: SceneSwitch & { tip: number } }
 const currentId = ref(props.skin)
 const scenes = ref<string[]>([])
 const asmrScene = ref<string>()
@@ -20,8 +22,7 @@ const host = ref<HTMLElement>()
 const panel = ref<HTMLElement>()
 const marks = ref<SVGGElement>()
 const actions = ref<Action[]>([])
-const enabled = ref<Record<string, number>>({})
-const visible = computed(() => actions.value.filter(a => a.rects.length && (enabled.value[a.id] ?? !a.hidden)))
+const visible = ref<Action[]>([])
 const names = ref<string[]>([])
 const idle = ref('')
 const animation = ref('')
@@ -53,10 +54,7 @@ let tapIndex = 0
 const cursor = new Map<string, number>()
 let controller: AbortController | undefined
 let stage: Stage | undefined
-let sequence: Sequence | undefined
-let clip: { action?: Action; end: number; direction: number; final: boolean } | undefined
 let pointer: { id: number; x: number; y: number; action?: Action; moved: boolean } | undefined
-let idleTimer: ReturnType<typeof setTimeout> | undefined
 let captionTimer: ReturnType<typeof setTimeout> | undefined
 let audio: HTMLAudioElement | undefined
 
@@ -70,13 +68,13 @@ function stopDialogue() {
   audio?.pause()
   audio = undefined
 }
-function speak(action?: Action, step = 0) {
+function speak(action?: Action, step?: number) {
   silence()
   const bound = action?.audio.length ? action : undefined
   const lines = bound?.audio ?? voices.value
   if (!lines.length) return
   const key = bound?.id ?? 'general'
-  const index = bound?.clicks.length ? step : cursor.get(key) || 0
+  const index = step !== undefined && step >= 0 ? step : cursor.get(key) || 0
   const line = lines[index % lines.length]
   if (!line) return
   cursor.set(key, index + 1)
@@ -94,123 +92,245 @@ function speak(action?: Action, step = 0) {
     })
   }
 }
-function finish(action: Action) {
-  Object.assign(enabled.value, action.activation)
-  const next = action.idle
-  if (!next || !names.value.includes(next.anim)) return
-  clearTimeout(idleTimer)
-  idleTimer = setTimeout(() => {
-    idle.value = next.anim
-    stage?.player.animationState.setAnimation(0, idle.value, true)
-  }, next.delay)
+let playbackState: ReturnType<typeof createPlayback> | undefined
+let intro: Action | undefined
+let gameKind = ''
+const game = ref('')
+const challenge = ref<InstanceType<typeof Challenge>>()
+const held = ref<{ action: Action; x: number; y: number }>()
+const removed = new Map<string, string[]>()
+let lens: Stage | undefined
+let longPress: ReturnType<typeof setTimeout> | undefined
+let switchingClipDone: (() => void) | undefined
+
+function showZones() {
+  const state = playbackState
+  if (!state) return
+  animation.value = state.current
+  const zones = actions.value.filter(a => state.visible(a))
+  if (zones.length !== visible.value.length || zones.some((a, i) => visible.value[i] !== a)) visible.value = zones
 }
-function stopClip() {
-  clip = undefined
-  animation.value = ''
-  stage?.player.animationState.setEmptyAnimation(1, .1)
+
+function createPlayback(current: Stage) {
+  const { animationState: spine, skeleton } = current.player
+  const events: string[] = []
+  type Cue = { time: number; data: { name: string } }
+  const timelines = new Map<number, { last: number; cues: Cue[] }>()
+  const state = new Playback(actions.value, names.value, {
+    start(track, name, instant) {
+      const entry = spine.setAnimation(track, name, false)
+      entry.timeScale = 0
+      entry.mixDuration = instant ? 0 : .2
+      // Some clips consist of a single frame-zero event. A callback during
+      // Spine's next apply would miss clips cleared in this same update.
+      const cues = entry.animation?.timelines.flatMap(t => (t as { events?: Cue[] }).events ?? []) ?? []
+      timelines.set(track, { last: -1, cues })
+      return entry.animationEnd
+    },
+    pose(track, time, alpha) {
+      const entry = spine.getCurrent(track)
+      if (!entry) return
+      const line = timelines.get(track)
+      if (line) {
+        for (const cue of line.cues) {
+          if (cue.time > line.last && cue.time <= time + 1e-6) events.push(cue.data.name)
+        }
+        line.last = time + 1e-6
+      }
+      entry.trackTime = time
+      entry.alpha = alpha
+    },
+    clear(track, fade) {
+      timelines.delete(track)
+      if (fade) spine.setEmptyAnimation(track, fade)
+      else {
+        spine.clearTrack(track)
+        skeleton.setToSetupPose()
+      }
+    },
+    idle(name) {
+      idle.value = name
+      spine.setAnimation(0, name, true)
+    },
+    voice(action, index) {
+      if (action.audio.length) speak(action, index)
+      else if (!action.type && fallback.value.includes(action.name)) speak()
+    },
+    scene(action) { void switchScene(action.switch!.target, action) },
+    complete(id) {
+      challenge.value?.complete(id)
+      if (switching.value && !state.busy) switchingClipDone?.()
+    },
+  })
+  return Object.assign(state, {
+    drain() {
+      for (const name of events.splice(0)) {
+        const trigger = /^Trigger[Il]ndex_(\d+)$/.exec(name)
+        if (trigger) state.trigger(trigger[1]!)
+        else if (/^SpineUI$/i.test(name) && !switching.value && gameKind) {
+          game.value = game.value ? '' : gameKind
+        }
+      }
+    },
+  })
 }
-function run(name: string, action?: Action, drag = false) {
-  if (!stage) return
-  const step = action ? nextStep(action, sequence, performance.now()) : undefined
-  sequence = step?.next
-  if (action || fallback.value.includes(name)) speak(action, step?.index)
-  else silence()
-  if (!names.value.includes(name)) {
-    if (action && step?.final) finish(action)
-    return
+
+function tick(delta: number) {
+  if (paused.value || document.hidden || !playbackState) return
+  playbackState.tick(delta)
+  playbackState.drain()
+  challenge.value?.tick(delta)
+  showZones()
+}
+
+function posed(current: Stage) {
+  for (const slots of removed.values()) {
+    for (const name of slots) {
+      const slot = current.player.skeleton.findSlot(name)
+      if (slot) slot.color.a = 0
+    }
   }
-  paused.value = false
-  stage.player.play()
-  const entry = stage.player.animationState.setAnimation(1, name, false)
-  // Drive track 1 by hand so a click sequence can pause at a fraction
-  // of the clip, reverse, or follow a drag. Track 0 continues to idle.
-  entry.timeScale = 0
-  entry.trackTime = (step?.start || 0) * entry.animationEnd
-  animation.value = name
-  const immediate = action && !action.clicks.length && !drag
-  if (immediate) finish(action)
-  clip = { action: immediate ? undefined : action, end: (step?.end ?? 1) * entry.animationEnd,
-    direction: drag ? 0 : step?.end === 0 ? -1 : 1, final: step?.final ?? true }
 }
-function tick(current: Stage, delta: number) {
-  if (!clip?.direction || !delta) return
-  const entry = current.player.animationState.getCurrent(1)
-  if (!entry) return
-  const remaining = (clip.end - entry.trackTime) * clip.direction
-  if (remaining > 0) {
-    entry.trackTime += clip.direction * Math.min(delta, remaining)
-    return
+
+function restoreProp(a: Action) {
+  for (const name of removed.get(a.id) ?? []) {
+    const slot = stage?.player.skeleton.findSlot(name)
+    if (slot) slot.color.a = 1
   }
-  if (clip.final) {
-    if (clip.action) finish(clip.action)
-    stopClip()
-  } else clip.direction = 0
+  removed.delete(a.id)
 }
+
+function beginProp(a: Action) {
+  if (!pointer || !stage || !a.object || !playbackState?.beginDrag(a)) return
+  const [x, y] = a.object.rect
+  const pos = a.object.layer ? stage.world(pointer.x, pointer.y) : { x, y }
+  held.value = { action: a, x: pos.x, y: pos.y }
+  removed.set(a.id, a.object.slots)
+  if (a.object.layer && lens) {
+    const entry = lens.player.animationState.getCurrent(0)
+    if (entry) entry.trackTime = stage.player.animationState.getCurrent(0)?.trackTime ?? 0
+    lens.player.canvas.style.visibility = ''
+    lens.player.play()
+    lens.show()
+  }
+}
+
+function drop(cancelled: boolean) {
+  if (!held.value) return
+  const { action, x, y } = held.value
+  const prop = action.object!
+  const target = prop.targets.find(([tx, ty]) => Math.hypot(tx - x, ty - y) < prop.radius)
+  if (cancelled || target || prop.layer) restoreProp(action)
+  if (!cancelled && target) playbackState?.play({ ...action, name: target[2], object: undefined }, 'force')
+  if (prop.layer && lens) {
+    lens.player.pause()
+    lens.player.canvas.style.visibility = 'hidden'
+  }
+  held.value = undefined
+}
+
 function draw(current: Stage) {
   const group = marks.value
   if (!group || !host.value) return
   const origin = host.value.getBoundingClientRect()
   const a = current.screen({ x: 0, y: 0 }, origin)
   const b = current.screen({ x: 100, y: 100 }, origin)
+  if (lens && held.value?.action.object?.layer) {
+    const { x, y, action } = held.value
+    const [, , w, h] = action.object!.rect
+    const p = current.screen({ x: x - w / 2, y: y + h / 2 }, origin)
+    const q = current.screen({ x: x + w / 2, y: y - h / 2 }, origin)
+    const style = lens.player.canvas.style
+    style.maskPosition = p.x + 'px ' + p.y + 'px'
+    style.maskSize = (q.x - p.x) + 'px ' + (q.y - p.y) + 'px'
+  }
   const transform = 'translate(' + a.x + ' ' + a.y + ') scale(' + (b.x - a.x) / 100 + ' ' + (b.y - a.y) / 100 + ')'
   if (group.getAttribute('transform') !== transform) group.setAttribute('transform', transform)
 }
 function down(event: PointerEvent) {
-  if (!stage || !ready.value || switching.value || pointer || event.button !== 0 || !event.isPrimary) return
+  if (!stage || !ready.value || switching.value || game.value || pointer || event.button !== 0 || !event.isPrimary) return
+  if (!adjusting.value && playbackState?.entering) {
+    playbackState.skipIntro()
+    stopDialogue()
+    showZones()
+    return
+  }
   const x = event.clientX, y = event.clientY
   const action = adjusting.value ? undefined : hitTest(visible.value, stage.world(x, y))
   pointer = { id: event.pointerId, x, y, action, moved: false }
   host.value?.setPointerCapture(event.pointerId)
-  if (action?.drag && action.gesture) run(action.name, action, true)
+  if (!action) return
+  if (paused.value) playback()
+  if (action.object && !removed.has(action.id)) {
+    if (action.gesture === 6) longPress = setTimeout(() => beginProp(action), 300)
+    else beginProp(action)
+  } else if (action.drag && action.gesture && !playbackState?.beginDrag(action)) pointer.action = undefined
 }
+
 function move(event: PointerEvent) {
   if (!stage || !pointer || event.pointerId !== pointer.id) return
   const dx = event.clientX - pointer.x, dy = event.clientY - pointer.y
   if (Math.hypot(dx, dy) > 5) pointer.moved = true
   const action = pointer.action
   if (action?.drag && action.gesture) {
-    const entry = stage.player.animationState.getCurrent(1)
-    if (entry && clip?.action === action) entry.trackTime = dragFraction(action, dx, dy).progress * entry.animationEnd
-  } else if (adjusting.value && pointer.moved) {
+    playbackState?.drag(action, dx, dy)
+  } else if (held.value || (adjusting.value && pointer.moved)) {
     const a = stage.world(pointer.x, pointer.y), b = stage.world(event.clientX, event.clientY)
-    camera.value.x += a.x - b.x
-    camera.value.y += a.y - b.y
-    pointer.x = event.clientX
-    pointer.y = event.clientY
-  }
+    if (held.value) {
+      held.value.x += b.x - a.x
+      held.value.y += b.y - a.y
+    } else {
+      camera.value.x += a.x - b.x
+      camera.value.y += a.y - b.y
+    }
+  } else return
+  pointer.x = event.clientX
+  pointer.y = event.clientY
 }
+
+function cancelPointer() {
+  clearTimeout(longPress)
+  if (pointer?.action?.drag) playbackState?.release(pointer.action, true)
+  drop(true)
+  pointer = undefined
+}
+
 function up(event: PointerEvent) {
   if (!stage || !pointer || event.pointerId !== pointer.id) return
-  const { action, x, y, moved } = pointer
+  if (event.type !== 'pointerup') return cancelPointer()
+  clearTimeout(longPress)
+  move(event)
+  const { action, moved } = pointer
   pointer = undefined
   if (adjusting.value) return
-  const cancelled = event.type !== 'pointerup'
-  if (action?.drag && action.gesture) {
-    const { progress, limit } = dragFraction(action, event.clientX - x, event.clientY - y)
-    if (!cancelled && progress >= limit && clip?.action === action) clip.direction = 1
-    else stopClip()
-  } else if (!cancelled && !moved && Math.hypot(event.clientX - x, event.clientY - y) < 7) {
-    tap(action)
-  }
+  if (held.value) drop(!moved && !action?.object?.layer)
+  else if (action?.object && removed.has(action.id)) {
+    restoreProp(action)
+    if (action.name) playbackState?.play(action, 'force')
+  } else if (action?.drag && action.gesture) playbackState?.release(action)
+  else if (!action?.object && !moved) tap(action)
+  showZones()
 }
+
 function tap(action?: Action) {
-  if (switching.value) return
-  if (action?.switch) {
-    void switchScene(action.switch.target, action)
-    return
-  }
-  const clips = fallback.value
-  const name = action ? selectClip(action, names.value, cursor) : clips[tapIndex]
-  if (name || action) {
-    if (clips.length) tapIndex = (clips.indexOf(name) + 1) % clips.length
-    run(name ?? '', action)
-  } else if (!actions.value.length && voices.value.length) {
-    speak()
-  }
+  if (switching.value || game.value) return
+  if (action) playbackState?.play(action)
+  else if (fallback.value.length) {
+    const name = fallback.value[tapIndex++ % fallback.value.length]!
+    previewClip(name)
+  } else if (!actions.value.length && voices.value.length) speak()
+  showZones()
 }
+
 function previewClip(name: string) {
-  run(name, actions.value.find(a => a.subAction && a.name === name))
+  if (paused.value) playback()
+  if (name === 'in') playbackState?.resetTracks(actions.value.filter(a => !a.inIgnore).map(a => Number(a.id)))
+  const item = name === 'in' ? intro : actions.value.find(a => a.subAction && a.name === name)
+  playbackState?.play(item ?? { id: 'preview', name, audio: [], activation: {}, clicks: [], gesture: 0,
+    hidden: false, timeout: 0, rects: [] }, 'force')
+  showZones()
 }
+
 function zoom(factor: number) {
   camera.value.zoom = Math.max(.4, Math.min(8, camera.value.zoom * factor))
 }
@@ -232,8 +352,7 @@ function restoreView() {
   } catch { /* Storage may be unavailable. */ }
 }
 function toggleAdjustment() {
-  if (pointer?.action?.drag) stopClip()
-  pointer = undefined
+  cancelPointer()
   preview.value = false
   adjusting.value = !adjusting.value
   if (!adjusting.value) {
@@ -242,13 +361,15 @@ function toggleAdjustment() {
 }
 function reset() {
   tapIndex = 0
-  pointer = undefined
-  clearTimeout(idleTimer)
-  enabled.value = {}
-  sequence = undefined
+  cancelPointer()
+  removed.clear()
+  game.value = ''
   cursor.clear()
   silence()
-  stopClip()
+  stage?.player.animationState.clearTracks()
+  stage?.player.skeleton.setToSetupPose()
+  playbackState = stage && createPlayback(stage)
+  showZones()
   idle.value = entryIdle(names.value)
   if (idle.value) stage?.player.setAnimation(idle.value, true)
   paused.value = false
@@ -256,7 +377,7 @@ function reset() {
 }
 function playback() {
   paused.value = !paused.value
-  if (paused.value) { stage?.player.pause(); silence() }
+  if (paused.value) { cancelPointer(); stage?.player.pause(); silence() }
   else stage?.player.play()
 }
 function toggleFullscreen() {
@@ -265,7 +386,7 @@ function toggleFullscreen() {
 }
 function fullscreenChanged() { full.value = document.fullscreenElement === panel.value }
 function visibility() {
-  if (document.hidden) { silence(); stage?.player.pause() }
+  if (document.hidden) { cancelPointer(); silence(); stage?.player.pause() }
   else if (!paused.value) stage?.player.play()
 }
 watch(() => props.voiceReady, async available => {
@@ -287,12 +408,14 @@ watch(() => props.voiceReady, async available => {
 async function prepare(id: string, signal: AbortSignal, cut = false) {
   const path = library + '/' + id
   let inferred: Action[] = []
+  let viewport: Record<string, number> = {}
   const { data } = await axios.get<Scene>(path + '/scene', { signal, timeout: 15000 })
   signal.throwIfAborted()
   const model = await mountSpine(host.value!, {
     id, skeleton_url: path + '/files/character.json', atlas_url: path + '/files/character.atlas', runtime: '4.2',
   }, signal, { assetBase: '', useAtlasPma: true, camera: camera.value,
-    frame(current, delta) { if (stage === current) tick(current, delta) },
+    frame(current, delta) { if (stage === current) tick(delta) },
+    posed(current) { if (stage === current) posed(current) },
     draw(current) { if (stage === current) draw(current) },
     initialViewport(skeleton, runtime) {
       let ui = data.ui
@@ -309,8 +432,9 @@ async function prepare(id: string, signal: AbortSignal, cut = false) {
       if (!mask && !linked && !inferred.length && !id.includes('_asmr')) {
         return { padLeft: '2%', padRight: '2%', padTop: '2%', padBottom: '2%' }
       }
-      return { x: box.left, y: box.bottom, width: box.right - box.left, height: box.top - box.bottom,
+      viewport = { x: box.left, y: box.bottom, width: box.right - box.left, height: box.top - box.bottom,
         padLeft: 0, padRight: 0, padTop: 0, padBottom: 0 }
+      return viewport
     },
     error(current) {
       if (current !== stage) return
@@ -324,13 +448,19 @@ async function prepare(id: string, signal: AbortSignal, cut = false) {
   if (!clips.length) { model.dispose(); throw new Error('empty model') }
   if (!cut) model.player.setAnimation(entryIdle(clips), true)
   model.player.pause()
-  return { id, model, clips, data, inferred }
+  const overlay = data.actions.find(a => a.object?.layer)?.object?.layer
+  return { id, model, clips, data, inferred, overlay, signal, viewport }
 }
 
 type Prepared = Awaited<ReturnType<typeof prepare>>
 function activate(next: Prepared, change?: SceneSwitch) {
   const previous = stage
-  const activation = mapActivation(enabled.value, change)
+  cancelPointer()
+  const steps = playbackState?.snapshot() ?? {}
+  lens?.dispose()
+  lens = undefined
+  intro = next.data.intro
+  gameKind = challengeKind(next.data.model ?? next.id)
   stage = next.model
   currentId.value = next.id
   scenes.value = next.data.scenes ?? []
@@ -339,33 +469,52 @@ function activate(next: Prepared, change?: SceneSwitch) {
   tracks.value = next.data.tracks ?? []
   voices.value = next.data.voices ?? []
   names.value = next.clips
-  actions.value = next.data.actions.filter(a => a.switch || names.value.includes(a.name) || a.order?.some(n => names.value.includes(n)) ||
+  actions.value = next.data.actions.filter(a => a.type || a.switch || names.value.includes(a.name) || a.order?.some(n => names.value.includes(n)) ||
     a.random?.some(([n]) => names.value.includes(n)) || a.audio.length || a.idle || Object.keys(a.activation).length)
   fallback.value = actions.value.some(a => a.rects.length) ? [] : tapClips(names.value, next.inferred)
   if (!actions.value.some(a => a.rects.length)) actions.value.push(...next.inferred)
   reset()
-  enabled.value = activation
   stage.show()
   previous?.dispose()
+  if (next.overlay) {
+    const path = library + '/' + next.overlay
+    void mountSpine(host.value!, {
+      id: next.overlay, skeleton_url: path + '/files/character.json', atlas_url: path + '/files/character.atlas', runtime: '4.2',
+    }, next.signal, {
+      assetBase: '', useAtlasPma: true, camera: camera.value,
+      initialViewport() { return next.viewport },
+    }).then(layer => {
+      if (stage !== next.model || next.signal.aborted) { layer.dispose(); return }
+      lens = layer
+      layer.player.setAnimation('idle1', true)
+      const style = layer.player.canvas.style
+      style.maskImage = 'url("' + library + '/' + next.id + '/files/interaction-phone_mask.png")'
+      style.maskRepeat = 'no-repeat'
+      if (held.value) layer.show()
+      else layer.player.pause()
+    }).catch(() => { if (!next.signal.aborted) caption.value = '无法读取放大镜图层' })
+  }
   ready.value = true
-  const follow = actions.value.find(a => a.id === change?.follow)
-  if (follow) run(follow.name, follow)
+  if (change?.follow) playbackState?.trigger(change.follow)
+  playbackState?.restore(steps, change?.map)
+  if (change && gameKind === 'rhythm') game.value = gameKind
+  showZones()
   if (document.hidden) stage.player.pause()
 }
 
 async function switchScene(target: string, action?: Action) {
   if (!stage || switching.value || !scenes.value.includes(target) || target === currentId.value) return
+  if (paused.value) playback()
   const change = action?.switch ?? actions.value.find(a => a.switch?.target === target)?.switch
   const pending = new AbortController()
   const bridge = new AbortController()
   loadingScene = pending
   switching.value = true
   preview.value = false
-  pointer = undefined
-  clearTimeout(idleTimer)
-  stopClip()
-  if (action) speak(action)
-  else silence()
+  cancelPointer()
+  if (!action) silence()
+  const body = action?.name && playbackState?.busy
+    ? new Promise<void>(resolve => { switchingClipDone = resolve }) : undefined
   const timeout = setTimeout(() => pending.abort(), 45000)
   const cutTimeout = setTimeout(() => bridge.abort(), 18000)
   const cancelBridge = () => bridge.abort()
@@ -378,22 +527,26 @@ async function switchScene(target: string, action?: Action) {
     clearTimeout(cutTimeout)
     pending.signal.throwIfAborted()
     const clipName = cut && transitionClip(cut.clips, scenes.value.indexOf(target) < scenes.value.indexOf(currentId.value))
+    let tail: Promise<void> | undefined
+    const delay = (ms: number) => new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, ms)
+      pending.signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+    })
     if (change && change.ms && cut && clipName && !bridge.signal.aborted) {
-      stage.player.pause()
       const entry = cut.model.player.animationState.setAnimation(0, clipName, false)
       entry.timeScale = entry.animationEnd * 1000 / change.ms
       cut.model.show()
       cut.model.player.play()
-      await new Promise<void>(resolve => {
-        const timer = setTimeout(resolve, change.ms)
-        pending.signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
-      })
+      tail = delay(change.ms)
+      await delay(change.ms / 2)
     }
+    if (body) await Promise.race([body, delay(12000)])
     pending.signal.throwIfAborted()
     const old = controller
     activate(next, change)
     controller = pending
     old?.abort()
+    if (tail) await tail
   } catch {
     pending.abort()
     if (loadingScene === pending) {
@@ -407,6 +560,7 @@ async function switchScene(target: string, action?: Action) {
     clearTimeout(cutTimeout)
     pending.signal.removeEventListener('abort', cancelBridge)
     bridge.abort()
+    switchingClipDone = undefined
     loadingScene = undefined
     switching.value = false
   }
@@ -448,7 +602,8 @@ onBeforeUnmount(() => {
   loadingScene?.abort()
   loadingScene = undefined
   controller?.abort()
-  clearTimeout(idleTimer)
+  cancelPointer()
+  lens?.dispose()
   silence()
   document.removeEventListener('fullscreenchange', fullscreenChanged)
   document.removeEventListener('visibilitychange', visibility)
@@ -463,14 +618,24 @@ onBeforeUnmount(() => {
       :role="canTapAnywhere ? 'button' : undefined" :tabindex="canTapAnywhere ? 0 : undefined"
       @keydown.enter.prevent="canTapAnywhere && tap()" @keydown.space.prevent="canTapAnywhere && tap()"
       :aria-label="adjusting ? '拖动调整画面位置' : '点击画面互动'" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @lostpointercapture="up" @wheel="wheel"></div>
-    <svg v-if="hints && ready && !adjusting && !switching" class="marks" aria-hidden="true">
+    <svg v-if="(hints || held) && ready && !adjusting && !switching && !game" class="marks" aria-hidden="true">
       <g ref="marks">
-        <g v-for="action in visible" :key="action.id">
+        <g v-for="action in hints ? visible : []" :key="action.id" :data-id="action.id">
           <rect v-for="([x,y,w,h,angle], i) in action.rects" :key="i" :x="-w/2" :y="-h/2" :width="w" :height="h"
-            :transform="'translate(' + x + ' ' + y + ') rotate(' + angle + ')'" :class="{ drag: action.drag, change: action.switch }" :data-target="action.switch?.target" vector-effect="non-scaling-stroke" />
+            :transform="'translate(' + x + ' ' + y + ') rotate(' + angle + ')'" :class="{ drag: action.drag || action.object, change: action.switch }" :data-target="action.switch?.target" vector-effect="non-scaling-stroke" />
+        </g>
+        <g v-if="held && held.action.object">
+          <circle v-for="[x,y,name] in held.action.object.targets" :key="name" :cx="x" :cy="y" :r="held.action.object.radius"
+            stroke="#fff" fill="#25ba9480" stroke-width="2" vector-effect="non-scaling-stroke" />
+          <image :href="library + '/' + currentId + '/files/' + (held.action.object.layer ? 'interaction-phone.png' : 'interaction-prop.png')"
+            :transform="'translate(' + held.x + ' ' + held.y + ') rotate(' + held.action.object.rect[4] + ') scale(1 -1)'"
+            :x="-held.action.object.rect[2]/2" :y="-held.action.object.rect[3]/2"
+            :width="held.action.object.rect[2]" :height="held.action.object.rect[3]" />
         </g>
       </g>
     </svg>
+    <Challenge v-if="game && !switching && playbackState" ref="challenge" :kind="game" :state="playbackState"
+      :paused="paused" @close="game = ''" />
     <div v-if="error" class="notice" role="alert">{{ error }}<UiButton size="sm" @click="load">重新加载</UiButton></div>
     <div v-else-if="!ready" class="notice" role="status"><UiSpinner :size="18" />正在读取装束</div>
     <div v-else-if="switching" class="switching" role="status"><UiSpinner :size="15" />切换场景中</div>
@@ -481,12 +646,12 @@ onBeforeUnmount(() => {
           <button v-if="hasVoice" type="button" :title="muted ? '打开语音' : '静音'" @click="muted = !muted; audio?.pause()"><component :is="muted ? VolumeX : Volume2" :size="17" /></button>
           <button type="button" title="重置互动" @click="reset"><RotateCcw :size="17" /></button>
         </template>
-        <button v-if="!still" type="button" :aria-pressed="adjusting" @click="toggleAdjustment">
+        <button v-if="!still && !game" type="button" :aria-pressed="adjusting" @click="toggleAdjustment">
           <component :is="adjusting ? Check : Move" :size="16" />{{ adjusting ? '完成' : '调整画面' }}
         </button>
         <button v-if="panel?.requestFullscreen" type="button" :title="full ? '退出全屏' : '全屏'" @click="toggleFullscreen"><component :is="full ? Minimize : Maximize" :size="17" /></button>
       </div>
-      <div v-if="tracks.length && !adjusting" class="tracks">
+      <div v-if="tracks.length && !adjusting && !game" class="tracks">
         <select v-model="selectedTrack" aria-label="选听语音" @change="silence">
           <option value="">语音 · {{ tracks.length }}</option>
           <option v-for="(t, i) in tracks" :key="i" :value="t.file">
@@ -508,7 +673,7 @@ onBeforeUnmount(() => {
         <button type="button" title="放大" :disabled="camera.zoom >= 8" @click="zoom(1.2)"><Plus :size="17" /></button>
         <button type="button" title="还原视角" @click="resetView"><Scan :size="16" />还原</button>
       </div>
-      <div v-else-if="!still" class="picker">
+      <div v-else-if="!still && !game" class="picker">
         <select v-if="scenes.length > 1" aria-label="切换场景" :value="currentId" @change="switchScene(($event.target as HTMLSelectElement).value)">
           <option v-for="(id, index) in scenes" :key="id" :value="id">{{ id === asmrScene ? 'ASMR 动画' : '场景 ' + (index + 1) }}</option>
         </select>
@@ -520,7 +685,7 @@ onBeforeUnmount(() => {
           <option v-for="name in names" :key="name" :value="name">{{ name }}</option>
         </select>
       </div>
-      <span v-if="hints && !adjusting" class="legend">{{ legend }}</span>
+      <span v-if="hints && !adjusting && !game" class="legend">{{ legend }}</span>
     </template>
   </div>
 </template>

@@ -1,5 +1,6 @@
 """Authenticated Spine library shared with the optional CrossCore importer."""
 import json
+import math
 import os
 import re
 import tempfile
@@ -49,8 +50,18 @@ def _local_path(folder, name):
 
 
 def _index():
-    return {row["id"]: row for row in _read(_root() / "catalog.json", [])
+    rows = {row["id"]: row for row in _read(_root() / "catalog.json", [])
             if _ID.fullmatch(row["id"])}
+    # These two 3.4 actions carry both a normal animation and an ASMR link.
+    # Older library exports kept the former and omitted the scene membership.
+    for base, target in (
+        ("prefabs_spine_3006_skin_crestedplume03_spine", "prefabs_spine_3006_skin_crestedplume03_asmr_spine"),
+        ("textures_bigs_character_7003_skin117_poseidon1_draw", "prefabs_spine_70030_skin_poseidon03_asmr_spine"),
+    ):
+        if base in rows and target in rows and not rows[base].get("scenes") and not rows[target].get("scenes"):
+            for key in (base, target):
+                rows[key].update(scenes=[base, target], asmrScene=target)
+    return rows
 
 
 @router.get("/status")
@@ -177,6 +188,37 @@ def _switch(item, row):
     return result
 
 
+def _rules(folder, item, content, scale):
+    rules = {}
+    if "sType" in item:
+        rules["type"] = int(item["sType"])
+    for key in ("conditions", "noClick", "needClicks", "reset7", "trackIndex", "needIdle",
+                "guochange", "nextClick", "noFade", "inIgnore", "actions"):
+        if key in content:
+            rules[key] = content[key]
+    codes = re.findall(r"\d+", str(content.get("jiCheng", "")))
+    if codes:
+        rules["inherit"] = dict(zip(codes[::2], codes[1::2]))
+    prop = content.get("drag")
+    if prop:
+        # RectTransform children of 'pos' are already in skeleton units.
+        rects = _read(folder / "interaction.json", {})
+        rect = rects.get(prop.get("targetObjName"))
+        if rect and len(rect) == 6:
+            targets = []
+            for target in prop.get("targetPosObjNames", []):
+                key, _, anim = target.partition("_")
+                if key in rects and anim:
+                    targets.append([*rects[key][:2], anim])
+            rules["object"] = {"rect": [*rect[:4], math.degrees(2 * math.atan2(*rect[4:]))],
+                               "slots": prop.get("slots", []), "targets": targets, "radius": 10 / scale}
+            if prop.get("hideSpine"):
+                layer = "prefabs_spine_" + prop["hideSpine"].split("/")[-1].lower()
+                if _ID.fullmatch(layer) and (folder.parent / layer / "character.json").is_file():
+                    rules["object"]["layer"] = layer
+    return rules
+
+
 def _actions(folder, row=None):
     data = _read(folder / "actions.json", {})
     ui = _read(folder / "spine.json", {}).get("ui") or {}
@@ -185,7 +227,15 @@ def _actions(folder, row=None):
     # coordinates and extents of its touch rectangles use the magnitude.
     scale = abs(ui.get("scale") or 1)
     result = []
-    for item in data.get("items", []):
+    items = data.get("items", [])
+    # In 3.4 the second ring is tagged role 1, but both TriggerIndex_10
+    # and the destination of the inheritance map refer to it in role 2.
+    source = "prefabs_spine_30490_skin_mareerouge06a_spine"
+    if (folder.name == "prefabs_spine_30490_skin_mareerouge06b_spine"
+            and source in _scene_ids(row or {}, "scenes") and not any(i.get("index") == 10 for i in items)):
+        shared = _read(folder.parent / source / "actions.json", {}).get("items", [])
+        items = [*items, *(i for i in shared if i.get("index") == 10 and i.get("sName") == "ring")]
+    for item in items:
         # Wallpaper exports are already in skeleton coordinates. Workshop
         # extraction folders instead contain prefab positions and audio IDs.
         raw = "sName" in item or "areas" in item or "content" in item
@@ -197,7 +247,9 @@ def _actions(folder, row=None):
         if not name:
             name = order[0] if order else random[0][0] if random else ""
         switch = _switch(item, row or {})
-        if name == "in" or not (name or switch or content.get("changeIdle") or content.get("activation")):
+        if content.get("asmr") and row and row.get("asmrScene") in _scene_ids(row, "scenes"):
+            switch = {"target": row["asmrScene"], "ms": 0}
+        if not (item.get("sType") or (name and name != "in") or switch or content.get("changeIdle") or content.get("activation")):
             continue
         rects = []
         for area in item.get("areas" if raw else "rects", []):
@@ -208,27 +260,31 @@ def _actions(folder, row=None):
                 x, y, w, h = (x - ox) / scale, (y - oy) / scale, w / scale, h / scale
             if w > 0 and h > 0:
                 rects.append([x, y, w, h, angle[0] if angle else 0])
-        if item.get("subAction"):
+        if raw:
+            rects = rects[:1]
+        if item.get("subAction") or name == "in":
             # The client handles these through a nested UI. Placeholder areas
             # coincide at the origin, so expose them only in the action picker.
             rects = []
-        if not rects and not (row and row.get("scenes")):
+        if not rects and not item.get("sType") and not (row and row.get("scenes")):
             continue
         change = content.get("changeIdle")
         if isinstance(change, list) and change:
-            change = {"anim": change[0], "delay": change[1] if len(change) > 1 else 0}
+            change = {"anim": change[0], "delay": change[1] if len(change) > 1 else 0,
+                      **({"keep": change[2:]} if len(change) > 2 else {})}
         lines = [(data.get("audio") or {}).get(str(a), {}) for a in item.get("audioId", [])] if raw else item.get("audio", [])
         audio = []
         for line in lines:
             filename = line.get("file") or (str(line.get("cue") or "") + ".wav")
             if not _SOUND.fullmatch(filename) or not (folder / "voice" / filename).is_file():
                 filename = ""
-            if not filename and not line.get("text"):
+            if not filename and not line.get("text") and not (order or random or content.get("clicks")):
                 continue
             audio.append({"file": filename, "text": "" if item.get("hideTxt") else line.get("text", "")})
         # The source expresses short multi-click windows in seconds.
-        timeout = float(content.get("clickTime") or 3)
+        timeout = float(content.get("clickTime") or (0 if raw else 3))
         result.append({
+            **_rules(folder, item, content, scale),
             **({"order": order} if order else {}),
             **({"random": random} if random else {}),
             **({"subAction": True} if item.get("subAction") else {}),
@@ -280,7 +336,13 @@ def scene(key: str):
         except (HTTPException, TypeError, AttributeError, OSError):
             # An optional voice manifest must not prevent animation playback.
             voices, tracks = [], []
-        result = {"actions": actions, "voices": voices}
+        intro = next((a for a in actions if a["name"] == "in"), None)
+        result = {"actions": [a for a in actions if a["name"] != "in"], "voices": voices}
+        source = _read(folder / "origin.json", {}).get("source", key)
+        if isinstance(source, str) and source.startswith("prefabs_spine_") and _ID.fullmatch(source):
+            result["model"] = source.removesuffix("_fhx")
+        if intro:
+            result["intro"] = intro
         if still:
             result["still"] = True
         if tracks:
