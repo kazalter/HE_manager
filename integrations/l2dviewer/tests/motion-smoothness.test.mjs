@@ -329,6 +329,47 @@ test('gestures ignore right-click and cancel prior press before starting a new p
   g.onPointerDown({ clientX: 60, clientY: 60, pointerType: 'touch', button: 0, pointerId: 2, target: {} })
   assert.equal(cancelled, 1)
   assert.equal(downs, 2)
+  g.onPointerCancel({ pointerId: 1 })
+  assert.equal(cancelled, 1, 'late loss of capture belongs to pointer 1')
+  g.onPointerUp({ clientX: 90, clientY: 60, pointerId: 2 })
+  assert.equal(ctx.lastGesture, 'drag', 'release can carry the only move sample')
+})
+
+test('cancel drops a queued down trigger and reset clears the animation chain', async () => {
+  const { DragOrchestrator } = await import('../src/utils/dragmachine/index.js')
+  const played = []
+  const orch = new DragOrchestrator(makeModel(makeCoreModel()), {
+    entries: [
+      { id: 1, draw_able_name: 'TouchDrag3', action_trigger: { type: 2, down: 1, action: 'test' } },
+      { id: 2, draw_able_name: 'TouchIdle1' },
+      { id: 3, draw_able_name: 'TouchDrag3' },
+    ],
+  }, name => { played.push(name); return true })
+  assert.deepEqual(orch.machinesForZone('touch_drag3').map(m => m.id), [1, 3])
+  assert.equal(orch.zoneOrder('touch_drag3'), 0)
+  assert.equal(orch.zoneOrder('TouchIdle1'), 1)
+  assert.equal(orch.zoneOrder('missing'), -1)
+  orch.onDown('touch_drag3', { x: 0, y: 0 })
+  assert.notEqual(orch.machines[0].clickTriggerTime, null)
+  orch.onCancel()
+  orch.step(1 / 60)
+  assert.deepEqual(played, [])
+  orch.noteMotionStart('idle9', true)
+  orch.resetAll()
+  assert.equal(orch.playingClip, '')
+  assert.equal(orch.playStartAt, 0)
+})
+
+test('late motion boundary cannot restore the pose after reset', async () => {
+  await loadCubismCore()
+  const { InteractionRuntime } = await import('../src/utils/interaction/runtime.js')
+  const rt = new InteractionRuntime(makeModel(makeCoreModel({ prop: { default: 0 } })),
+    { clips: { close: { state: { prop: [1, 0] } } } })
+  rt.loadMotionBoundary = async () => new Map([['prop', 1]])
+  rt.applyEnd('open')
+  rt.resetState()
+  await Promise.resolve()
+  assert.equal(rt.node.get('prop'), 0)
 })
 
 test('DragOrchestrator and InteractionRuntime self-heal leaked locks, stale playing state, and async races', async () => {

@@ -503,6 +503,7 @@ export class DragMachine {
   /** 松手取消（pointercancel）：不构成点击，直接收尾 */
   onCancel() {
     if (!this._active) return
+    this.clickTriggerTime = null
     this._active = false
     if (this.revert > 0) {
       this.parameterToStart = this.revert

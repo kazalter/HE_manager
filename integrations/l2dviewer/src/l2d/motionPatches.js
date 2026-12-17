@@ -81,6 +81,23 @@ export function installMotionPatches(ctx) {
     return idx
   }
 
+  // Each curve looks up its ID on every frame. The SDK scans the entire
+  // model for each lookup. Cache the SDK's answer (including virtual IDs)
+  // on that model only. New skins have their own parameter and part tables.
+  for (const method of ['getParameterIndex', 'getPartIndex']) {
+    const lookup = CubismModel.prototype[method]
+    const cacheKey = Symbol(method)
+    CubismModel.prototype[method] = function (id) {
+      const indices = this[cacheKey] ??= new Map()
+      let index = indices.get(id)
+      if (index === undefined) {
+        index = lookup.call(this, id)
+        indices.set(id, index)
+      }
+      return index
+    }
+  }
+
   // Crossfade from the pose captured at transition start instead of compounding
   // (1 - fadeWeight) against the previous frame's saveParameters() buffer, which
   // collapses transitions on 60-240Hz displays into a brief initial snap.

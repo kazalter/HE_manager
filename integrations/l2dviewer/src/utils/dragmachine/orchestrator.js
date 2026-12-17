@@ -1,6 +1,8 @@
 /** 编排器（游戏 Live2D 类的路由面）：持有全部机器、idle 变体号与动作白/黑名单。单台机器的实现见 machine.js。 */
 import { DragMachine } from './machine.js'
 
+const zoneKey = (name) => String(name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+
 /** 加载与模型同目录的拖拽参数机配置；缺失（未烘焙/非 L2D 皮肤）返回 null */
 export async function loadL2dConfig(modelUrl) {
   return fetch(modelUrl.replace(/model3\.json$/, 'l2d.json'))
@@ -48,6 +50,15 @@ export class DragOrchestrator {
     this.gyroInput = { enabled: false, x: 0, y: 0, z: 0 }
     this.machines = (config.entries ?? []).map((e) => new DragMachine(e, this))
     this.hasGyro = this.machines.some((m) => m.gyro)
+    // Registration order breaks ties for overlapping meshes. Keep every
+    // machine on a shared zone and remember the first registration only.
+    this._zones = new Map()
+    this.machines.forEach((machine, order) => {
+      if (!machine.drawAbleName) return
+      const key = zoneKey(machine.drawAbleName)
+      if (!this._zones.has(key)) this._zones.set(key, { order, machines: [] })
+      this._zones.get(key).machines.push(machine)
+    })
     // 读档：只恢复机器拖拽参数值。idle 变体号/白名单不跨会话恢复——存档里只有变体号、没有交互图状态（菜单摊开与否），单独恢复变体号会造出"菜单没开但 touch_idle1 被重复 idle 豁免跳过"的自不一致死态；游戏里两者是配套恢复的，这里拿不到后者就干脆都从干净态起步
     for (const m of this.machines) {
       m.loadSaved(this.loadValue(String(m.id)))
@@ -68,11 +79,7 @@ export class DragOrchestrator {
 
   /** 机器分区名（大小写不敏感）。两边命名风格不同：ship_l2d 的 draw_able_name 是驼峰（TouchDrag1），model3.json HitAreas 的 Name 是小写下划线形式（touch_drag1），hitTest 返回的是后者——比较前剔除下划线等分隔符，否则永不匹配、机器路由整体失效。 */
   machinesForZone(zoneName) {
-    if (!zoneName || !this.machines.length) return []
-    const key = String(zoneName).toLowerCase().replace(/[^a-z0-9]/g, '')
-    return this.machines.filter(
-      (m) => m.drawAbleName.toLowerCase().replace(/[^a-z0-9]/g, '') === key,
-    )
+    return this._zones.get(zoneKey(zoneName))?.machines ?? []
   }
 
   /** 同名分区的注册最早一台（兼容旧查询点；指针路由已改用 machinesForZone） */
@@ -82,8 +89,7 @@ export class DragOrchestrator {
 
   /** 分区的路由优先级键：该分区在注册名单里的最早位置（机器按 ship_l2d 条目序构建）。游戏 GetDragPart（C#）对全部射线命中取"DragParts 名单下标最大者胜"——名单 = assistantTouchParts 排最前 + 条目序的 draw_able_name，FindIndex 取首现位置，故这里同样取最早注册序作比较键。 */
   zoneOrder(zoneName) {
-    const first = this.machinesForZone(zoneName)[0]
-    return first ? this.machines.indexOf(first) : -1
+    return this._zones.get(zoneKey(zoneName))?.order ?? -1
   }
 
   /** 分区可交互状态（HUD 着色）：同名分区常挂多台机器（wuzang_3 的 TouchDrag2 挂充能 + 双联动 + 长按 4 台），任意一台可响应即算可交互；全部被挡时红、全部类型未实现时橙 */
@@ -623,6 +629,8 @@ export class DragOrchestrator {
     this.idleIndex = 0
     this.isPlaying = false
     this.playActionName = ''
+    this.playingClip = ''
+    this.playStartAt = 0
     this._lastStartIdle = false
     this.enablePlayActions = []
     this.ignorePlayActions = []

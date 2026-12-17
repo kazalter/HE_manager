@@ -280,6 +280,8 @@ export class InteractionRuntime {
 
   /** 节点复位到干净默认态（"重置交互状态"用）：清挂起转移，状态参数全部回 moc 默认；配合拖拽参数机编排器的 resetAll 一起调 */
   resetState() {
+    // In-flight boundary reads belong to the previous interaction.
+    this._applyEndSeq = (this._applyEndSeq ?? 0) + 1
     this.node = new Map(
       [...this.preservePids].map((pid) => [pid, this.paramDefault(pid)]),
     )

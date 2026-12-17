@@ -175,6 +175,8 @@ export function createGestures(ctx) {
     // 换模型窗口期 ctx.model 已指向未揭幕的新模型，不可交互
     if (!ctx.model?.visible) return
     const { x, y } = pointerPos(e)
+    // Coalesced pointer events can deliver the final displacement only on up.
+    maxDist = Math.max(maxDist, Math.hypot(x - downX, y - downY))
     const lastGesture = maxDist >= DRAG_THRESHOLD ? 'drag' : 'tap'
     ctx.lastGesture = lastGesture
     // 机器接管的按压：松手交回编排器（点击判定/吸附/回弹都在机器里收尾），
@@ -200,8 +202,11 @@ export function createGestures(ctx) {
     }
   }
 
-  function onPointerCancel() {
+  function onPointerCancel(e) {
     if (!pressing) return
+    // A delayed lostpointercapture for the previous finger must not
+    // cancel the current press. Blur and reset have no pointer ID.
+    if (activePointerId !== null && e?.pointerId !== undefined && e.pointerId !== activePointerId) return
     pressing = false
     activePointerId = null
     resetGaze()
