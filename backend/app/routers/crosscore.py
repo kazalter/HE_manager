@@ -82,14 +82,26 @@ def list_skins():
                 continue
             path = _assets(folder.name)
             if not all((path / f"character.{ext}").is_file() for ext in ("json", "atlas")):
-                continue
+                # Some gallery entries use Unity particle effects over a separate illustration.
+                try:
+                    info = _read(path / "still.json", None)
+                except HTTPException:
+                    continue
+                image = path / "character.png"
+                if not isinstance(info, dict) or not image.is_file() or image.is_symlink():
+                    continue
+                rows.setdefault(folder.name, {
+                    "id": folder.name, "character": str(info.get("character") or "交错画廊"),
+                    "name": str(info.get("name") or folder.name),
+                }).update(still=True, actions=0, drags=0, sequences=0)
             if folder.name not in rows:
                 rows[folder.name] = {"id": folder.name, "character": folder.name, "name": "本地装束",
                                      "actions": int((path / "actions.json").is_file())}
             rows[folder.name]["installed"] = True
             rows[folder.name]["voiceReady"] = (path / "voice" / "voice.json").is_file()
             rows[folder.name]["canImportVoice"] = bool(
-                rows[folder.name].get("voice") and path == folder and not (path / "voice").exists()
+                rows[folder.name].get("voice") and not rows[folder.name].get("still")
+                and path == folder and not (path / "voice").exists()
             )
     return {"skins": [row for row in rows.values() if not row.get("transition")], **import_status()}
 
@@ -126,13 +138,16 @@ def _voices(folder):
     # exists, rotate touch lines first and only use lobby lines as a fallback.
     voice = folder / "voice"
     if voice.is_symlink():
-        return []
-    touches, lobby = [], []
+        return [], []
+    touches, lobby, tracks = [], [], []
     for line in _read(voice / "voice.json", {}).get("lines", []):
         name = line.get("file") or ""
         if not _SOUND.fullmatch(name) or not (voice / name).is_file() or (voice / name).is_symlink():
             continue
         category = line.get("category") or ""
+        tracks.append({"file": name, "text": line.get("text") or "", "category": category})
+        if line.get("manual"):
+            continue
         if "接触" in category:
             target = touches
         elif category in ("看板", ""):
@@ -140,7 +155,7 @@ def _voices(folder):
         else:
             continue
         target.append({"file": name, "text": line.get("text") or ""})
-    return touches or lobby
+    return touches or lobby, tracks
 
 
 def _scene_ids(row, field):
@@ -250,18 +265,26 @@ def _atlas(folder):
 @router.get("/{key}/scene")
 def scene(key: str):
     folder = _assets(key)
-    _local_path(folder, "character.json")
     try:
-        _atlas(folder)
-        row = _index().get(key, {})
+        still = not (folder / "character.json").is_file() and isinstance(_read(folder / "still.json", None), dict)
+        if still:
+            _local_path(folder, "character.png")
+        else:
+            _local_path(folder, "character.json")
+            _atlas(folder)
+        row = {} if still else _index().get(key, {})
         scenes = _scene_ids(row, "scenes")
-        actions = _actions(folder, row)
+        actions = [] if still else _actions(folder, row)
         try:
-            voices = _voices(folder)
+            voices, tracks = _voices(folder)
         except (HTTPException, TypeError, AttributeError, OSError):
             # An optional voice manifest must not prevent animation playback.
-            voices = []
+            voices, tracks = [], []
         result = {"actions": actions, "voices": voices}
+        if still:
+            result["still"] = True
+        if tracks:
+            result["tracks"] = tracks
         ui = (_read(folder / "spine.json", {}).get("ui") or {})
         if ui.get("pos") and ui.get("scale"):
             result["ui"] = ui

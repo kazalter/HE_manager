@@ -110,15 +110,19 @@ def test_touch_voices_without_action_metadata(client, tmp_path):
     voice = folder / "voice"
     voice.mkdir()
     (voice / "speech.wav").write_bytes(b"data")
+    (voice / "win.wav").write_bytes(b"data")
     manifest = voice / "voice.json"
     manifest.write_text(json.dumps({"lines": [
         {"file": "speech.wav", "category": "看板"},
         {"file": "../speech.wav", "category": "接触1"},
         {"file": "missing.wav", "category": "接触2"},
         {"file": "speech.wav", "category": "接触3", "text": "Hello"},
+        {"file": "win.wav", "category": "胜利"},
     ]}))
     assert client.get("catalog").json()["skins"][0]["voiceReady"]
-    assert client.get("sample/scene").json() == {"actions": [], "voices": [{"file": "speech.wav", "text": "Hello"}]}
+    scene = client.get("sample/scene").json()
+    assert scene["actions"] == [] and scene["voices"] == [{"file": "speech.wav", "text": "Hello"}]
+    assert [t["category"] for t in scene["tracks"]] == ["看板", "接触3", "胜利"]
     manifest.write_text("invalid")
     assert client.get("sample/scene").json() == {"actions": [], "voices": []}
 
@@ -218,3 +222,24 @@ def test_mirrored_prefab_has_positive_world_hitbox(client, tmp_path):
     scene = client.get("sample/scene").json()
     assert scene["ui"]["scale"] == -.5
     assert scene["actions"][0]["rects"] == [[14, -20, 100, 60, 8]]
+
+
+def test_local_illustration_and_manual_voice(client, tmp_path):
+    folder = tmp_path / "skins/illustration"
+    voice = folder / "voice"
+    voice.mkdir(parents=True)
+    (folder / "still.json").write_text(json.dumps({"name": "Art", "id": "../other"}))
+    (folder / "character.png").write_bytes(b"png")
+    (voice / "long.wav").write_bytes(b"data")
+    (voice / "voice.json").write_text(json.dumps({"lines": [
+        {"file": "long.wav", "category": "看板", "manual": True},
+        {"file": "../secret.wav"}, {"file": "missing.wav"}
+    ]}))
+    skin = next(s for s in client.get("catalog").json()["skins"] if s["id"] == "illustration")
+    assert skin["installed"] and skin["still"] and skin["name"] == "Art"
+    result = client.get("illustration/scene").json()
+    assert result["still"] and not result["voices"] and not result["actions"]
+    assert [t["file"] for t in result["tracks"]] == ["long.wav"]
+    assert client.get("illustration/files/character.png").content == b"png"
+    (folder / "character.png").unlink()
+    assert client.get("illustration/scene").status_code == 404

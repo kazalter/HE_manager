@@ -8,8 +8,9 @@ import { mountSpine, type Stage } from '../bd2/spineStage'
 import { dragFraction, entryIdle, hitTest, library, mapActivation, nextStep, selectClip, tapClips, transitionClip, type Action, type SceneSwitch, type Sequence } from './interaction'
 import { measureWindow, prefabWindow, tipActions } from './framing'
 
-const props = defineProps<{ skin: string; voiceReady?: boolean }>()
-type Scene = { ui?: { pos: number[]; scale: number }; actions: Action[]; voices?: Action['audio']; scenes?: string[]; asmrScene?: string; tipSwitch?: SceneSwitch & { tip: number } }
+const props = defineProps<{ skin: string; voiceReady?: boolean; still?: boolean }>()
+type Track = { file: string; category: string; text: string }
+type Scene = { tracks?: Track[]; ui?: { pos: number[]; scale: number }; actions: Action[]; voices?: Action['audio']; scenes?: string[]; asmrScene?: string; tipSwitch?: SceneSwitch & { tip: number } }
 const currentId = ref(props.skin)
 const scenes = ref<string[]>([])
 const asmrScene = ref<string>()
@@ -27,6 +28,10 @@ const animation = ref('')
 const error = ref('')
 const caption = ref('')
 const muted = ref(false)
+const tracks = ref<Track[]>([])
+const selectedTrack = ref('')
+const player = ref<HTMLAudioElement>()
+const activeTrack = computed(() => tracks.value.find(t => t.file === selectedTrack.value))
 const voices = ref<Action['audio']>([])
 const hasVoice = computed(() => !!voices.value.length || actions.value.some(a => a.audio.some(line => line.file)))
 const hints = ref(false)
@@ -56,6 +61,10 @@ let captionTimer: ReturnType<typeof setTimeout> | undefined
 let audio: HTMLAudioElement | undefined
 
 function silence() {
+  player.value?.pause()
+  stopDialogue()
+}
+function stopDialogue() {
   clearTimeout(captionTimer)
   caption.value = ''
   audio?.pause()
@@ -265,6 +274,7 @@ watch(() => props.voiceReady, async available => {
   try {
     const { data } = await axios.get<Scene>(library + '/' + currentId.value + '/scene', { signal })
     if (signal.aborted) return
+    tracks.value = data.tracks ?? []
     voices.value = data.voices ?? []
     for (const action of actions.value) {
       const updated = data.actions.find(item => item.id === action.id)
@@ -325,6 +335,8 @@ function activate(next: Prepared, change?: SceneSwitch) {
   currentId.value = next.id
   scenes.value = next.data.scenes ?? []
   asmrScene.value = next.data.asmrScene
+  selectedTrack.value = ''
+  tracks.value = next.data.tracks ?? []
   voices.value = next.data.voices ?? []
   names.value = next.clips
   actions.value = next.data.actions.filter(a => a.switch || names.value.includes(a.name) || a.order?.some(n => names.value.includes(n)) ||
@@ -409,6 +421,12 @@ async function load() {
   error.value = ''
   try {
     if (!desktopBridge) await axios.post('/l2d/models/session', null, { signal })
+    if (props.still) {
+      const { data } = await axios.get<Scene>(library + '/' + props.skin + '/scene', { signal })
+      tracks.value = data.tracks ?? []
+      ready.value = true
+      return
+    }
     restoreView()
     const initial = await prepare(props.skin, signal)
     signal.throwIfAborted()
@@ -439,7 +457,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="panel" class="stage">
-    <div ref="host" class="host" :class="{ adjusting }" :data-animation="animation || idle" :data-scene="currentId" :aria-busy="switching"
+    <img v-if="still && ready" class="still" :src="library + '/' + skin + '/files/character.png'"
+      alt="静态立绘" @error="error = '立绘加载失败'">
+    <div v-if="!still" ref="host" class="host" :class="{ adjusting }" :data-animation="animation || idle" :data-scene="currentId" :aria-busy="switching"
       :role="canTapAnywhere ? 'button' : undefined" :tabindex="canTapAnywhere ? 0 : undefined"
       @keydown.enter.prevent="canTapAnywhere && tap()" @keydown.space.prevent="canTapAnywhere && tap()"
       :aria-label="adjusting ? '拖动调整画面位置' : '点击画面互动'" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @lostpointercapture="up" @wheel="wheel"></div>
@@ -456,15 +476,29 @@ onBeforeUnmount(() => {
     <div v-else-if="switching" class="switching" role="status"><UiSpinner :size="15" />切换场景中</div>
     <template v-else>
       <div class="controls" role="group" aria-label="播放与视角">
-        <template v-if="!adjusting">
+        <template v-if="!adjusting && !still">
           <button type="button" :title="paused ? '播放' : '暂停'" @click="playback"><component :is="paused ? Play : Pause" :size="17" /></button>
           <button v-if="hasVoice" type="button" :title="muted ? '打开语音' : '静音'" @click="muted = !muted; audio?.pause()"><component :is="muted ? VolumeX : Volume2" :size="17" /></button>
           <button type="button" title="重置互动" @click="reset"><RotateCcw :size="17" /></button>
         </template>
-        <button type="button" :aria-pressed="adjusting" @click="toggleAdjustment">
+        <button v-if="!still" type="button" :aria-pressed="adjusting" @click="toggleAdjustment">
           <component :is="adjusting ? Check : Move" :size="16" />{{ adjusting ? '完成' : '调整画面' }}
         </button>
         <button v-if="panel?.requestFullscreen" type="button" :title="full ? '退出全屏' : '全屏'" @click="toggleFullscreen"><component :is="full ? Minimize : Maximize" :size="17" /></button>
+      </div>
+      <div v-if="tracks.length && !adjusting" class="tracks">
+        <select v-model="selectedTrack" aria-label="选听语音" @change="silence">
+          <option value="">语音 · {{ tracks.length }}</option>
+          <option v-for="(t, i) in tracks" :key="i" :value="t.file">
+            {{ i + 1 }} · {{ t.category || t.file }} {{ t.text.slice(0, 24) }}
+          </option>
+        </select>
+        <template v-if="activeTrack">
+          <audio :key="activeTrack.file" ref="player" controls autoplay :muted="muted"
+            :src="library + '/' + currentId + '/files/voice/' + encodeURIComponent(activeTrack.file)"
+            @play="stopDialogue" />
+          <p v-if="activeTrack.text">{{ activeTrack.text }}</p>
+        </template>
       </div>
       <p v-if="caption" role="status" class="subtitle">{{ caption }}</p>
       <div v-if="adjusting" class="picker" role="group" aria-label="调整画面">
@@ -474,7 +508,7 @@ onBeforeUnmount(() => {
         <button type="button" title="放大" :disabled="camera.zoom >= 8" @click="zoom(1.2)"><Plus :size="17" /></button>
         <button type="button" title="还原视角" @click="resetView"><Scan :size="16" />还原</button>
       </div>
-      <div v-else class="picker">
+      <div v-else-if="!still" class="picker">
         <select v-if="scenes.length > 1" aria-label="切换场景" :value="currentId" @change="switchScene(($event.target as HTMLSelectElement).value)">
           <option v-for="(id, index) in scenes" :key="id" :value="id">{{ id === asmrScene ? 'ASMR 动画' : '场景 ' + (index + 1) }}</option>
         </select>
@@ -493,6 +527,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .stage { position: relative; height: clamp(350px, 67dvh, 960px); background: #101216; color: #f3f3f5; overflow: hidden; border-radius: 0 0 12px 12px; isolation: isolate; }
+.still { width: 100%; height: 100%; object-fit: contain; }
+.tracks { position: absolute; top: 12px; left: 12px; display: grid; gap: 6px; max-width: min(330px, 48%); font-size: .83rem; }
+.tracks select { max-width: 100%; min-width: 0; width: fit-content; }
+.tracks audio { width: 100%; height: 36px; min-width: 0; }
+.tracks:has(audio) { width: 330px; background: #101216eb; border-radius: 10px; padding: 6px; }
+.tracks p { max-height: 5em; overflow: auto; padding: 0 6px; }
 .stage:fullscreen { height: 100%; border-radius: 0; }
 .host, .marks, .host :deep(.bd2-spine-layer), .host :deep(.spine-player), .host :deep(canvas) { position: absolute; inset: 0; width: 100%; height: 100%; }
 .host { cursor: pointer; touch-action: none; user-select: none; }
@@ -524,6 +564,7 @@ button:hover, button[aria-pressed=true] { background: #ffffff27; }
   button { padding: 0 7px; }
   .controls, .picker { max-width: calc(100% - 16px); flex-wrap: wrap; }
   .controls { top: 8px; right: 8px; }
+  .tracks { top: 62px; left: 8px; max-width: calc(100% - 16px); }
   .picker { bottom: 8px; left: 8px; }
 }
 </style>

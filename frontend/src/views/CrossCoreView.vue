@@ -12,7 +12,7 @@ import CrossCoreStage from '../crosscore/CrossCoreStage.vue'
 import { library } from '../crosscore/interaction'
 
 defineProps<{ embedded: boolean }>()
-interface Skin { id: string; character: string; name: string; actions: number; drags?: number; sequences?: number; installed?: boolean; canImportVoice?: boolean; voiceReady?: boolean }
+interface Skin { id: string; still?: boolean; character: string; name: string; actions: number; drags?: number; sequences?: number; installed?: boolean; canImportVoice?: boolean; voiceReady?: boolean }
 interface Status { online: boolean; pending: string | null; job: { id?: string; state?: string } }
 const admin = computed(() => Boolean(authState.user?.is_admin))
 const skins = ref<Skin[]>([])
@@ -150,7 +150,7 @@ onBeforeUnmount(() => { clearTimeout(timer); controller.abort() })
           <div class="selection">
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h2 class="text-heading font-semibold">{{ current.character }}</h2>
-              <span v-if="costumes.length === 1" class="text-meta text-muted">{{ current.name }}</span>
+              <span v-if="costumes.length === 1" class="text-meta text-muted">{{ current.name }}{{ current.still ? ' · 静态' : '' }}</span>
               <template v-if="current.canImportVoice && admin">
                 <span v-if="status.job.id === current.id && status.job.state === 'error' && !status.pending" role="alert" class="text-caption text-danger">语音导入失败，可以重试</span>
                 <UiButton class="ml-auto" size="sm" variant="secondary" :disabled="!status.online || !!status.pending || starting" @click="install(current, true)">
@@ -161,11 +161,11 @@ onBeforeUnmount(() => { clearTimeout(timer); controller.abort() })
             <div v-if="costumes.length > 1" class="costumes" role="group" aria-label="切换装束">
               <button v-for="item in costumes" :key="item.id" type="button" class="filter focus-ring"
                 :aria-pressed="item.id === current.id" @click="select(item)">
-                <Check v-if="item.installed" :size="14" aria-label="已导入" />{{ item.name }}
+                <Check v-if="item.installed" :size="14" aria-label="已导入" />{{ item.name }}{{ item.still ? ' · 静态' : '' }}
               </button>
             </div>
           </div>
-          <CrossCoreStage v-if="current.installed" :key="current.id" :skin="current.id" :voice-ready="current.voiceReady" />
+          <CrossCoreStage v-if="current.installed" :key="current.id" :skin="current.id" :still="current.still" :voice-ready="current.voiceReady" />
           <div v-else class="preview">
             <Focus :size="42" :stroke-width="1.3" class="text-accent" aria-hidden="true" />
             <h3 class="text-heading font-semibold">{{ current.character }} · {{ current.name }}</h3>
