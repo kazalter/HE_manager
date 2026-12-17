@@ -16,7 +16,7 @@ export interface SegmentedOption<V> {
   iconOnly?: boolean
 }
 
-const BUTTON_BASE = 'inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-xl font-medium select-none transition-[background-color,border-color,color,box-shadow,scale] duration-150 ease-out focus-ring disabled:pointer-events-none disabled:opacity-45 aria-disabled:pointer-events-none aria-disabled:opacity-45 active:scale-[0.98]'
+const BUTTON_BASE = 'he-btn inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-xl font-medium select-none transition-[background-color,border-color,color,box-shadow,scale] duration-150 ease-out focus-ring disabled:pointer-events-none disabled:opacity-45 aria-disabled:pointer-events-none aria-disabled:opacity-45 active:scale-[0.98]'
 
 const BUTTON_SIZE: Record<ControlSize, string> = {
   sm: 'min-h-8 gap-1.5 px-3 py-1 text-meta',
@@ -51,7 +51,7 @@ const CONTROL_SIZE: Record<ControlSize, string> = {
 
 /** Text input / native select / textarea look. Add `h-auto py-2` for textarea. */
 export const controlClass = (size: ControlSize = 'md', invalid = false) => [
-  'w-full min-w-0 rounded-xl border bg-surface-2/90 text-ink placeholder:text-faint transition-[border-color,background-color,box-shadow] duration-150 ease-out',
+  'he-control w-full min-w-0 rounded-xl border bg-surface-2/90 text-ink placeholder:text-faint transition-[border-color,background-color,box-shadow] duration-150 ease-out',
   'focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-50',
   CONTROL_SIZE[size],
   invalid
@@ -60,7 +60,7 @@ export const controlClass = (size: ControlSize = 'md', invalid = false) => [
 ].join(' ')
 
 export const chipClass = (selected = false, size: 'sm' | 'md' = 'md') => [
-  'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border font-medium transition-colors duration-150 ease-out focus-ring',
+  'he-chip inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border font-medium transition-colors duration-150 ease-out focus-ring',
   size === 'sm' ? 'min-h-7 px-2.5 py-0.5 text-caption pointer-coarse:min-h-9' : 'min-h-8 px-3 py-1 text-meta pointer-coarse:min-h-10',
   selected
     ? 'border-accent/50 bg-accent/15 text-accent-glow shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]'
@@ -88,13 +88,13 @@ const CARD_PADDING: Record<CardPadding, string> = {
 }
 
 export const cardClass = (padding: CardPadding = 'md', interactive = false) => [
-  'rounded-2xl squircle border border-line bg-surface shadow-[inset_0_1px_0_var(--he-border-specular)]',
+  'he-card rounded-2xl squircle border border-line bg-surface shadow-[inset_0_1px_0_var(--he-border-specular)]',
   CARD_PADDING[padding],
   interactive ? 'text-left transition-[background-color,border-color,box-shadow,translate] duration-150 ease-out hover:border-line-strong hover:bg-surface-2 focus-ring' : '',
 ].join(' ')
 
 /** Floating menus, popovers and dropdown panels. */
-export const popoverClass = 'rounded-2xl squircle border border-line-strong glass-elevated p-1.5 shadow-pop'
+export const popoverClass = 'he-popover rounded-2xl squircle border border-line-strong glass-elevated p-1.5 shadow-pop'
 
 /** One row inside a popover/menu. Add `aria-selected:` or a selected class as needed. */
 export const menuItemClass = 'flex w-full items-center gap-2.5 min-h-9 rounded-xl px-2.5 py-1.5 text-left text-body text-muted transition-colors duration-100 hover:bg-line-strong/55 hover:text-ink focus-ring-inset'

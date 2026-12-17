@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import LibrarySearch from '../components/ui/LibrarySearch.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import axios from 'axios'
-import { Check, ChevronDown, Download, Focus, RefreshCw, Search, ScanLine, X } from 'lucide-vue-next'
+import { Check, ChevronDown, Download, Focus, RefreshCw, Search, ScanLine } from 'lucide-vue-next'
 import { authState } from '../auth'
 import { EmptyState, UiButton, UiSpinner } from '../components/ui'
 import CrossCoreStage from '../crosscore/CrossCoreStage.vue'
@@ -120,9 +121,7 @@ onBeforeUnmount(() => { clearTimeout(timer); controller.abort() })
         </button>
         <aside id="cc-list" :class="{ open }" aria-label="交错战线角色">
           <div class="filters">
-            <label class="search"><Search :size="16" /><input v-model="query" aria-label="搜索角色或装束" placeholder="搜索角色或装束" type="search" />
-              <button v-if="query" type="button" aria-label="清除搜索" @click="query = ''"><X :size="15" /></button>
-            </label>
+            <LibrarySearch v-model="query" label="搜索角色或装束" />
             <div class="flex flex-wrap items-center gap-1 text-caption text-muted">
               <span class="mr-auto">{{ groups.size }} 名角色</span>
               <button type="button" class="filter focus-ring" :aria-pressed="interactive" @click="interactive = !interactive">含热区</button>
@@ -179,11 +178,7 @@ onBeforeUnmount(() => { clearTimeout(timer); controller.abort() })
 .cc-layout { display: grid; grid-template-columns: clamp(228px, 22%, 272px) minmax(0, 1fr); align-items: start; gap: 14px; }
 aside, .viewer, .choose { background: rgb(var(--color-surface)); border: 1px solid rgb(var(--color-line)); border-radius: 13px; min-width: 0; }
 .choose { display: none; }
-.filters, .selection { display: grid; gap: 10px; padding: 12px 14px; border-bottom: 1px solid rgb(var(--color-line)); }
-.search { display: flex; gap: 8px; align-items: center; border: 1px solid rgb(var(--color-line-strong)); border-radius: 8px; color: rgb(var(--color-muted)); padding-inline: 9px; }
-.search:focus-within { outline: 2px solid rgb(var(--color-accent)); }
-input { flex: 1; min-width: 0; outline: 0; height: 36px; font-size: .84rem; color: rgb(var(--color-ink)); }
-input::-webkit-search-cancel-button { display: none; }
+.filters, .selection { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 14px; border-bottom: 1px solid rgb(var(--color-line)); }
 .characters { overflow: auto; scrollbar-width: thin; max-height: max(310px, 100dvh - 262px); padding: 5px; }
 .character { display: flex; align-items: center; gap: 6px; padding: 10px 12px; width: 100%; border-radius: 7px; font-size: .88rem; }
 .character small { margin-left: auto; color: rgb(var(--color-subtle)); white-space: nowrap; }

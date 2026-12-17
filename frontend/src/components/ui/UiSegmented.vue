@@ -1,5 +1,6 @@
 <script setup lang="ts" generic="T extends string | number">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { AstryxControl, useAstryxControls } from './astryx'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { SegmentedOption } from './classes'
 
 const model = defineModel<T>({ required: true })
@@ -13,6 +14,12 @@ const props = withDefaults(defineProps<{
   size: 'md',
   block: false,
 })
+
+const useAstryx = computed(() => useAstryxControls.value && props.options.every(opt => !opt.icon && !opt.iconOnly))
+const selectIndex = (value: string) => {
+  const option = props.options[Number(value)]
+  if (option) model.value = option.value
+}
 
 const root = ref<HTMLElement | null>(null)
 const buttons = ref<HTMLButtonElement[]>([])
@@ -30,7 +37,8 @@ const updateIndicator = async () => {
   indicatorStyle.value = { x: target.offsetLeft, w: target.offsetWidth, ready: true }
 }
 
-onMounted(() => {
+watch(root, () => {
+  observer?.disconnect()
   void updateIndicator()
   if (root.value && typeof ResizeObserver !== 'undefined') {
     observer = new ResizeObserver(() => { void updateIndicator() })
@@ -52,7 +60,17 @@ const onKeydown = (event: KeyboardEvent, index: number) => {
 </script>
 
 <template>
+  <AstryxControl
+    v-if="useAstryx"
+    :value="String(options.findIndex(opt => opt.value === model))"
+    :label="label"
+    :block="block"
+    :small="size === 'sm'"
+    :options="options.map((opt, index) => ({ label: opt.label, value: String(index) }))"
+    @change="selectIndex"
+  />
   <div
+    v-else
     ref="root"
     role="radiogroup"
     :aria-label="label"

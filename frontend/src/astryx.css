@@ -1,0 +1,133 @@
+/* Neutral is compiled into HE's RGB palette by vite.config.ts. Keep its
+   component-scoped variables out of the Vue shell, media players and embeds. */
+:root[data-design="astryx"] {
+  --font-sans: Figtree, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --he-radius-inner: .375rem;
+  --he-radius-element: .625rem;
+  --he-radius-container: .75rem;
+  --he-glass-bg: rgb(var(--color-surface));
+  --he-glass-elevated: rgb(var(--color-surface));
+  --he-border-specular: transparent;
+  --he-shadow-card: 0 0 0 1px rgb(var(--color-ink) / .07);
+  --he-shadow-card-hover: 0 0 0 2px rgb(var(--color-ink) / .2), 0 4px 12px rgb(0 0 0 / .08);
+  --he-shadow-dock: 0 2px 12px rgb(0 0 0 / .1);
+  --he-divider: rgb(var(--color-ink) / .11);
+  --he-selected: rgb(var(--color-accent) / .09);
+  --he-hover: rgb(var(--color-ink) / .055);
+
+  & :is(.he-ambient, .he-ambient-stage, .he-auth-ambient, .he-studio-texture) { display: none; }
+
+  & :is(.he-glass-sidebar, .he-glass-topbar, .he-glass-bar, .glass-surface, .he-nav-surface, .glass-elevated) {
+    background: rgb(var(--color-surface));
+    border-color: var(--he-divider);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  & .he-glass-sidebar { background: rgb(var(--color-sidebar)); }
+  & :is(.he-brand, .he-auth-card .squircle.bg-accent) {
+    background: rgb(var(--color-accent));
+    color: rgb(var(--color-on-accent));
+    box-shadow: none;
+    border-radius: var(--he-radius-element);
+    font-size: 15px;
+    letter-spacing: -.035em;
+  }
+  & .he-nav-rail nav section > p { font-size: .75rem; letter-spacing: .015em; font-weight: 500; }
+  & .he-nav-rail nav :is(a, button) {
+    border-radius: var(--he-radius-element);
+    min-height: 36px;
+    font-size: .875rem;
+    color: rgb(var(--color-ink));
+  }
+  & .he-nav-rail nav :is(a, button):hover { background: var(--he-hover); }
+  & .he-nav-rail nav :is(a[aria-current="page"], button[aria-pressed="true"]) {
+    box-shadow: none;
+    background: var(--he-selected);
+    font-weight: 650;
+  }
+  & .he-nav-rail nav :is(a, button) > .absolute.bg-accent { display: none; }
+  & .he-nav-rail nav svg { width: 17px; height: 17px; }
+  & .he-shell-topbar { height: 56px; }
+  & .he-shell-topbar > button {
+    box-shadow: none;
+    border-radius: var(--he-radius-element);
+    border-color: var(--he-divider);
+    color: rgb(var(--color-ink));
+  }
+  & .he-shell-topbar .he-quick-search {
+    display: flex;
+    width: min(38%, 360px);
+    margin-right: auto;
+    min-width: 0;
+    height: 36px;
+    padding-inline: 12px 8px;
+    gap: 9px;
+    align-items: center;
+    border: 1px solid transparent;
+    background: rgb(var(--color-background));
+    color: rgb(var(--color-muted));
+    font-size: .875rem;
+  }
+  & .he-shell-topbar .he-quick-search:hover { border-color: rgb(var(--color-line-strong)); }
+  & .he-quick-search kbd {
+    margin-left: auto;
+    white-space: nowrap;
+    border-radius: var(--he-radius-inner);
+    padding: 2px 6px;
+    border: 1px solid var(--he-divider);
+    background: rgb(var(--color-surface));
+    font: 500 .75rem var(--font-sans);
+    color: rgb(var(--color-muted));
+  }
+
+  & :is(.he-card, .he-media-card__frame, .he-media-card, .he-glass-bar, .he-popover) {
+    border-radius: var(--he-radius-container);
+    corner-shape: round;
+  }
+  & :is(.he-card, .he-media-card__ext) { border-color: var(--he-divider); }
+  & .he-media-card__body { padding-inline: 2px; }
+  & .he-media-card:hover .he-media-card__frame { transform: none; }
+  & .he-seg-pill { background: rgb(var(--color-surface)); box-shadow: none; }
+  & .he-page-header :is(h1, h2) { letter-spacing: -.02em; font-weight: 650; }
+  & .he-page-header h1 { font-size: clamp(1.25rem, 2vw, 1.5rem); line-height: 1.33; }
+  & .he-page-header .tabular-nums { border-radius: var(--he-radius-inner); border-color: transparent; }
+  & .he-filter-bar { padding: 10px; }
+  & .he-btn { border-radius: var(--he-radius-element); font-weight: 600; box-shadow: none; }
+  & .he-btn.border-line { background: rgb(var(--color-surface)); border-color: rgb(var(--color-line)); }
+  & .he-btn.border-line:hover { background: var(--he-hover); }
+  & .he-btn[aria-pressed="true"] { background: var(--he-selected); }
+  & .he-chip { border-radius: var(--he-radius-element); box-shadow: none; }
+  & .he-control { background: rgb(var(--color-surface)); border-radius: var(--he-radius-element); }
+  & :is(.he-popover, .he-auth-card) { box-shadow: 0 4px 24px rgb(0 0 0 / .12); border-color: var(--he-divider); }
+  & .he-auth-card { border-radius: 1.75rem; }
+  & .he-auth-card > aside { background: rgb(var(--color-background)); }
+  & .he-auth-card > aside > .blur-3xl { display: none; }
+
+  & .he-nav-surface { border-radius: 16px; box-shadow: var(--he-shadow-dock); }
+  & .he-nav-lens { border-radius: var(--he-radius-container); background: var(--he-selected); box-shadow: none; }
+  & .live-header { background: rgb(var(--color-surface)); border-color: var(--he-divider); }
+  & .live-bar h1 { font-size: 1.25rem; }
+  & .live-bar nav a[aria-current]::after { height: 2px; bottom: 0; }
+  & :is(.cc-layout, .bd2-layout) :is(aside, .viewer, .choose, .selection, .filters, .bd2-library-header) {
+    border-color: var(--he-divider);
+  }
+  & :is(.cc-layout, .bd2-layout) :is(.character, .bd2-character, .filter, .bd2-costume) {
+    border-radius: var(--he-radius-inner);
+  }
+  & .cc-layout :is(.character, .filter)[aria-pressed="true"],
+  & .bd2-character[aria-current="true"] {
+    background: var(--he-selected);
+    box-shadow: none;
+    font-weight: 600;
+  }
+  & .cc-layout .character[aria-pressed="true"] small { color: rgb(var(--color-accent-glow)); }
+  & .cc-layout .preview > svg { color: rgb(var(--color-accent-glow)); }
+  /* Match the app mode even when the OS prefers the opposite scheme. */
+  &[data-color-mode="dark"] { color-scheme: dark; }
+  &[data-color-mode="light"] { color-scheme: light; }
+  & [data-astryx-theme] {
+    color: var(--color-text-primary);
+    font: 400 var(--text-body-size)/1.4 var(--font-family-body);
+  }
+}

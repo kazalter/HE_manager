@@ -23,6 +23,7 @@ afterEach(() => {
 
 describe('color modes', () => {
   it('restores mode and accent together on startup and preserves accents when toggling', () => {
+    localStorage.setItem('he-manager-design', 'classic')
     localStorage.setItem('he-manager-color-mode', 'light')
     localStorage.setItem('he-manager-theme', 'forest')
     document.head.innerHTML = '<meta name="theme-color"><meta name="color-scheme">'

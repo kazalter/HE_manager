@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { authState, logout } from './auth'
-import { ChevronUp, MessageSquare } from 'lucide-vue-next'
+import { themeState } from './theme'
+import { ChevronUp, MessageSquare, Search } from 'lucide-vue-next'
 import { desktopBridge, desktopSession } from './desktop'
 import DesktopToolbar from './components/DesktopToolbar.vue'
 import NavigationRail from './components/NavigationRail.vue'
@@ -21,6 +22,7 @@ import { useCompactViewport } from './composables/useCompactViewport'
 import { useDesktopRailViewport } from './composables/useDesktopRailViewport'
 import { useStandaloneViewport } from './composables/useStandaloneViewport'
 
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 const compact = useCompactViewport()
 const isWideDesktop = useDesktopRailViewport()
 useStandaloneViewport()
@@ -195,6 +197,17 @@ onBeforeUnmount(() => {
       aria-label="顶部工具栏"
       class="he-shell-topbar he-glass-topbar relative z-30 flex h-12 shrink-0 items-center justify-end gap-2.5 px-5 lg:px-7"
     >
+      <button
+        v-if="themeState.design === 'astryx'"
+        type="button"
+        class="he-quick-search focus-ring"
+        aria-label="打开命令面板搜索或跳转"
+        @click="commandPaletteOpen = true"
+      >
+        <Search :size="16" aria-hidden="true" />
+        <span class="truncate">搜索或跳转</span>
+        <kbd>{{ isMac ? '⌘ K' : 'Ctrl K' }}</kbd>
+      </button>
       <ClockWeather compact />
       <button
         v-if="authState.user?.is_admin"

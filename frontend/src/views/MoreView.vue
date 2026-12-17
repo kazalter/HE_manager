@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DesignSelect from '../components/DesignSelect.vue'
 import ColorModeSelect from '../components/ColorModeSelect.vue'
 import ClockWeather from '../components/ClockWeather.vue'
 import { computed, ref } from 'vue'
@@ -78,6 +79,7 @@ const confirmSignOut = () => {
           <section>
             <SectionHeader title="外观与舒适度" as="h2" description="调整明暗主题与画廊排版密度，自动记住你的偏好" />
             <div class="space-y-3">
+              <DesignSelect />
               <ColorModeSelect />
               <UiCard padding="sm" class="space-y-2">
                 <p class="text-meta font-medium text-muted">布局舒适度</p>

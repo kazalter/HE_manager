@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import LibrarySearch from '../components/ui/LibrarySearch.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import axios from 'axios'
-import { Check, ChevronRight, Download, Film, Heart, ListFilter, RefreshCw, Search, Settings2, UserRound, X } from 'lucide-vue-next'
+import { Check, ChevronRight, Download, Film, Heart, ListFilter, RefreshCw, Settings2, UserRound } from 'lucide-vue-next'
 import { EmptyState, UiButton, UiSpinner, controlClass } from '../components/ui'
 import { API_BASE_URL } from '../config'
 import { authState } from '../auth'
@@ -265,11 +266,7 @@ onBeforeUnmount(() => {
                     <ListFilter :size="16" aria-hidden="true" /><span>仅看有缘之客</span>
                   </button>
                 </div>
-                <div class="bd2-search">
-                  <Search :size="16" aria-hidden="true" />
-                  <input v-model="search" type="search" placeholder="搜索角色或服装" aria-label="搜索角色或服装" />
-                  <button v-if="search" type="button" class="focus-ring" aria-label="清除搜索" @click="search = ''"><X :size="15" /></button>
-                </div>
+                <LibrarySearch v-model="search" label="搜索角色或服装" />
               </div>
               <div class="bd2-character-items">
                 <button
@@ -338,7 +335,7 @@ onBeforeUnmount(() => {
 .bd2-library, .bd2-viewer { min-width: 0; border: 1px solid rgb(var(--color-line)); border-radius: 13px; }
 .bd2-library { background: rgb(var(--color-surface-2)); }
 .bd2-viewer { overflow: clip; background: rgb(var(--color-surface)); }
-.bd2-library-header { display: grid; gap: 9px; padding: 12px 12px 10px; border-bottom: 1px solid rgb(var(--color-line)); }
+.bd2-library-header { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 9px; padding: 12px 12px 10px; border-bottom: 1px solid rgb(var(--color-line)); }
 .bd2-character-items { max-height: min(70vh, 890px); overflow: auto; padding: 5px 6px; scrollbar-width: thin; }
 .bd2-character {
   width: 100%;
@@ -353,20 +350,6 @@ onBeforeUnmount(() => {
 .bd2-character + .bd2-character { margin-top: 2px; }
 .bd2-character:hover, .bd2-character[aria-current='true'] { background: rgb(var(--color-surface-3)); }
 .bd2-character[aria-current='true'] { box-shadow: inset 3px 0 0 rgb(var(--color-accent)); }
-.bd2-search {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 8px;
-  border: 1px solid rgb(var(--color-line));
-  border-radius: 8px;
-  color: rgb(var(--color-muted));
-  background: rgb(var(--color-surface));
-}
-.bd2-search:focus-within { outline: 2px solid rgb(var(--color-accent)); }
-.bd2-search input { min-width: 0; min-height: 35px; flex: 1; outline: none; background: transparent; color: rgb(var(--color-ink)); font-size: .8rem; }
-.bd2-search input::-webkit-search-cancel-button { display: none; }
-.bd2-search button { display: grid; width: 22px; height: 25px; place-items: center; border-radius: 4px; }
 .bd2-guest-filter, .bd2-mode, .bd2-costume {
   display: inline-flex;
   align-items: center;

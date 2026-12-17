@@ -6,6 +6,7 @@ import { EmptyState, PageHeader, SectionHeader, UiBadge, UiButton, UiCard, UiIco
 import { API_BASE_URL } from '../config'
 import { applyTheme, themeState, themeOptionsForMode } from '../theme'
 import { applyDensity, DENSITY_OPTIONS, densityState } from '../density'
+import DesignSelect from '../components/DesignSelect.vue'
 import ColorModeSelect from '../components/ColorModeSelect.vue'
 import WallpaperSettings from '../components/WallpaperSettings.vue'
 import { desktopBridge, desktopState } from '../desktop'
@@ -452,6 +453,7 @@ onUnmounted(() => {
           <!-- 界面主题与布局舒适度 -->
           <section id="settings-appearance" class="scroll-mt-6">
             <SectionHeader title="界面主题与舒适度" description="明暗模式、强调色与画廊留白可独立调整，自动记住你的偏好" />
+            <DesignSelect class="mb-4" />
             <ColorModeSelect class="mb-5" />
 
             <!-- 布局舒适度 Choice Cards -->

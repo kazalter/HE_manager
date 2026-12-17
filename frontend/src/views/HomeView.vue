@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LibrarySearch from '../components/ui/LibrarySearch.vue'
 import { vCoverPreview } from '../directives/coverPreview'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -15,7 +16,7 @@ import MediaCard from '../components/MediaCard.vue'
 import MediaViewCard from '../components/MediaViewCard.vue'
 import { AsyncMediaDetail as MediaDetail } from '../components/asyncComponents'
 import PaginationControl from '../components/PaginationControl.vue'
-import { EmptyState, PageHeader, UiButton, UiIconButton, UiInput, UiSegmented, UiSkeleton, UiToast, buttonClass, controlClass, iconButtonClass, menuItemClass, popoverClass, type SegmentedOption } from '../components/ui'
+import { EmptyState, PageHeader, UiButton, UiIconButton, UiSegmented, UiSkeleton, UiToast, buttonClass, controlClass, iconButtonClass, menuItemClass, popoverClass, type SegmentedOption } from '../components/ui'
 import { useCompactViewport } from '../composables/useCompactViewport'
 import { applyDensity, DENSITY_OPTIONS, densityState, type VisualDensity } from '../density'
 import { ambientCoverStore } from '../stores/ambientCoverStore'
@@ -1184,20 +1185,14 @@ onMounted(async () => {
 
       <div class="he-filter-bar he-glass-bar squircle relative z-30 flex flex-wrap items-center gap-2 rounded-2xl p-2">
         <div class="he-home-search flex min-w-0 flex-1 items-center gap-2" :class="compact ? 'w-full' : 'sm:max-w-lg'">
-          <UiInput
+          <LibrarySearch
             ref="searchInputRef"
             v-model="searchQuery"
-            type="text"
-            :size="compact ? 'lg' : 'md'"
-            placeholder="搜索标题、作者、标签或推文… (按 / 聚焦)"
-            aria-label="搜索标题或文件名"
-            class="min-w-0 flex-1 pointer-coarse:[&_input]:min-h-11"
-          >
-            <template #leading><Search :size="16" /></template>
-            <template v-if="searchQuery" #trailing>
-              <UiIconButton label="清空搜索" size="sm" @click="searchQuery = ''"><X :size="14" aria-hidden="true" /></UiIconButton>
-            </template>
-          </UiInput>
+            label="搜索标题或文件名"
+            clear-label="清空搜索"
+            :placeholder="compact ? '搜索媒体' : '搜索标题、作者、标签或推文… (按 / 聚焦)'"
+            class="min-w-0 flex-1"
+          />
 
           <button
             type="button"

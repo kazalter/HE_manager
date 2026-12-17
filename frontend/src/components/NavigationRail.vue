@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { themeState } from '../theme'
 import { Heart } from 'lucide-vue-next'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useRoute, type RouteLocationRaw } from 'vue-router'
@@ -164,7 +165,7 @@ onBeforeUnmount(() => window.clearTimeout(densityBadgeTimer))
         class="group flex min-w-0 items-center gap-2.5 rounded-xl px-1 py-1 focus-ring"
         :title="collapsed ? 'HE Manager 首页' : undefined"
       >
-        <span class="grid size-9 shrink-0 place-items-center rounded-xl squircle bg-gradient-to-br from-accent to-accent-glow text-[13px] font-bold tracking-wider text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_6px_16px_-4px_rgb(var(--color-accent)/0.65)] transition-transform duration-150 group-hover:scale-[1.04]">HE</span>
+        <span class="he-brand grid size-9 shrink-0 place-items-center rounded-xl squircle bg-gradient-to-br from-accent to-accent-glow text-[13px] font-bold tracking-wider text-on-accent shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_6px_16px_-4px_rgb(var(--color-accent)/0.65)] transition-transform duration-150 group-hover:scale-[1.04]">HE</span>
         <span v-if="!collapsed" class="min-w-0">
           <span class="block truncate text-body font-semibold leading-tight tracking-tight text-ink">HE Manager</span>
           <span class="block truncate text-[11px] text-subtle">个人媒体中心</span>
@@ -185,7 +186,7 @@ onBeforeUnmount(() => window.clearTimeout(densityBadgeTimer))
     </div>
 
     <!-- Command Palette Quick Launch -->
-    <div class="mt-3 shrink-0" :class="collapsed ? 'w-full flex justify-center' : 'px-0.5'">
+    <div v-if="themeState.design === 'classic'" class="mt-3 shrink-0" :class="collapsed ? 'w-full flex justify-center' : 'px-0.5'">
       <button
         type="button"
         class="flex h-9 items-center rounded-xl border border-line/70 bg-surface/45 text-meta text-subtle shadow-[inset_0_1px_0_var(--he-border-specular)] transition-all duration-150 hover:border-line-strong hover:bg-surface-2/70 hover:text-ink focus-ring"

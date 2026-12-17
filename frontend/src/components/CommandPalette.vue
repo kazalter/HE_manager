@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import type { User } from '../types'
-import { applyTheme, themeOptionsForMode, themeState, toggleColorMode } from '../theme'
+import { applyDesign, applyTheme, themeOptionsForMode, themeState, toggleColorMode } from '../theme'
 import { applyDensity, DENSITY_OPTIONS, densityState } from '../density'
 import { assistantPanelStore } from '../stores/assistantPanelStore'
 import { closeTopLayer } from '../utils/topLayer'
@@ -134,6 +134,19 @@ const allItems = computed<PaletteItem[]>(() => {
     icon: themeState.resolvedMode === 'dark' ? Sun : Moon,
     action: () => {
       toggleColorMode()
+      open.value = false
+    },
+  })
+
+  items.push({
+    id: 'action-toggle-design',
+    group: '外观快捷操作',
+    label: themeState.design === 'astryx' ? '切换到经典版' : '切换到 Astryx',
+    hint: '保留当前明暗模式与布局密度',
+    keywords: 'design classic astryx 经典版 界面风格',
+    icon: Palette,
+    action: () => {
+      applyDesign(themeState.design === 'astryx' ? 'classic' : 'astryx')
       open.value = false
     },
   })

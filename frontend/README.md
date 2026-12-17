@@ -2,6 +2,14 @@
 
 Vue 3 + TypeScript + Vite 前端。
 
+## 界面风格
+
+Web 默认使用 [Meta Astryx](https://github.com/meta/astryx) Neutral。可在「设置 → 界面主题与舒适度」或「更多 → 外观与舒适度」切换经典版，也可按 Ctrl/⌘ K 搜索「界面风格」。风格保存在浏览器的 `he-manager-design`，不影响已保存的明暗模式、强调色和画廊密度。
+
+- Vite 从官方 Neutral 主题生成共享色值。`src/astryx.css` 负责导航、卡片和表单样式。Figtree 字体随站点提供。
+- `src/components/ui/AstryxControl.vue` 按需加载官方 React 搜索框和分段控件。Vue 继续管理路由、筛选和播放器。缺少 CSS `@scope` 支持的浏览器自动使用原生控件。
+- `public/licenses` 收录 Astryx、Figtree、Lucide 和运行时依赖的许可。React、React DOM、Scheduler、StyleX 共用 `react.txt` 中的许可声明，三个 FormatJS 工具包共用 `formatjs.txt`。
+
 ## 本地开发
 
 ```powershell

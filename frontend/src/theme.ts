@@ -23,6 +23,9 @@ const STORAGE_KEY = 'he-manager-theme'
 const DEFAULT_THEME: ThemeId = 'midnight'
 export type ColorMode = 'light' | 'dark' | 'system'
 export type ResolvedColorMode = 'light' | 'dark'
+export type Design = 'astryx' | 'classic'
+const DESIGN_KEY = 'he-manager-design'
+const getDesign = (): Design => readStorage(DESIGN_KEY) === 'classic' ? 'classic' : 'astryx'
 const MODE_STORAGE_KEY = 'he-manager-color-mode'
 
 const readStorage = (key: string): string | null => {
@@ -188,8 +191,20 @@ export const buildThemeTokens = (accentHex: string, mode: ResolvedColorMode = 'd
 
 const tokenHex = (tokens: ThemeTokens, key: ThemeToken) => rgbToHex(tokens[key].split(' ').map(Number))
 
-const option = (id: string, name: string, description: string, mode: ResolvedColorMode = 'dark'): ThemeOption => {
-  const tokens = buildThemeTokens(THEME_ACCENTS[id]!, mode)
+declare const __HE_NEUTRAL__: Record<ResolvedColorMode, ThemeTokens>
+const neutral = __HE_NEUTRAL__
+const palette = (theme: string, mode: ResolvedColorMode, design: Design) => {
+  if (design === 'astryx' && theme === DEFAULT_THEME) return neutral[mode]
+  const original = buildThemeTokens(THEME_ACCENTS[theme] ?? theme, mode)
+  if (design === 'classic') return original
+  return {
+    ...neutral[mode],
+    accent: original.accent, 'accent-glow': original['accent-glow'], 'on-accent': original['on-accent'],
+  }
+}
+
+const option = (id: string, name: string, description: string, mode: ResolvedColorMode = 'dark', design: Design = 'classic'): ThemeOption => {
+  const tokens = palette(id, mode, design)
   return {
     id,
     name,
@@ -215,7 +230,9 @@ export const themes: ThemeOption[] = [
 ]
 
 export const themeOptionsForMode = (mode: ResolvedColorMode) => themes.map(theme =>
-  option(theme.id, theme.name, theme.description, mode))
+  themeState.design === 'astryx' && theme.id === DEFAULT_THEME
+    ? option(theme.id, '中性色', '使用 Astryx 的黑白对比和蓝色链接。', mode, 'astryx')
+    : option(theme.id, theme.name, theme.description, mode, themeState.design))
 
 /** Token values of a named theme (the same values style.css hard-codes). */
 export const namedThemeTokens = (themeId: string, mode: ResolvedColorMode = 'dark'): ThemeTokens | null =>
@@ -238,22 +255,36 @@ const syncThemeColorMeta = (tokens: ThemeTokens | null) => {
   if (meta && tokens) meta.content = tokenHex(tokens, 'background')
 }
 
-const state = reactive({ theme: getStoredTheme(), mode: getStoredColorMode(), resolvedMode: 'dark' as ResolvedColorMode })
+// initTheme runs before the app mounts. Standalone components can render
+// without loading the React integration until the shell opts in.
+const state = reactive({
+  design: 'classic' as Design,
+  theme: getStoredTheme(),
+  mode: getStoredColorMode(),
+  resolvedMode: 'dark' as ResolvedColorMode,
+})
 export const themeState = readonly(state)
 
 const renderTheme = () => {
   const root = document.documentElement
   state.resolvedMode = resolveColorMode(state.mode)
+  root.dataset.design = state.design
   root.dataset.colorMode = state.resolvedMode
   root.dataset.theme = state.theme.startsWith('#') ? 'custom' : state.theme
-  const tokens = namedThemeTokens(state.theme, state.resolvedMode) || buildThemeTokens(state.theme, state.resolvedMode)
+  const tokens = palette(state.theme, state.resolvedMode, state.design)
   for (const key of THEME_TOKENS) {
-    if (state.resolvedMode === 'light' || state.theme.startsWith('#')) root.style.setProperty(`--color-${key}`, tokens[key])
+    if (state.design === 'astryx' || state.resolvedMode === 'light' || state.theme.startsWith('#')) root.style.setProperty(`--color-${key}`, tokens[key])
     else root.style.removeProperty(`--color-${key}`)
   }
   syncThemeColorMeta(tokens)
   const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')
   if (meta) meta.content = state.resolvedMode
+}
+
+export const applyDesign = (design: Design) => {
+  state.design = design
+  writeStorage(DESIGN_KEY, design)
+  renderTheme()
 }
 
 export const applyTheme = (themeId: string, event?: MouseEvent) => {
@@ -312,6 +343,7 @@ export const toggleColorMode = (event?: MouseEvent) => {
 
 let initialized = false
 export const initTheme = () => {
+  state.design = getDesign()
   state.theme = getStoredTheme()
   state.mode = getStoredColorMode()
   renderTheme()
@@ -321,7 +353,8 @@ export const initTheme = () => {
     if (state.mode === 'system') renderTheme()
   })
   window.addEventListener('storage', event => {
-    if (event.key === STORAGE_KEY || event.key === MODE_STORAGE_KEY || event.key === null) {
+    if (event.key === DESIGN_KEY || event.key === STORAGE_KEY || event.key === MODE_STORAGE_KEY || event.key === null) {
+      state.design = getDesign()
       state.theme = getStoredTheme()
       state.mode = getStoredColorMode()
       renderTheme()
