@@ -520,3 +520,17 @@ test('ignore empty clip-only hints but retain parameter drags and available clip
   for (const m of orch.machines) await m.applyClickTrigger()
   assert.deepEqual(calls,['touch_drag3'])
 })
+
+test('a parameter-only drag stays discoverable when its empty animation is not on the pose allowlist', () => {
+  const { model } = makeParamModel({ touch_drag12: {} })
+  const states = [{ name: 'touch_idle12', actionId: 213, clip: null }]
+  const orch = new DragOrchestrator(model, { entries: [{
+    id: 49902212, draw_able_name: 'TouchDrag12', parameter: 'touch_drag12', offset_y: -50,
+    range: [0, 1], action_trigger: { type: 1, time: 0.1, num: 1, action: 'touch_idle12' },
+  }] }, () => false, { states })
+  orch.enablePlayActions = ['touch_idle', 'touch_idle8', 'touch_idle9']
+  assert.equal(orch.checkEnablePlay('touch_idle12'), false)
+  assert.equal(orch.zoneInteractable('touch_drag12'), true)
+  orch.machines[0].parameterName = 'missing'
+  assert.equal(orch.zoneInteractable('touch_drag12'), false)
+})

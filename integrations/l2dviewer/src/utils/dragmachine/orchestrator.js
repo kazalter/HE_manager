@@ -127,6 +127,11 @@ export class DragOrchestrator {
       ? at.action_list[Math.min(Math.max(m.actionListIndex, 1), at.action_list.length) - 1]?.action
       : at.action
     if (Array.isArray(action)) return action.some((a) => a && this.checkEnablePlay(a))
+    // The pose allowlist controls playback, not the drag's own parameter.
+    if (at.type === 1 && this._emptyActions.has(action) && !m.actionTriggerActive &&
+        (m.offsetX || m.offsetY) && m.hasParam()) {
+      return !(m.ignoreAction && this.isPlaying)
+    }
     // An empty button has no effect unless it changes parameters, exits a pose
     // or another machine listens to its click. Drags keep their own handles.
     if (
