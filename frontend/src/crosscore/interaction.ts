@@ -1,0 +1,43 @@
+import type { Point } from '../bd2/spineStage'
+
+export const library = '/l2d/models/crosscore'
+export type Rect = [number, number, number, number, number]
+export interface Action {
+  id: string
+  name: string
+  rects: Rect[]
+  hidden: boolean
+  activation: Record<string, number>
+  idle?: { anim: string; delay: number }
+  clicks: number[]
+  timeout: number
+  gesture: number
+  drag?: { speed: number; limitPerc: number }
+  audio: { file: string; text: string }[]
+}
+
+export function hitTest(actions: Action[], point: Point) {
+  // Later entries are on top. Rotate the point into each rect's local axes.
+  return actions.slice().reverse().find(action => action.rects.some(([x, y, width, height, angle]) => {
+    const radians = angle * Math.PI / 180
+    const c = Math.cos(radians), s = Math.sin(radians)
+    const dx = point.x - x, dy = point.y - y
+    return Math.abs(dx * c + dy * s) <= width / 2 && Math.abs(dy * c - dx * s) <= height / 2
+  }))
+}
+
+export function dragFraction(action: Action, dx: number, dy: number) {
+  const distance = action.gesture === 3 ? dx : -dy
+  const limit = Math.min(1, Math.max(0.05, action.drag?.limitPerc || 1))
+  return { limit, progress: Math.min(limit, Math.max(0, distance * (action.drag?.speed || 2) / 1000)) }
+}
+
+export interface Sequence { id: string; at: number; index: number }
+export function nextStep(action: Action, previous: Sequence | undefined, now: number) {
+  const index = previous && previous.id === action.id && now - previous.at <= action.timeout
+    ? previous.index + 1 : 0
+  const end = action.clicks[index] ?? 1
+  const start = end === 0 ? 1 : action.clicks[index - 1] ?? 0
+  const final = index + 1 >= action.clicks.length
+  return { index, start, end, final, next: final ? undefined : { id: action.id, index, at: now } }
+}

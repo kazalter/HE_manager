@@ -2,12 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import axios from 'axios'
 import { Check, ChevronRight, Download, Film, Heart, ListFilter, RefreshCw, Search, Settings2, UserRound, X } from 'lucide-vue-next'
-import { EmptyState, PageHeader, UiButton, UiSpinner, controlClass } from '../components/ui'
+import { EmptyState, UiButton, UiSpinner, controlClass } from '../components/ui'
 import { API_BASE_URL } from '../config'
 import { authState } from '../auth'
 import Bd2ViewerStage from '../bd2/Bd2ViewerStage.vue'
 import type { Bd2Character, Bd2Costume, Bd2Mode } from '../bd2/catalog'
 
+defineProps<{ embedded: boolean }>()
 const characters = ref<Bd2Character[]>([])
 const characterId = ref('')
 const costumeId = ref('')
@@ -194,8 +195,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="min-h-full">
-    <PageHeader title="BD2 动态">
-      <template #actions>
+    <Teleport to="#live2d-actions" :disabled="embedded">
+      <div class="flex flex-wrap justify-end gap-2" :class="{ 'page-gutter py-2': embedded }">
         <UiButton variant="ghost" size="sm" :disabled="loading" @click="loadCatalog">
           <template #icon><RefreshCw :size="16" /></template>刷新
         </UiButton>
@@ -205,10 +206,10 @@ onBeforeUnmount(() => {
         <UiButton v-if="isAdmin" variant="secondary" size="sm" :aria-expanded="assetsOpen" aria-controls="bd2-assets" @click="assetsOpen = !assetsOpen">
           <template #icon><Settings2 :size="16" /></template>素材管理
         </UiButton>
-      </template>
-    </PageHeader>
+      </div>
+    </Teleport>
 
-    <div class="page-gutter pb-10">
+    <div class="page-gutter pt-4 pb-10">
       <div class="page-container space-y-3.5">
         <section v-if="isAdmin && assetsOpen" id="bd2-assets" class="space-y-2 rounded-xl border border-line bg-surface px-4 py-3" aria-label="素材管理">
           <label class="block text-meta text-muted" for="bd2-download-path">基础 Spine 素材目录</label>
@@ -219,7 +220,7 @@ onBeforeUnmount(() => {
             </UiButton>
           </div>
         </section>
-        <section v-if="isAdmin && download.status !== 'idle'" class="space-y-2 rounded-xl border border-line bg-surface px-4 py-3" aria-label="素材导入状态">
+        <section v-if="isAdmin && download.status && download.status !== 'idle'" class="space-y-2 rounded-xl border border-line bg-surface px-4 py-3" aria-label="素材导入状态">
           <div v-if="downloadBusy" class="flex flex-wrap items-center justify-between gap-2" role="status">
             <span class="text-caption text-muted">{{ download.status === 'cancelling' ? '正在取消' : steps[download.step || ''] || '正在准备' }}
             <template v-if="download.files_total"> · {{ download.files_done || 0 }}/{{ download.files_total }} 个文件</template>

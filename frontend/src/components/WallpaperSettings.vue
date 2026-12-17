@@ -98,7 +98,7 @@ async function stop() {
 <template>
   <section class="space-y-3 rounded-2xl border border-line bg-surface-1 p-5" aria-labelledby="wallpaper-settings">
     <h2 id="wallpaper-settings" class="text-lg font-semibold">桌面壁纸</h2>
-    <p class="text-body text-muted">在碧蓝航线页面选择皮肤并调整画面，然后选择“设为壁纸”。</p>
+    <p class="text-body text-muted">在 Live2D 的「碧蓝航线」页选择皮肤并调整画面，然后选择“设为壁纸”。</p>
     <label class="flex items-center gap-3 text-body"><input type="checkbox" :checked="state.pauseWhenCovered" :disabled="busy" @change="preference" />其他应用在前台时暂停壁纸</label>
     <label class="flex items-center gap-3 text-body"><input type="checkbox" :checked="state.muted !== false" :disabled="busy" @change="updatePreference({ muted: ($event.target as HTMLInputElement).checked })" />壁纸静音</label>
     <label class="flex items-center gap-3 text-body"><input type="checkbox" :checked="state.keepInTray !== false" :disabled="busy" @change="updatePreference({ keepInTray: ($event.target as HTMLInputElement).checked })" />关闭主窗口时最小化到系统托盘并保持壁纸运行</label>

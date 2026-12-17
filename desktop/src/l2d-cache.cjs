@@ -7,6 +7,7 @@ const BLOCKED_ROUTES = new Set(['/l2d/models/manifest.json', '/l2d/models/sessio
 
 function canCache(pathname) {
   if (typeof pathname !== 'string' || !pathname.startsWith('/l2d/models/')) return false;
+  if (pathname.startsWith('/l2d/models/crosscore/')) return false;
   if (BLOCKED_ROUTES.has(pathname) || pathname.startsWith('/l2d/models/import/')) return false;
   if (pathname.includes('..') || pathname.includes('\\')) return false;
   const segments = pathname.slice('/l2d/models/'.length).split('/').filter(Boolean);

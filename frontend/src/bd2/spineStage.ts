@@ -46,6 +46,8 @@ export interface Stage {
 }
 
 interface Hooks {
+  // Same-origin model sessions also work through the Vite /l2d/models proxy.
+  assetBase?: string
   frame?(stage: Stage, delta: number): void
   posed?(stage: Stage, delta: number): void
   draw?(stage: Stage, delta: number): void
@@ -109,10 +111,11 @@ export async function mountSpine(
       else reject(error)
     }
     signal.addEventListener('abort', abort, { once: true })
-    const skeletonUrl = bd2Url(source.skeleton_url)
+    const base = hooks.assetBase ?? API_BASE_URL
+    const skeletonUrl = base + source.skeleton_url
     const config = {
       ...(skeletonUrl.split('?')[0]?.endsWith('.json') ? { jsonUrl: skeletonUrl } : { binaryUrl: skeletonUrl }),
-      atlasUrl: bd2Url(source.atlas_url),
+      atlasUrl: base + source.atlas_url,
       animation,
       showControls: false,
       // 4.1's dispose() assumes its loading screen exists. The layer stays

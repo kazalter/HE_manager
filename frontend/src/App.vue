@@ -238,7 +238,7 @@ onBeforeUnmount(() => {
       :class="isEmbed ? 'overflow-hidden' : 'overflow-y-auto overflow-x-hidden custom-scrollbar'"
     >
       <router-view v-slot="{ Component }"><transition name="page-fade" mode="out-in"><component :is="Component" /></transition></router-view>
-      <div v-if="!isEmbed && route.path !== '/assistant'" class="h-10 w-full"></div>
+      <div v-if="!isEmbed && route.path !== '/assistant' && route.name !== 'live2d'" class="h-10 w-full"></div>
     </main>
     <AssistantSidebar
       v-if="showAssistantHost"

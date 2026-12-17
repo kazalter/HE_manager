@@ -1,0 +1,200 @@
+"""Authenticated Spine library shared with the optional CrossCore importer."""
+import json
+import os
+import re
+import tempfile
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+
+from .. import auth
+
+router = APIRouter(prefix="/l2d/models/crosscore", tags=["live2d"])
+_ID = re.compile(r"[a-zA-Z0-9_-]{1,180}")
+_TEXTURE = re.compile(r"[\w -][\w .-]*\.png", re.I)
+_SOUND = re.compile(r"[\w -][\w .-]*\.(?:wav|mp3|ogg|m4a)", re.I)
+
+
+def _root() -> Path:
+    return Path(os.getenv("HE_CROSSCORE_DIR", "/mnt/hdd/.he-manager/crosscore")).expanduser()
+
+
+def _read(path, default):
+    if not path.is_file() or path.is_symlink():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (ValueError, OSError):
+        raise HTTPException(422, "无法读取交错战线配置，请检查素材文件") from None
+
+
+def _assets(key):
+    if not _ID.fullmatch(key):
+        raise HTTPException(404, "未找到装束")
+    folder = _root() / "skins" / key
+    if (folder / "assets").is_dir():
+        folder /= "assets"
+    if not folder.resolve().is_relative_to(_root().resolve()) or folder.is_symlink() or folder.parent.is_symlink():
+        raise HTTPException(404, "未找到装束")
+    return folder
+
+
+def _local_path(folder, name):
+    path = folder / name
+    if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(folder.resolve()):
+        raise HTTPException(404, "装束文件缺失，请检查贴图、骨骼和语音文件")
+    return path
+
+
+def _index():
+    return {row["id"]: row for row in _read(_root() / "catalog.json", [])
+            if _ID.fullmatch(row["id"])}
+
+
+@router.get("/status")
+def import_status():
+    root = _root()
+    try:
+        pending = (root / "request").read_text(encoding="utf8")
+    except FileNotFoundError:
+        pending = None
+    try:
+        online = time.time() - (root / "heartbeat").stat().st_mtime < (630 if pending else 30)
+    except FileNotFoundError:
+        online = False
+    job = _read(root / "status.json", {})
+    if pending and job.get("id") != pending:
+        job = {"id": pending, "state": "queued"}
+    return {"online": online, "pending": pending, "job": job}
+
+
+@router.get("/catalog")
+def list_skins():
+    rows = _index()
+    base = _root() / "skins"
+    if base.is_dir() and not base.is_symlink():
+        for folder in sorted(base.iterdir()):
+            if not _ID.fullmatch(folder.name) or not folder.is_dir() or folder.is_symlink():
+                continue
+            path = _assets(folder.name)
+            if not all((path / f"character.{ext}").is_file() for ext in ("json", "atlas")):
+                continue
+            if folder.name not in rows:
+                rows[folder.name] = {"id": folder.name, "character": folder.name, "name": "本地装束",
+                                     "actions": int((path / "actions.json").is_file())}
+            rows[folder.name]["installed"] = True
+    return {"skins": list(rows.values()), **import_status()}
+
+
+@router.post("/{key}/import", status_code=202)
+def enqueue(key: str, _admin=Depends(auth.require_admin)):
+    if key not in _index():
+        raise HTTPException(404, "装束不在导入清单中")
+    if _assets(key).exists():
+        raise HTTPException(409, "装束目录已存在，请刷新图鉴或检查目录")
+    if not import_status()["online"]:
+        raise HTTPException(503, "导入服务未运行，已导入的装束仍可播放")
+    # Publish the complete key atomically, with a single slot shared by all admins.
+    with tempfile.NamedTemporaryFile(dir=_root(), delete=False) as temp:
+        temp.write(key.encode("ascii"))
+    try:
+        os.link(temp.name, _root() / "request")
+    except FileExistsError:
+        raise HTTPException(409, "已有导入任务，请稍后再试") from None
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
+    return {"id": key}
+
+
+def _actions(folder):
+    data = _read(folder / "actions.json", {})
+    ui = _read(folder / "spine.json", {}).get("ui") or {}
+    ox, oy = ui.get("pos") or [0, 0]
+    scale = ui.get("scale") or 1
+    result = []
+    for item in data.get("items", []):
+        # Wallpaper exports are already in skeleton coordinates. Workshop
+        # extraction folders instead contain prefab positions and audio IDs.
+        raw = "sName" in item
+        name = item.get("sName") if raw else item.get("name")
+        if not name or name == "in":
+            continue
+        content = (item.get("content") or {}) if raw else item
+        rects = []
+        for area in item.get("areas" if raw else "rects", []):
+            if len(area) < 4:
+                continue
+            x, y, w, h, *angle = map(float, area)
+            if raw:
+                x, y, w, h = (x - ox) / scale, (y - oy) / scale, w / scale, h / scale
+            if w > 0 and h > 0:
+                rects.append([x, y, w, h, angle[0] if angle else 0])
+        if not rects:
+            continue
+        change = content.get("changeIdle")
+        if isinstance(change, list) and change:
+            change = {"anim": change[0], "delay": change[1] if len(change) > 1 else 0}
+        lines = [(data.get("audio") or {}).get(str(a), {}) for a in item.get("audioId", [])] if raw else item.get("audio", [])
+        audio = []
+        for line in lines:
+            filename = line.get("file") or (str(line.get("cue") or "") + ".wav")
+            if not _SOUND.fullmatch(filename) or not (folder / "voice" / filename).is_file():
+                filename = ""
+            audio.append({"file": filename, "text": "" if item.get("hideTxt") else line.get("text", "")})
+        # The source expresses short multi-click windows in seconds.
+        timeout = float(content.get("clickTime") or 3)
+        result.append({
+            "id": str(item.get("index", len(result))), "name": name, "rects": rects,
+            "hidden": bool(content.get("isHide")), "activation": content.get("activation") or {},
+            "idle": change, "clicks": content.get("clicks") or [], "timeout": timeout * 1000 if timeout <= 60 else timeout,
+            "gesture": item.get("gesture") or 0, "drag": content.get("gestureDatas"), "audio": audio,
+        })
+    return result
+
+
+def _atlas(folder):
+    atlas = _local_path(folder, "character.atlas")
+    # Every atlas page starts a new paragraph. Never let a model request
+    # arbitrary relative paths or remote URLs from the authenticated viewer.
+    pages = []
+    first = True
+    for line in atlas.read_text(encoding="utf-8-sig").splitlines():
+        name = line.strip()
+        if not name:
+            first = True
+        elif first:
+            if not _TEXTURE.fullmatch(name):
+                raise HTTPException(422, "图集包含无效的贴图名")
+            _local_path(folder, name)
+            pages.append(name)
+            first = False
+    if not pages:
+        raise HTTPException(422, "图集没有可用贴图")
+    return atlas
+
+
+@router.get("/{key}/scene")
+def scene(key: str):
+    folder = _assets(key)
+    _local_path(folder, "character.json")
+    try:
+        _atlas(folder)
+        return {"actions": _actions(folder)}
+    except (TypeError, KeyError, IndexError, ValueError, AttributeError, OSError):
+        raise HTTPException(422, "无法读取装束的图集或互动配置") from None
+
+
+@router.get("/{key}/files/{name:path}")
+def asset(key: str, name: str):
+    folder = _assets(key)
+    if name == "character.atlas":
+        path = _atlas(folder)
+    elif name == "character.json" or _TEXTURE.fullmatch(name):
+        path = _local_path(folder, name)
+    elif name.startswith("voice/") and _SOUND.fullmatch(name[6:]):
+        path = _local_path(folder, name)
+    else:
+        raise HTTPException(404, "未找到素材")
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})

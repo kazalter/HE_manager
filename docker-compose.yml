@@ -77,6 +77,21 @@ services:
       retries: 3
       start_period: 10s
 
+  crosscore:
+    profiles: ["crosscore"]
+    build: ./integrations/crosscore
+    image: he-manager-crosscore:local
+    restart: unless-stopped
+    read_only: true
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 2g
+    pids_limit: 96
+    tmpfs: [/tmp]
+    volumes:
+      - /mnt/hdd/.he-manager/crosscore:/library
+
   frontend:
     image: nginx:1.27-alpine
     depends_on:

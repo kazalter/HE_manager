@@ -27,6 +27,7 @@ from .routers import dedup as dedup_routes
 from .routers import external as external_routes
 from .routers import discard as discard_routes
 from .routers import l2d as l2d_routes
+from .routers import crosscore as crosscore_routes
 from .routers import manga_chapters
 from .routers import media as media_routes
 from .routers import opds as opds_routes
@@ -140,6 +141,7 @@ app.include_router(media_routes.router)
 app.include_router(manga_chapters.router)
 app.include_router(opds_routes.router)
 app.include_router(webdav_routes.router)
+app.include_router(crosscore_routes.router)
 app.include_router(l2d_routes.router)
 app.include_router(discard_routes.router)
 app.include_router(audio_routes.router)

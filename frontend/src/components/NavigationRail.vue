@@ -21,7 +21,6 @@ import {
   PanelLeftOpen,
   Search,
   Settings,
-  Sparkles,
   Star,
   Tags,
   Users,
@@ -97,8 +96,7 @@ const navSections = computed(() => {
       items: [
         { to: '/downloads', label: '下载任务', icon: Download },
         { to: '/stats', label: '统计看板', icon: BarChart3 },
-        { to: '/bd2-spine', label: 'BD2 动态', icon: Sparkles },
-        { to: '/live2d', label: '碧蓝航线', icon: Palette },
+        { to: '/live2d', label: 'Live2D', icon: Palette },
         { to: '/dedup', label: '重复管理', icon: CopyMinus, admin: true },
         { to: '/discarded', label: '丢弃记录', icon: ArchiveX, admin: true },
       ],

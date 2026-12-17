@@ -9,6 +9,8 @@ test('canCache admits model assets and rejects manifest, session, import, and tr
   assert.equal(canCache('/l2d/models/lafei/lafeiii_3/lafeiii_3.moc3'), true);
   assert.equal(canCache('/l2d/models/lafei/lafeiii_3/textures/texture_00.png'), true);
   assert.equal(canCache('/l2d/models/manifest.json'), false);
+  assert.equal(canCache('/l2d/models/crosscore/catalog'), false);
+  assert.equal(canCache('/l2d/models/crosscore/status'), false);
   assert.equal(canCache('/l2d/models/session'), false);
   assert.equal(canCache('/l2d/models/import/lafeiii_3'), false);
   assert.equal(canCache('/l2d/models/lafei/../secret'), false);

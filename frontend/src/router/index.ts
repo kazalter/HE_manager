@@ -92,8 +92,7 @@ const router = createRouter({
     {
       path: '/bd2-spine',
       name: 'bd2-spine',
-      meta: { title: 'BD2 动态' },
-      component: () => import('../views/Bd2SpineView.vue'),
+      redirect: to => ({ name: 'live2d', query: { ...to.query, game: 'bd2' }, hash: to.hash }),
     },
     {
       path: '/bd2-spine/embed',
@@ -101,7 +100,7 @@ const router = createRouter({
       meta: { title: 'BD2 动态嵌入' },
       component: () => import('../views/EmbedSpineView.vue'),
     },
-    { path: '/live2d', name: 'live2d', meta: { title: '碧蓝航线' }, component: () => import('../views/Live2dView.vue') },
+    { path: '/live2d', name: 'live2d', meta: { title: 'Live2D' }, component: () => import('../views/Live2dHub.vue') },
     {
       path: '/:pathMatch(.*)*',
       redirect: '/',

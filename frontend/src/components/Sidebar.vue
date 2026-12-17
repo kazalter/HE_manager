@@ -79,7 +79,7 @@ const sections = computed(() => ([
     label: '系统与工具',
     items: [
       { to: '/downloads', label: '下载任务', icon: Download },
-      { to: '/bd2-spine', label: 'BD2 动态', icon: Box },
+      { to: '/live2d', label: 'Live2D', icon: Box },
       { to: '/stats', label: '统计看板', icon: BarChart3 },
       { to: '/discarded', label: '丢弃记录', icon: ArchiveX, admin: true },
       { to: '/dedup', label: '重复管理', icon: CopyMinus, admin: true },

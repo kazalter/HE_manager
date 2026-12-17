@@ -499,7 +499,9 @@ async function protocolHandler(request) {
       operation = 'proxy-headers';
       const headers = new Headers(request.headers);
       const isLive2d = url.pathname.startsWith('/l2d/models/');
-      if (isLive2d && !['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed', { status: 405 });
+      const skinImport = request.method === 'POST' && headers.has('x-he-generation') &&
+        /^\/l2d\/models\/crosscore\/[a-z0-9_-]+\/import$/.test(url.pathname);
+      if (isLive2d && !skinImport && !['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed', { status: 405 });
       const generation = headers.get('x-he-generation') || url.searchParams.get('he_session') || (isLive2d ? session.snapshot().generation : null);
       if (headers.has('x-he-generation') && url.searchParams.has('he_session') && headers.get('x-he-generation') !== url.searchParams.get('he_session')) throw new SessionError(409, '资源会话已改变');
       url.searchParams.delete('he_session');

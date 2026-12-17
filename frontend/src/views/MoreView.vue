@@ -32,8 +32,7 @@ const links: MoreLinkItem[] = [
   { to: '/creators', label: '作者', hint: '浏览关注的创作者', icon: Book, group: 'library' },
   { to: '/tags', label: '标签', hint: '按标签整理媒体', icon: Tags, group: 'library' },
   { to: '/stats', label: '数据看板', hint: '查看媒体库概览', icon: BarChart3, group: 'tools' },
-  { to: '/bd2-spine', label: '角色鉴赏', hint: '浏览角色动画', icon: Sparkles, group: 'library' },
-  { to: '/live2d', label: '碧蓝航线', hint: '浏览碧蓝航线皮肤', icon: Palette, group: 'library' },
+  { to: '/live2d', label: 'Live2D', hint: '碧蓝航线、棕色尘埃 2、交错战线', icon: Palette, group: 'library' },
   { to: '/settings', label: '设置', hint: '目录、同步与外观', icon: Settings, group: 'tools' },
 ]
 const adminLinks: MoreLinkItem[] = [
