@@ -295,7 +295,8 @@ def _bd2_skip_asset(asset_id: str, spine_to_char: dict[str, str]) -> bool:
 # Subsequent: `git fetch --prune origin` + `git reset --hard origin/master`
 #              re-uses the local pack store; only the deltas come down.
 #
-# Proxy: 127.0.0.1:7897 (socks5 primary, http fallback).  The proxy is written
+# Proxy: Windows defaults to localhost. An empty Git proxy follows the gateway.
+# The setting is written
 # into the *local* repo's .git/config (not the user's global git config), so
 # other repositories are untouched.
 
@@ -383,9 +384,12 @@ def _bd2_proxy_url(scheme: str) -> str:
     """Return ``scheme://host:port`` for git proxy config.
 
     Read from env on every call so operators can change the proxy without
-    restarting the backend.  Defaults stay 127.0.0.1:7897.
+    restarting the backend. Empty values override stale Git proxy settings.
     """
-    host = os.getenv("HE_BD2_PROXY_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    default_host = "127.0.0.1" if os.name == "nt" else ""
+    host = os.getenv("HE_BD2_PROXY_HOST", default_host).strip()
+    if not host:
+        return ""
     port = os.getenv("HE_BD2_PROXY_PORT", "7897").strip() or "7897"
     return f"{scheme}://{host}:{port}"
 

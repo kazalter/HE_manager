@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
-import { Check, CheckCircle2, FolderOpen, FolderPlus, HardDrive, Layers, Pipette, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { ArrowUpRight, Router as RouterIcon, Check, CheckCircle2, FolderOpen, FolderPlus, HardDrive, Layers, Pipette, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { EmptyState, PageHeader, SectionHeader, UiBadge, UiButton, UiCard, UiIconButton, UiModal, UiSpinner, controlClass, fieldHintClass, fieldLabelClass } from '../components/ui'
 import { API_BASE_URL } from '../config'
 import { applyTheme, themeState, themeOptionsForMode } from '../theme'
@@ -29,7 +29,9 @@ const showAddModal = ref(false)
 const selectedTheme = computed(() => themeState.theme)
 const themes = computed(() => themeOptionsForMode(themeState.resolvedMode))
 const scanToast = ref<string | null>(null)
+const openClashBase = (import.meta.env.VITE_OPENCLASH_BASE || '').replace(/\/+$/, '')
 const externalProxy = ref('')
+const savedProxy = ref('')
 const loadingProxy = ref(false)
 const savingProxy = ref(false)
 const testingProxy = ref(false)
@@ -73,6 +75,7 @@ const fetchExternalProxy = async () => {
   try {
     const res = await axios.get(`${API_BASE_URL}/external/proxy`)
     externalProxy.value = res.data.proxy || ''
+    savedProxy.value = externalProxy.value
   } catch (err) {
     console.error('无法读取外部收藏代理设置:', err)
     proxyError.value = '无法读取代理设置，请检查后端连接。'
@@ -91,6 +94,7 @@ const saveExternalProxy = async () => {
       proxy: externalProxy.value.trim()
     })
     externalProxy.value = res.data.proxy || ''
+    savedProxy.value = externalProxy.value
     proxySaved.value = true
     window.setTimeout(() => {
       proxySaved.value = false
@@ -607,7 +611,7 @@ onUnmounted(() => {
 
           <!-- 外部收藏代理 -->
           <section id="settings-proxy" v-show="showSection('settings-proxy')" class="scroll-mt-6">
-            <SectionHeader title="网络代理" description="统一用于 WNACG、X 收藏和 Pawchive 的服务端请求">
+            <SectionHeader title="网络代理" description="管理 WNACG、X 收藏和 Pawchive 的网络连接">
               <template #actions>
                 <span v-if="loadingProxy" role="status" class="flex items-center gap-1.5 text-meta text-subtle">
                   <UiSpinner :size="14" label="正在读取" /> 正在读取
@@ -618,8 +622,25 @@ onUnmounted(() => {
               </template>
             </SectionHeader>
             <UiCard padding="md">
+              <div v-if="openClashBase" class="mb-5 border-b border-border pb-5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <RouterIcon :size="19" class="text-accent" aria-hidden="true" />
+                  <h3 class="font-semibold text-ink">OpenClash</h3>
+                  <span v-if="!loadingProxy && !proxyError" class="text-meta text-muted">
+                    {{ savedProxy ? '外部收藏使用独立代理' : '外部收藏跟随网关分流' }}
+                  </span>
+                </div>
+                <p class="mt-2 text-meta text-muted">在家庭网络中登录 OpenWrt，进入 MetaCubeXD 切换节点、查看延迟和连接。修改策略会影响其他联网设备。</p>
+                <div class="mt-3 flex flex-wrap gap-3">
+                  <a v-for="link in [{ path: 'client', label: '运行状态与节点' }, { path: 'config-subscribe', label: '管理订阅' }]"
+                     :key="link.path" :href="openClashBase + '/' + link.path" target="_blank" rel="noopener noreferrer"
+                     class="inline-flex items-center gap-1 rounded-lg bg-accent/10 px-3 py-2 text-meta font-medium text-accent hover:bg-accent/20">
+                    {{ link.label }} <ArrowUpRight :size="15" aria-hidden="true" />
+                  </a>
+                </div>
+              </div>
               <form @submit.prevent="saveExternalProxy">
-                <label for="external-favorites-proxy" :class="fieldLabelClass">HTTP 代理地址</label>
+                <label for="external-favorites-proxy" :class="fieldLabelClass">独立 HTTP 代理（可选）</label>
                 <div class="flex flex-col gap-3 sm:flex-row">
                   <input
                     id="external-favorites-proxy"
@@ -641,7 +662,7 @@ onUnmounted(() => {
                     </UiButton>
                   </div>
                 </div>
-                <p :class="fieldHintClass">留空表示直连。支持无账号密码的 HTTP 代理；该设置也会用于 Pawchive 登录、作者列表和媒体请求。</p>
+                <p :class="fieldHintClass">留空并保存后使用服务器默认网络。仅在需要单独分流时填写无需认证的 HTTP 代理。</p>
                 <p
                   v-if="proxyTestMessage"
                   :role="proxyTestSucceeded ? 'status' : 'alert'"
