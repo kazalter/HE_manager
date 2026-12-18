@@ -83,6 +83,53 @@ def import_status():
     return {"online": online, "pending": pending, "job": job}
 
 
+def _preview_pack():
+    # Opt-in read-only sibling volume. No client-controlled URL, file name or root.
+    setting = os.getenv("HE_CROSSCORE_PREVIEWS")
+    if not setting:
+        return None, {}
+    root = Path(setting)
+    if not root.is_absolute() or root.is_symlink() or not root.is_dir():
+        return None, {}
+    try:
+        index = _read(root / "index.json", {})
+    except HTTPException:
+        return None, {}
+    if not isinstance(index, dict) or index.get("version") != 1:
+        return None, {}
+    return root, index
+
+
+def _revision(index, group, key):
+    group = index.get(group)
+    value = group.get(key) if isinstance(group, dict) else None
+    return value if isinstance(value, str) and re.fullmatch("[a-f0-9]{64}", value) else None
+
+
+@router.get("/previews/{group}/{key}")
+def preview(group: str, key: str):
+    root, index = _preview_pack()
+    if (not root or group not in ("covers", "backgrounds") or not _ID.fullmatch(key)
+            or not _revision(index, group, key)):
+        raise HTTPException(404, "无可用预览")
+    if group == "covers":
+        if _index().get(key, {}).get("transition"):
+            raise HTTPException(404, "无可用预览")
+        folder = _assets(key)
+        for name in ("character.json", "character.atlas"):
+            _local_path(folder, name)
+    elif key not in ("street", "yard"):
+        raise HTTPException(404, "无可用背景")
+    directory = root / group
+    if directory.is_symlink() or not directory.resolve().is_relative_to(root.resolve()):
+        raise HTTPException(404, "无可用预览")
+    path = _local_path(directory, key + ".jpg")
+    if not 0 < path.stat().st_size <= (512 if group == "covers" else 2048) * 1024:
+        raise HTTPException(404, "无可用预览")
+    return FileResponse(path, media_type="image/jpeg",
+                        headers={"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff"})
+
+
 @router.get("/catalog")
 def list_skins():
     rows = _index()
@@ -114,7 +161,16 @@ def list_skins():
                 rows[folder.name].get("voice") and not rows[folder.name].get("still")
                 and path == folder and not (path / "voice").exists()
             )
-    return {"skins": [row for row in rows.values() if not row.get("transition")], **import_status()}
+    result = {"skins": [row for row in rows.values() if not row.get("transition")], **import_status()}
+    _, index = _preview_pack()
+    if index:
+        for row in result["skins"]:
+            revision = _revision(index, "covers", row["id"])
+            if revision and row.get("installed") and not row.get("still"):
+                row["preview"] = revision
+        result["backgrounds"] = {k: rev for k in ("street", "yard")
+                                 if (rev := _revision(index, "backgrounds", k))}
+    return result
 
 
 @router.post("/{key}/import", status_code=202)

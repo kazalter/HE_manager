@@ -270,3 +270,34 @@ def test_native_programmatic_actions_and_object_targets(client, tmp_path):
     assert prop["object"] == {"rect": [2, 3, 4, 5, 0], "targets": [[88, -45, "hit"]],
                               "slots": ["cap"], "radius": 20}
     assert prop["rects"] == [[8, 2, 20, 40, 0]]
+
+def test_preview_pack_is_opt_in_and_only_advertises_installed_outfits(client, tmp_path, monkeypatch):
+    fixture_files(tmp_path / "skins/sample")
+    pack = tmp_path / "previews"
+    (pack / "covers").mkdir(parents=True)
+    (pack / "backgrounds").mkdir()
+    (pack / "covers/sample.jpg").write_bytes(b"example")
+    (pack / "covers/second.jpg").write_bytes(b"uninstalled")
+    (pack / "backgrounds/street.jpg").write_bytes(b"background")
+    rev = "a" * 64
+    (pack / "index.json").write_text(json.dumps({
+        "version": 1, "covers": {"sample": rev, "second": rev},
+        "backgrounds": {"street": rev, "yard": "bad", "unexpected": rev},
+    }))
+    monkeypatch.delenv("HE_CROSSCORE_PREVIEWS", raising=False)
+    assert client.get("previews/covers/sample").status_code == 404
+    monkeypatch.setenv("HE_CROSSCORE_PREVIEWS", str(pack))
+    catalog = client.get("catalog").json()
+    assert catalog["skins"][0]["preview"] == rev
+    assert "preview" not in catalog["skins"][1]
+    assert catalog["backgrounds"] == {"street": rev}
+    assert client.get("previews/backgrounds/street").content == b"background"
+    preview = client.get("previews/covers/sample")
+    assert preview.content == b"example"
+    assert "private" in preview.headers["cache-control"]
+    for path in ("covers/second", "covers/sample.jpg", "covers/%2E%2E", "covers/x",
+                 "backgrounds/yard", "backgrounds/unexpected", "other/sample"):
+        assert client.get("previews/" + path).status_code == 404
+    (pack / "index.json").write_text("broken")
+    assert "preview" not in client.get("catalog").json()["skins"][0]
+    assert client.get("previews/covers/sample").status_code == 404
