@@ -1,7 +1,7 @@
 # HE Manager stack for the Linux mini-host (x86_64 / N100).
 #
 #   Prepare now in a VM:   docker compose build && docker compose up -d
-#   On the real host:      mount the media HDD first (see below), then the same.
+#   On the real host:      mount the media SSD first (see below), then the same.
 #
 # The backend stays directly reachable on port 8010. The web frontend is served
 # by nginx directly on the LAN (default port 8011); no host-name mapping needed.
@@ -36,7 +36,8 @@ services:
       HE_PAWCHIVE_STREAM_SECRET: "${HE_PAWCHIVE_STREAM_SECRET:-}"
       HE_THUMBNAIL_ACCEL_PREFIX: "/_internal_thumbnails"
       HE_MEDIA_ACCEL_PREFIX: "/_internal_media"
-      HE_MEDIA_ACCEL_ROOT: "/mnt/hdd"
+      HE_MEDIA_ACCEL_ROOT: "/mnt/ssd/hhh"
+      HE_ASSISTANT_MEDIA_ROOTS: "/mnt/ssd/hhh"
       # Optional, read-only preview directory under the existing media mount.
       HE_CROSSCORE_PREVIEWS: "${HE_CROSSCORE_PREVIEWS:-}"
       HE_AI_CONFIG_PATH: "/data/deepseek.json"
@@ -59,11 +60,9 @@ services:
       # the UI isn't blank on first boot after a move.
       - ./volumes/thumbnails:/srv/.thumbnails
       - ./volumes/covers:/covers
-      # The external media HDD. Mount it on the HOST first (fstab by UUID, e.g.
-      # /mnt/hdd), then expose the SAME path into the container. Because the
-      # container path == host path == /mnt/hdd, the DB's download_root_path /
-      # absolute_path columns are rewritten to /mnt/hdd/... once and stay valid.
-      - /mnt/hdd:/mnt/hdd
+      # Media is on the SSD. The auxiliary mount is empty when HDD1 is offline.
+      - {type: bind, source: /mnt/ssd, target: /mnt/ssd, bind: {create_host_path: false}}
+      - {type: bind, source: /mnt/heaux, target: /mnt/hdd, bind: {create_host_path: false}}
     mem_limit: 2g
     pids_limit: 512
     stop_grace_period: 30s
@@ -108,7 +107,7 @@ services:
       - ./frontend/dist:/usr/share/nginx/html:ro
       - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ./volumes/thumbnails:/srv/.thumbnails:ro
-      - /mnt/hdd:/mnt/hdd:ro
+      - {type: bind, source: /mnt/ssd/hhh, target: /mnt/ssd/hhh, read_only: true, bind: {create_host_path: false}}
     mem_limit: 256m
     pids_limit: 128
     logging:
