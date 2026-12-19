@@ -12,6 +12,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from app.services import bd2_runtime as main_mod
 
@@ -164,6 +165,18 @@ class Bd2ProgressRegexTest(unittest.TestCase):
 
 
 class Bd2ProxyConfigTest(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Windows keeps its local default")
+    def test_gateway_default_overrides_stale_proxy(self):
+        with patch.dict(os.environ), tempfile.TemporaryDirectory() as tmp:
+            os.environ.pop("HE_BD2_PROXY_HOST", None)
+            self.assertEqual(main_mod._bd2_proxy_url("http"), "")
+            subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+            subprocess.run(["git", "config", "http.proxy", "http://127.0.0.1:7897"], cwd=tmp, check=True)
+            main_mod._bd2_apply_git_proxy(tmp)
+            for key in ("http.proxy", "https.proxy"):
+                value = subprocess.check_output(["git", "config", "--local", key], cwd=tmp)
+                self.assertEqual(value.strip(), b"")
+
     def test_proxy_written_to_local_config(self):
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["git", "init", "--bare"], cwd=tmp, check=True, capture_output=True)
