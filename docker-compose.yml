@@ -37,6 +37,8 @@ services:
       HE_THUMBNAIL_ACCEL_PREFIX: "/_internal_thumbnails"
       HE_MEDIA_ACCEL_PREFIX: "/_internal_media"
       HE_MEDIA_ACCEL_ROOT: "/mnt/hdd"
+      # Optional, read-only preview directory under the existing media mount.
+      HE_CROSSCORE_PREVIEWS: "${HE_CROSSCORE_PREVIEWS:-}"
       HE_AI_CONFIG_PATH: "/data/deepseek.json"
       HF_HOME: "/data/huggingface"
       SENTENCE_TRANSFORMERS_HOME: "/data/huggingface"

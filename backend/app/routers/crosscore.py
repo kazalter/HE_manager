@@ -100,6 +100,13 @@ def _preview_pack():
     return root, index
 
 
+def _backdrop_keys(index):
+    # Never use display names from the pack to resolve files.
+    for key in ("street", "yard", *(f"menu_{i:02}" for i in range(1, 34))):
+        if _revision(index, "backgrounds", key):
+            yield key
+
+
 def _revision(index, group, key):
     group = index.get(group)
     value = group.get(key) if isinstance(group, dict) else None
@@ -118,7 +125,7 @@ def preview(group: str, key: str):
         folder = _assets(key)
         for name in ("character.json", "character.atlas"):
             _local_path(folder, name)
-    elif key not in ("street", "yard"):
+    elif key not in _backdrop_keys(index):
         raise HTTPException(404, "无可用背景")
     directory = root / group
     if directory.is_symlink() or not directory.resolve().is_relative_to(root.resolve()):
@@ -168,8 +175,14 @@ def list_skins():
             revision = _revision(index, "covers", row["id"])
             if revision and row.get("installed") and not row.get("still"):
                 row["preview"] = revision
-        result["backgrounds"] = {k: rev for k in ("street", "yard")
-                                 if (rev := _revision(index, "backgrounds", k))}
+        result["backgrounds"] = {k: _revision(index, "backgrounds", k) for k in _backdrop_keys(index)}
+        labels = index.get("backgroundNames")
+        if isinstance(labels, dict):
+            result["backgroundNames"] = {
+                k: labels[k] for k in result["backgrounds"]
+                if k.startswith("menu_") and isinstance(labels.get(k), str)
+                and 0 < len(labels[k]) <= 32 and labels[k].isprintable()
+            }
     return result
 
 
@@ -249,7 +262,7 @@ def _rules(folder, item, content, scale):
     if "sType" in item:
         rules["type"] = int(item["sType"])
     for key in ("conditions", "noClick", "needClicks", "reset7", "trackIndex", "needIdle",
-                "guochange", "nextClick", "noFade", "inIgnore", "actions"):
+                "guochange", "nextClick", "noFade", "inIgnore", "actions", "isSpineUI"):
         if key in content:
             rules[key] = content[key]
     codes = re.findall(r"\d+", str(content.get("jiCheng", "")))
@@ -303,6 +316,8 @@ def _actions(folder, row=None):
         if not name:
             name = order[0] if order else random[0][0] if random else ""
         switch = _switch(item, row or {})
+        if switch and content.get("isSpineUI"):
+            switch["panel"] = True
         if content.get("asmr") and row and row.get("asmrScene") in _scene_ids(row, "scenes"):
             switch = {"target": row["asmrScene"], "ms": 0}
         if not (item.get("sType") or (name and name != "in") or switch or content.get("changeIdle") or content.get("activation")):

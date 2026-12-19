@@ -136,7 +136,7 @@ def test_scene_links_are_limited_to_the_group_and_accept_nameless_hotspots(clien
     fixture_files(folder)
     fixture_files(tmp_path / "skins/cut")
     (folder / "actions.json").write_text(json.dumps({"items": [
-        {"index": 1, "areas": [[3, 4, 5, 6]], "switch": {
+        {"index": 1, "areas": [[3, 4, 5, 6]], "content": {"isSpineUI": 1}, "switch": {
             "target": "second", "via": "cut", "ms": 1800, "follow": "4", "map": {"8": "9"}}},
         {"index": 2, "areas": [[0, 0, 2, 2]], "switch": {"target": "../other", "ms": 5}},
         {"index": 3, "areas": [[1, 2, 3, 4]], "content": {"activation": {"1": 1}}},
@@ -146,7 +146,8 @@ def test_scene_links_are_limited_to_the_group_and_accept_nameless_hotspots(clien
     assert scene["scenes"] == ["sample", "second"]
     first, activate, follow = scene["actions"]
     assert first["name"] == "" and first["rects"] == [[3, 4, 5, 6, 0]]
-    assert first["switch"] == {"target": "second", "via": "cut", "ms": 1800,
+    assert first["isSpineUI"] == 1
+    assert first["switch"] == {"target": "second", "via": "cut", "ms": 1800, "panel": True,
                                "follow": "4", "map": {"8": "9"}}
     assert activate["activation"] == {"1": 1}
     assert follow["hidden"] and follow["rects"] == []
@@ -301,3 +302,23 @@ def test_preview_pack_is_opt_in_and_only_advertises_installed_outfits(client, tm
     (pack / "index.json").write_text("broken")
     assert "preview" not in client.get("catalog").json()["skins"][0]
     assert client.get("previews/covers/sample").status_code == 404
+
+
+def test_menu_backdrops_are_scoped_to_known_ids(client, tmp_path, monkeypatch):
+    pack = tmp_path / "pack"
+    folder = pack / "backgrounds"
+    folder.mkdir(parents=True)
+    keys = ["menu_01", "menu_22", "menu_33", "menu_00", "menu_34", "menu_1", "cover"]
+    for key in keys:
+        (folder / f"{key}.jpg").write_bytes(b"frame")
+    (pack / "index.json").write_text(json.dumps({
+        "version": 1,
+        "backgrounds": {k: "2" * 64 for k in keys},
+        "backgroundNames": {"menu_01": "A", "menu_33": "B", "menu_22": "bad\nline", "menu_34": "X"},
+    }))
+    monkeypatch.setenv("HE_CROSSCORE_PREVIEWS", str(pack))
+    catalog = client.get("catalog").json()
+    assert set(catalog["backgrounds"]) == set(keys[:3])
+    assert catalog["backgroundNames"] == {"menu_01": "A", "menu_33": "B"}
+    for i, key in enumerate(keys):
+        assert client.get("previews/backgrounds/" + key).status_code == (200 if i < 3 else 404)
