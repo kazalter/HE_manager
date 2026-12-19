@@ -20,6 +20,11 @@ he-server.ps1
 **/*.db
 **/*.db-wal
 **/*.db-shm
+# Recovery artifacts and local rollback copies are never application code.
+backend/app/library.dump.sql
+backend/app/library.recovered.sql
+backend/app/library.recover.err
+**/*.rollback-*
 backend/backups/
 backend/tests/
 .thumbnails/
