@@ -98,17 +98,13 @@ const tagSearchRef = ref<HTMLInputElement | null>(null)
 const favoriteOnly = ref(route.query.favorite === 'true')
 const validSource = (value: unknown): '' | 'x' | 'wnacg' | 'local' => value === 'x' || value === 'wnacg' || value === 'local' ? value : ''
 // Keep the image landing page configurable without narrowing global searches or favorites.
-const imageSources = computed(() => import.meta.env.VITE_IMAGE_DEFAULT_SOURCE === 'x'
-  && props.mediaType === 'image' && !worth.value && route.query.favorite !== 'true'
-  && route.query.source !== 'wnacg')
-const routeSource = () => imageSources.value && !route.query.source ? 'x' : validSource(route.query.source)
+const preferXImages = computed(() => import.meta.env.VITE_IMAGE_DEFAULT_SOURCE === 'x'
+  && props.mediaType === 'image' && !worth.value && route.query.favorite !== 'true')
+const defaultSource = computed(() => preferXImages.value ? 'x' : '')
+const routeSource = () => route.query.source ? validSource(route.query.source) : defaultSource.value
 const sourceFilter = ref(routeSource())
-const imageSourceOptions: SegmentedOption<ReturnType<typeof validSource>>[] = [
-  { value: 'x', label: 'X 收藏' },
-  { value: 'local', label: '本地图片' },
-  { value: '', label: '全部' },
-]
-const recentSource = computed(() => imageSources.value ? sourceFilter.value : '')
+const sourceChanged = computed(() => sourceFilter.value !== defaultSource.value)
+const recentSource = computed(() => preferXImages.value ? sourceFilter.value : '')
 let loadedRecentSource = ''
 const filtersExpanded = ref(false)
 const continueSectionRef = ref<HTMLElement | null>(null)
@@ -247,7 +243,7 @@ const advancedFilterCount = computed(() => {
   return includedTags.value.length +
     excludedTags.value.length +
     Number(Boolean(selectedNamespace.value)) +
-    Number(!imageSources.value && Boolean(sourceFilter.value)) +
+    Number(sourceChanged.value) +
     Number(Boolean(viewStatusFilter.value)) +
     Number(Boolean(minRatingFilter.value)) + Number(Boolean(minViews.value))
 })
@@ -274,7 +270,7 @@ const clearFilters = () => {
   delete query.tag_namespace
   delete query.sort
   delete query.seed
-  if (!imageSources.value) delete query.source
+  delete query.source
   delete query.view_status
   delete query.min_rating
   delete query.min_views
@@ -541,7 +537,7 @@ const pageTitle = computed(() => {
   if (structured.value) return favoriteOnly.value ? '我的收藏' : '媒体库'
   if (props.mediaType === 'video') return '所有视频'
   if (props.mediaType === 'manga') return '所有漫画'
-  if (props.mediaType === 'image') return imageSources.value ? '图片' : '所有杂图'
+  if (props.mediaType === 'image') return preferXImages.value ? '图片' : '所有杂图'
   if (props.mediaType === 'audio') return '所有音频'
   if (favoriteOnly.value) return '我的收藏'
   return '全部媒体'
@@ -1060,7 +1056,7 @@ const syncFilters = () => {
     tag_namespace: selectedNamespace.value,
     sort: sortBy.value === 'date' ? '' : sortBy.value,
     seed: desiredSeed,
-    source: imageSources.value
+    source: preferXImages.value
       ? (sourceFilter.value === 'x' ? '' : sourceFilter.value || 'all')
       : sourceFilter.value,
     view_status: viewStatusFilter.value,
@@ -1123,7 +1119,7 @@ const categoryLinks = computed(() => categories.map(({ label, path }) => ({
   // Include text typed just before the route debounce fires.
   to: { path, query: {
     ...route.query, search: searchQuery.value || undefined, page: undefined, media: undefined,
-    source: imageSources.value && path !== '/type/image' ? undefined : route.query.source,
+    source: preferXImages.value && path !== '/type/image' ? undefined : route.query.source,
   } },
 })))
 watch(() => route.query.media, () => {
@@ -1571,7 +1567,7 @@ onMounted(async () => {
               </UiButton>
             </div>
 
-            <div v-if="!imageSources">
+            <div>
               <p class="mb-2 text-meta font-medium text-muted">来源</p>
               <UiSegmented v-model="sourceFilter" label="来源筛选" :options="sourceOptions" block />
             </div>
@@ -1722,10 +1718,6 @@ onMounted(async () => {
         </div>
       </nav>
 
-      <div v-if="imageSources" class="mt-3">
-        <UiSegmented v-model="sourceFilter" label="图片来源" :options="imageSourceOptions" :block="compact" />
-      </div>
-
       <!-- Always-visible Active Filter Summary Bar -->
       <TransitionGroup v-if="activeFilterCount > 0" name="he-chip" tag="div" class="flex flex-wrap items-center gap-1.5 pt-3">
         <button
@@ -1759,11 +1751,11 @@ onMounted(async () => {
           <X :size="12" aria-hidden="true" />
         </button>
         <button
-          v-if="sourceFilter && !imageSources"
+          v-if="sourceChanged"
           key="chip-source"
           type="button"
           class="inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent/15 px-2.5 py-0.5 text-caption text-accent-glow transition-colors hover:bg-accent/25 focus-ring"
-          @click="sourceFilter = ''"
+          @click="sourceFilter = defaultSource"
         >
           <span>来源: {{ sourceLabel }}</span>
           <X :size="12" aria-hidden="true" />

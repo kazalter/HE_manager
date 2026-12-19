@@ -33,23 +33,29 @@ async function openImages(path: string, defaultSource = 'x') {
     .map(([, config]) => config?.params.source_site)
   const select = async (text: string) => {
     get.mockClear()
-    await wrapper.findAll('button').find(button => button.text() === text)!.trigger('click')
+    const buttons = document.querySelectorAll<HTMLButtonElement>('#he-filter-drawer [aria-label="来源筛选"] button')
+    Array.from(buttons).find(button => button.textContent?.trim() === text)!.click()
     await flushPromises()
   }
   return { router, wrapper, sources, select }
 }
 
 it('scopes the image grid and recent images together and preserves explicit all sources', async () => {
-  const { router, sources, select } = await openImages('/type/image?page=2')
+  const { router, wrapper, sources, select } = await openImages('/type/image?page=2')
   expect(sources()).toEqual(['x', 'x'])
-  await select('本地图片')
+  expect(wrapper.find('[aria-label="图片来源"]').exists()).toBe(false)
+  expect(wrapper.find('[aria-label="来源筛选"]').exists()).toBe(false)
+  await wrapper.get('button[aria-controls="he-filter-drawer"]').trigger('click')
+  await flushPromises()
+  expect(document.querySelectorAll('#he-filter-drawer [aria-label="来源筛选"]')).toHaveLength(1)
+  await select('本地')
   expect(router.currentRoute.value.query).toMatchObject({ source: 'local' })
   expect(router.currentRoute.value.query.page).toBeUndefined()
   expect(sources()).toEqual(['local', 'local'])
-  await select('全部')
+  await select('全部来源')
   expect(router.currentRoute.value.query.source).toBe('all')
   expect(sources()).toEqual([undefined, undefined])
-  await select('X 收藏')
+  await select('X')
   expect(router.currentRoute.value.query.source).toBeUndefined()
   expect(sources()).toEqual(['x', 'x'])
 })
