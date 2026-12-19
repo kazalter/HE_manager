@@ -263,7 +263,48 @@ def _apply_media_search_filter(query, search: Optional[str], db: Optional[Sessio
     return query
 
 
+def _x_timeline(db, media_ids=None):
+    # Dedup can point several posts at a single surviving file. Prefer its
+    # original URL, and select exactly one link before applying pagination.
+    media, link, post = models.Media, models.XMediaItem, models.XPost
+    rows = (
+        db.query(
+            link.library_media_id.label("media_id"), post.posted_at, post.tweet_id,
+            link.media_index, post.media_count,
+            func.row_number().over(
+                partition_by=link.library_media_id,
+                order_by=((media.source_url == post.url).desc(), link.id.asc()),
+            ).label("position"),
+        )
+        .select_from(link)
+        .join(post, post.id == link.post_id)
+        .join(media, media.id == link.library_media_id)
+        .filter(media.source_site == "x", post.posted_at.isnot(None))
+    )
+    if media_ids is not None:
+        rows = rows.filter(link.library_media_id.in_(media_ids))
+    ranked = rows.subquery()
+    return db.query(ranked).filter(ranked.c.position == 1).subquery()
+
+
+def _attach_x_dates(db, items):
+    by_id = {item.id: item for item in items if item.source_site == "x"}
+    if not by_id:
+        return
+    for row in db.query(_x_timeline(db, list(by_id))):
+        item = by_id[row.media_id]
+        item.posted_at = row.posted_at
+        item.post_index = row.media_index
+        item.post_count = row.media_count
+
+
 def _apply_media_sort(query, sort: str, seed: Optional[int] = None):
+    if sort == "date":
+        timeline = _x_timeline(query.session)
+        return query.outerjoin(timeline, timeline.c.media_id == models.Media.id).order_by(
+            func.coalesce(timeline.c.posted_at, models.Media.created_at).desc(),
+            timeline.c.tweet_id.desc(), timeline.c.media_index.asc(), models.Media.id.desc(),
+        )
     if sort == "title":
         return query.order_by(models.Media.title.asc())
     if sort == "rating":
@@ -405,6 +446,7 @@ def list_media(
     if dimensions_changed:
         db.commit()
     viewing.attach(db, user_id, items)
+    _attach_x_dates(db, items)
     return items
 
 

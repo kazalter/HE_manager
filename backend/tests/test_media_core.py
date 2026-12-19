@@ -71,6 +71,33 @@ class MediaCoreTest(unittest.TestCase):
         finally:
             db.close()
 
+    def test_x_timeline_keeps_attachments_in_order_across_pages_and_shared_files(self):
+        with self.Session() as db:
+            for key, url, date in [(1, "old", 1), (2, "new", 2), (3, "shared", 3)]:
+                db.add(models.XPost(id=key, tweet_id=str(key), url=url,
+                                    posted_at=datetime(2025, 1, date), media_count=3))
+            for key, url in enumerate(["new", "old", "new", "new", None], 1):
+                db.add(models.Media(id=key, absolute_path=f"/{key}", source_url=url,
+                                    source_site="x" if url else None, width=1, height=1,
+                                    media_type="image", created_at=datetime(2025, 1, 4)))
+            db.flush()
+            for media, post, index in [(1, 3, 0), (1, 2, 1), (2, 1, 0), (3, 2, 2), (4, 2, 0)]:
+                db.add(models.XMediaItem(library_media_id=media, post_id=post, media_index=index))
+            db.commit()
+
+            response = Response()
+            items = [item for offset in (0, 2, 4) for item in media_routes.list_media(
+                response=response, limit=2, offset=offset, db=db)]
+            self.assertEqual(response.headers["x-total-count"], "5")
+            self.assertEqual([item.id for item in items], [5, 4, 1, 3, 2])
+            self.assertEqual([item.post_index for item in items[1:4]], [0, 1, 2])
+            self.assertEqual(items[2].posted_at, datetime(2025, 1, 2))
+            self.assertEqual(items[2].created_at, datetime(2025, 1, 4))
+            added = media_routes.list_media(response=response, sort="added", db=db)
+            self.assertEqual([item.id for item in added], [5, 4, 3, 2, 1])
+            mobile = media_routes.list_mobile_media(response=response, _=None, db=db)
+            self.assertEqual([item.id for item in mobile], [5, 4, 1, 3, 2])
+
     def test_media_list_exposes_filtered_total_before_pagination(self):
         db = self.Session()
         try:

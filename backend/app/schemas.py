@@ -78,6 +78,9 @@ class MediaBase(BaseModel):
     created_at: datetime
 
 class Media(MediaBase):
+    posted_at: Optional[datetime] = None
+    post_index: Optional[int] = None
+    post_count: Optional[int] = None
     viewing: dict | None = None
     id: int
     tags: List[Tag] = []

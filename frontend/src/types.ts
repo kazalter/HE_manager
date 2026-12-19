@@ -11,6 +11,9 @@ export interface ViewingStats {
 }
 
 export interface Media {
+    posted_at?: string | null;
+    post_index?: number | null;
+    post_count?: number | null;
     viewing?: ViewingStats | null;
     id: number;
     title: string;

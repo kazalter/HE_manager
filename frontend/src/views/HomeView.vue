@@ -48,7 +48,7 @@ const afterDiscard = async (record: DiscardRecord) => {
 }
 const selectedMedia = ref<Media | null>(null)
 const searchQuery = ref(typeof route.query.search === 'string' ? route.query.search : '')
-const sortKeys = ['date', 'title', 'rating', 'opened', 'random', 'view_count', 'watch_days', 'total_seconds', 'last_watched_at'] as const
+const sortKeys = ['date', 'added', 'title', 'rating', 'opened', 'random', 'view_count', 'watch_days', 'total_seconds', 'last_watched_at'] as const
 type SortKey = typeof sortKeys[number]
 const validSort = (value: unknown): SortKey => sortKeys.find(key => key === value) ?? 'date'
 const worth = computed(() => route.query.worth === '1')
@@ -547,7 +547,8 @@ const selectedTagLabel = computed(() => {
 })
 
 const sortOptions: SegmentedOption<SortKey>[] = [
-  { value: 'date', label: '最近添加' },
+  { value: 'date', label: '时间线' },
+  { value: 'added', label: '最近添加' },
   { value: 'opened', label: '最近打开' },
   { value: 'last_watched_at', label: '最近观看' },
   { value: 'view_count', label: '观看次数' },
@@ -557,7 +558,7 @@ const sortOptions: SegmentedOption<SortKey>[] = [
   { value: 'title', label: '名称' },
   { value: 'random', label: '随机漫游' },
 ]
-const sortLabel = computed(() => sortOptions.find(option => option.value === sortBy.value)?.label ?? '最近添加')
+const sortLabel = computed(() => sortOptions.find(option => option.value === sortBy.value)?.label ?? '时间线')
 const sourceOptions: SegmentedOption<'' | 'x' | 'wnacg' | 'local'>[] = [
   { value: '', label: '全部来源' },
   { value: 'local', label: '本地' },

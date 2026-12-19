@@ -123,6 +123,16 @@ const frameStyle = computed(() => {
   }
   return { aspectRatio: '2 / 3' }
 })
+const postTime = computed(() => {
+  const raw = props.media.posted_at
+  if (!raw) return null
+  const date = new Date(/Z$|[+-]\d{2}:\d{2}$/.test(raw) ? raw : raw + 'Z')
+  if (Number.isNaN(date.getTime())) return null
+  return {
+    day: date.toLocaleDateString('sv-SE'),
+    full: date.toLocaleString('zh-CN'),
+  }
+})
 </script>
 
 <template>
@@ -193,6 +203,12 @@ const frameStyle = computed(() => {
       <h3 class="overflow-hidden whitespace-nowrap text-clip text-[12px] font-medium leading-[1.32] text-ink transition-colors duration-150 group-hover:text-accent-glow sm:line-clamp-2 sm:min-h-[2.75em] sm:whitespace-normal sm:wrap-anywhere sm:text-ellipsis sm:text-body sm:leading-snug" :title="media.title">
         {{ media.title }}
       </h3>
+      <div v-if="postTime" class="mt-0.5 flex items-center gap-1.5 text-[11px] tabular-nums text-subtle">
+        <time :title="postTime.full" :datetime="media.posted_at ?? undefined">X · {{ postTime.day }}</time>
+        <span v-if="media.post_count && media.post_count > 1 && media.post_index != null" class="font-medium text-accent">
+          {{ media.post_index + 1 }}/{{ media.post_count }}
+        </span>
+      </div>
       <div class="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-subtle tabular-nums sm:mt-1 sm:gap-1.5 sm:text-caption">
         <span class="he-media-card__ext shrink-0 rounded-md border border-line/55 bg-surface-2/70 px-1 py-px text-[9.5px] font-medium text-muted sm:px-1.5 sm:text-[10.5px]">{{ extension }}</span>
         <span class="truncate">{{ formatMeta(media) }}</span>
