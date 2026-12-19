@@ -322,3 +322,65 @@ def test_menu_backdrops_are_scoped_to_known_ids(client, tmp_path, monkeypatch):
     assert catalog["backgroundNames"] == {"menu_01": "A", "menu_33": "B"}
     for i, key in enumerate(keys):
         assert client.get("previews/backgrounds/" + key).status_code == (200 if i < 3 else 404)
+
+
+def test_preview_routes_require_active_session(tmp_path, monkeypatch):
+    """Exercise the actual application middleware on a disposable database."""
+    from hashlib import sha256
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from app import database, main, models
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False},
+                           poolclass=StaticPool)
+    models.Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)
+    monkeypatch.setattr(database, "SessionLocal", session)
+    monkeypatch.setenv("HE_CROSSCORE_DIR", str(tmp_path / "library"))
+    fixture_files(tmp_path / "library/skins/sample")
+    pack = tmp_path / "pack"
+    monkeypatch.setenv("HE_CROSSCORE_PREVIEWS", str(pack))
+    data = b"synthetic"
+    revision = sha256(data).hexdigest()
+    index = {"version": 1}
+    for group, key in (("covers", "sample"), ("backgrounds", "street")):
+        (pack / group).mkdir(parents=True)
+        (pack / group / (key + ".jpg")).write_bytes(data)
+        index[group] = {key: revision}
+    (pack / "index.json").write_text(json.dumps(index))
+
+    base = "/l2d/models/crosscore/"
+    paths = ("catalog", "previews/covers/sample", "previews/backgrounds/street")
+    auth.invalidate_auth_cache()
+    try:
+        with session() as db:
+            user = models.User(username="viewer", password_hash="unused", is_admin=False, is_active=True)
+            db.add(user)
+            db.commit()
+            token = auth.create_access_token(db, user)
+        api = TestClient(main.app)
+        try:
+            headers = {"Authorization": f"Bearer {token}"}
+            for path in paths:
+                assert api.get(base + path).status_code == 401
+                response = api.get(base + path, headers=headers)
+                assert response.status_code == 200
+                if path == "catalog":
+                    assert response.json()["skins"][0]["preview"] == revision
+                    assert response.json()["backgrounds"] == index["backgrounds"]
+                else:
+                    assert response.headers["content-type"] == "image/jpeg"
+                    assert "private" in response.headers["cache-control"]
+                    assert sha256(response.content).hexdigest() == revision
+            with session() as db:
+                assert auth.revoke_access_token(db, token)
+            for path in paths:
+                assert api.get(base + path, headers=headers).status_code == 401
+        finally:
+            api.close()
+    finally:
+        auth.invalidate_auth_cache()
+        engine.dispose()
