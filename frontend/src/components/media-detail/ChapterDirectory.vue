@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import axios from 'axios'
 import { ListTree, Search, X } from 'lucide-vue-next'
 import { authHeaders, authIdentity } from '../../auth'
-import { API_BASE_URL } from '../../config'
+import { API_BASE_URL, authUrl, thumbnailUrl } from '../../config'
 import type { Media } from '../../types'
 import { UiButton, UiInput, UiModal, UiSegmented, controlClass } from '../ui'
 import { chapterError, chapterGroups, insertChapter, type Chapter, type ChapterIndex, type ChapterScope, type Entry } from './mangaChapters'
@@ -40,6 +40,17 @@ const related = computed(() => {
   return { previous: rows?.find(c => c.order === here!.order - 1), next: rows?.find(c => c.order === here!.order + 1) }
 })
 const sourceUrl = (id: number) => API_BASE_URL + '/manga/' + id + '/chapters'
+// Chapter boundaries are one-based. Image requests must never advance the reader.
+const pageCover = (bookId: number, start: number) =>
+  authUrl(API_BASE_URL + '/manga/' + bookId + '/page/' + (start - 1) + '?thumbnail=true&track_progress=false&page_set=2')
+const coverFailed = ref(false)
+const bookCover = computed(() => !coverFailed.value && props.media.cover_path
+  ? thumbnailUrl(props.media.cover_path)
+  : pageCover(props.media.id, 1))
+function coverError(event: Event) {
+  if (props.media.cover_path && !coverFailed.value) coverFailed.value = true
+  else (event.target as HTMLImageElement).hidden = true
+}
 let controller: AbortController | undefined
 const identity = authIdentity()
 async function request(work: (signal: AbortSignal) => Promise<void>) {
@@ -75,6 +86,7 @@ watch(open, visible => {
   error.value = query.value = ''
   draft.value = data.value = undefined
   scope.value = 'current'
+  coverFailed.value = false
   if (visible) load()
 })
 function locate(selector = '[aria-current="page"]') {
@@ -129,6 +141,11 @@ function save() {
     title="目录 (C)" aria-label="目录" @click="open = true"><ListTree :size="18" />目录</button>
   <UiModal v-model:open="open" placement="right" layer="viewer" :title="draft ? '编辑本册目录' : '目录'"
     :description="media.title" :close-on-backdrop="!draft && !busy" :hide-close="!!draft || busy">
+    <template #headerVisual>
+      <img :key="bookCover" :src="bookCover" alt="" decoding="async" width="56" height="76"
+        class="h-[76px] w-14 shrink-0 rounded-lg bg-surface-2 object-contain shadow-sm ring-1 ring-line"
+        @error="coverError" />
+    </template>
     <div ref="list" class="space-y-3 text-body">
       <template v-if="data && !draft">
         <UiSegmented v-model="scope" :options="scopes" label="目录范围" block />
@@ -152,13 +169,18 @@ function save() {
             class="flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors"
             :class="active(row) ? 'border-accent/30 bg-accent/10 text-accent' : 'border-transparent hover:bg-surface-2' "
             @click="go(row)">
+            <span class="relative h-20 w-16 shrink-0 overflow-hidden rounded-lg bg-surface-2 ring-1 ring-inset ring-line/60">
+              <img :src="pageCover(row.bookId, row.start)" loading="lazy" decoding="async" alt=""
+                width="64" height="80" class="h-full w-full object-contain"
+                @error="($event.target as HTMLImageElement).hidden = true" />
+            </span>
             <span class="min-w-0 flex-1">
               <span class="block break-words font-medium">{{ scope === 'series' ? row.order + '. ' : '' }}{{ row.title }}</span>
               <span class="mt-1 block text-meta text-muted">
                 {{ [active(row) ? '在读' : '', row.date, scope === 'series' ? row.bookTitle : row.series && row.series + ' · ' + row.order].filter(Boolean).join(' · ') }}
               </span>
             </span>
-            <span class="text-meta tabular-nums">{{ row.start === row.end ? row.start : row.start + '–' + row.end }} 页</span>
+            <span class="shrink-0 text-meta tabular-nums">{{ row.start === row.end ? row.start : row.start + '–' + row.end }} 页</span>
           </button>
         </section>
       </template>

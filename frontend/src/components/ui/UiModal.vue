@@ -181,6 +181,7 @@ const widths = { sm: 'sm:max-w-[400px]', md: 'sm:max-w-[560px]', lg: 'sm:max-w-[
             : ['max-h-[calc(var(--he-app-height,100vh)-24px)] rounded-t-3xl border-t sm:max-h-[calc(var(--he-app-height,100vh)-48px)] sm:rounded-3xl sm:border', widths[size]]"
         >
           <header class="flex shrink-0 items-start gap-3 border-b border-line/70 px-5 pt-5 pb-3.5 sm:px-6">
+            <slot name="headerVisual" />
             <div class="min-w-0 flex-1">
               <h2 :id="`${id}-title`" class="text-heading font-semibold text-ink">{{ title }}</h2>
               <p v-if="description" :id="`${id}-desc`" class="mt-1 text-meta text-subtle">{{ description }}</p>
