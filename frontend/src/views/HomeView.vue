@@ -97,7 +97,19 @@ const tagButtonRef = ref<HTMLButtonElement | null>(null)
 const tagSearchRef = ref<HTMLInputElement | null>(null)
 const favoriteOnly = ref(route.query.favorite === 'true')
 const validSource = (value: unknown): '' | 'x' | 'wnacg' | 'local' => value === 'x' || value === 'wnacg' || value === 'local' ? value : ''
-const sourceFilter = ref(validSource(route.query.source))
+// Keep the image landing page configurable without narrowing global searches or favorites.
+const imageSources = computed(() => import.meta.env.VITE_IMAGE_DEFAULT_SOURCE === 'x'
+  && props.mediaType === 'image' && !worth.value && route.query.favorite !== 'true'
+  && route.query.source !== 'wnacg')
+const routeSource = () => imageSources.value && !route.query.source ? 'x' : validSource(route.query.source)
+const sourceFilter = ref(routeSource())
+const imageSourceOptions: SegmentedOption<ReturnType<typeof validSource>>[] = [
+  { value: 'x', label: 'X 收藏' },
+  { value: 'local', label: '本地图片' },
+  { value: '', label: '全部' },
+]
+const recentSource = computed(() => imageSources.value ? sourceFilter.value : '')
+let loadedRecentSource = ''
 const filtersExpanded = ref(false)
 const continueSectionRef = ref<HTMLElement | null>(null)
 const continueScrollRef = ref<HTMLElement | null>(null)
@@ -235,7 +247,7 @@ const advancedFilterCount = computed(() => {
   return includedTags.value.length +
     excludedTags.value.length +
     Number(Boolean(selectedNamespace.value)) +
-    Number(Boolean(sourceFilter.value)) +
+    Number(!imageSources.value && Boolean(sourceFilter.value)) +
     Number(Boolean(viewStatusFilter.value)) +
     Number(Boolean(minRatingFilter.value)) + Number(Boolean(minViews.value))
 })
@@ -262,7 +274,7 @@ const clearFilters = () => {
   delete query.tag_namespace
   delete query.sort
   delete query.seed
-  delete query.source
+  if (!imageSources.value) delete query.source
   delete query.view_status
   delete query.min_rating
   delete query.min_views
@@ -529,7 +541,7 @@ const pageTitle = computed(() => {
   if (structured.value) return favoriteOnly.value ? '我的收藏' : '媒体库'
   if (props.mediaType === 'video') return '所有视频'
   if (props.mediaType === 'manga') return '所有漫画'
-  if (props.mediaType === 'image') return '所有杂图'
+  if (props.mediaType === 'image') return imageSources.value ? '图片' : '所有杂图'
   if (props.mediaType === 'audio') return '所有音频'
   if (favoriteOnly.value) return '我的收藏'
   return '全部媒体'
@@ -746,7 +758,7 @@ const fetchContinueMedia = async (commit = true) => {
   const scope = requestScope('continue'), identity = authIdentity()
   try {
     const res = await axios.get<Media[]>(`${API_BASE_URL}/media`, {
-      ...scope, params: { media_type: props.mediaType, sort: 'opened', ...(desktopBridge ? { view_status: 'viewing' } : {}), limit: 12, offset: 0 },
+      ...scope, params: { media_type: props.mediaType, source_site: recentSource.value || undefined, sort: 'opened', ...(desktopBridge ? { view_status: 'viewing' } : {}), limit: 12, offset: 0 },
     })
     if (!disposed && !scope.signal.aborted && identity === authIdentity()) {
       if (commit) continueMedia.value = res.data
@@ -766,7 +778,9 @@ const fetchMedia = async (scrollBehavior: ScrollBehavior = 'auto') => {
   const scope = requestScope('list'), identity = authIdentity()
   const requestId = ++mediaRequestId
   const requestedType = props.mediaType
+  const requestedSource = recentSource.value
   const refreshContinue = !displayedLayout.value || displayedLayout.value.type !== requestedType
+    || requestedSource !== loadedRecentSource
   if (hasCompletedInitialFetch && scrollBehavior !== 'auto') scrollToTop(scrollBehavior)
   loading.value = true
   window.clearTimeout(loadingNoticeTimer)
@@ -795,7 +809,10 @@ const fetchMedia = async (scrollBehavior: ScrollBehavior = 'auto') => {
       return
     }
     displayedLayout.value = { type: requestedType, mode: viewMode.value }
-    if (nextContinue !== undefined) continueMedia.value = nextContinue
+    if (nextContinue !== undefined) {
+      continueMedia.value = nextContinue
+      loadedRecentSource = requestedSource
+    }
     mediaList.value = res.data
   } catch (err: any) {
     if (disposed || scope.signal.aborted || identity !== authIdentity() || requestId !== mediaRequestId) return
@@ -1011,7 +1028,7 @@ const syncFilters = () => {
     route.query.exclude_tags || '',
     route.query.tag_namespace || '',
     validSort(route.query.sort),
-    validSource(route.query.source),
+    routeSource(),
     validViewStatus(route.query.view_status),
     validMinRating(route.query.min_rating),
     validViews(route.query.min_views),
@@ -1043,7 +1060,9 @@ const syncFilters = () => {
     tag_namespace: selectedNamespace.value,
     sort: sortBy.value === 'date' ? '' : sortBy.value,
     seed: desiredSeed,
-    source: sourceFilter.value,
+    source: imageSources.value
+      ? (sourceFilter.value === 'x' ? '' : sourceFilter.value || 'all')
+      : sourceFilter.value,
     view_status: viewStatusFilter.value,
     min_rating: minRatingFilter.value,
     min_views: minViews.value,
@@ -1068,7 +1087,7 @@ watch(() => JSON.stringify([props.mediaType, route.query.search, route.query.tag
   dropdownNamespace.value = selectedNamespace.value
   sortBy.value = validSort(route.query.sort)
   if (route.query.seed) randomSeed.value = parseSeed(route.query.seed)
-  sourceFilter.value = validSource(route.query.source)
+  sourceFilter.value = routeSource()
   viewStatusFilter.value = validViewStatus(route.query.view_status)
   minRatingFilter.value = validMinRating(route.query.min_rating)
   minViews.value = validViews(route.query.min_views)
@@ -1102,7 +1121,10 @@ const categories = [
 const categoryLinks = computed(() => categories.map(({ label, path }) => ({
   id: path, label,
   // Include text typed just before the route debounce fires.
-  to: { path, query: { ...route.query, search: searchQuery.value || undefined, page: undefined, media: undefined } },
+  to: { path, query: {
+    ...route.query, search: searchQuery.value || undefined, page: undefined, media: undefined,
+    source: imageSources.value && path !== '/type/image' ? undefined : route.query.source,
+  } },
 })))
 watch(() => route.query.media, () => {
   syncSelectedMediaFromRoute()
@@ -1549,7 +1571,7 @@ onMounted(async () => {
               </UiButton>
             </div>
 
-            <div>
+            <div v-if="!imageSources">
               <p class="mb-2 text-meta font-medium text-muted">来源</p>
               <UiSegmented v-model="sourceFilter" label="来源筛选" :options="sourceOptions" block />
             </div>
@@ -1700,6 +1722,10 @@ onMounted(async () => {
         </div>
       </nav>
 
+      <div v-if="imageSources" class="mt-3">
+        <UiSegmented v-model="sourceFilter" label="图片来源" :options="imageSourceOptions" :block="compact" />
+      </div>
+
       <!-- Always-visible Active Filter Summary Bar -->
       <TransitionGroup v-if="activeFilterCount > 0" name="he-chip" tag="div" class="flex flex-wrap items-center gap-1.5 pt-3">
         <button
@@ -1733,7 +1759,7 @@ onMounted(async () => {
           <X :size="12" aria-hidden="true" />
         </button>
         <button
-          v-if="sourceFilter"
+          v-if="sourceFilter && !imageSources"
           key="chip-source"
           type="button"
           class="inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent/15 px-2.5 py-0.5 text-caption text-accent-glow transition-colors hover:bg-accent/25 focus-ring"
