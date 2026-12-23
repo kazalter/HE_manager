@@ -10,6 +10,14 @@ export interface ViewingStats {
     last_watched_at: string
 }
 
+export interface VideoCollection {
+    media_type: 'video_collection';
+    id: string;
+    title: string;
+    count: number;
+    covers: string[];
+}
+
 export interface Media {
     posted_at?: string | null;
     post_index?: number | null;

@@ -1,6 +1,6 @@
 from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 
 class AuthStatus(BaseModel):
@@ -85,6 +85,13 @@ class Media(MediaBase):
     id: int
     tags: List[Tag] = []
     model_config = ConfigDict(from_attributes=True)
+
+class VideoCollection(BaseModel):
+    media_type: Literal["video_collection"] = "video_collection"
+    id: str
+    title: str
+    count: int
+    covers: list[str]
 
 class MediaUpdate(BaseModel):
     title: Optional[str] = None

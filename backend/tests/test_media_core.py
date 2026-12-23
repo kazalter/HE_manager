@@ -131,6 +131,42 @@ class MediaCoreTest(unittest.TestCase):
         finally:
             db.close()
 
+    def test_video_collections_group_before_paging_and_keep_root_and_filter_scope(self):
+        with self.Session() as db:
+            roots = [models.Folder(path=path) for path in ("one", "two")]
+            db.add_all(roots)
+            db.flush()
+            for index, path in enumerate([
+                "Artist_%/vol.1/a.mp4", "one.mp4", r"Artist_%\vol.2\b.mp4",
+                "Artist_%/c.mp4", "Artist_%/d.mp4", "two.mp4", "ArtistXX/other.mp4",
+                "Artist_%/hidden.mp4", "Artist_%/clip.jpg",
+            ], 1):
+                db.add(models.Media(
+                    id=index, title=f"clip{index}", relative_path=path, absolute_path=f"/{index}",
+                    folder=roots[int(index in (4, 5))], media_type="image" if index == 9 else "video",
+                    favorite=index in (1, 4, 5), cover_path=f"{index}.jpg", width=1, height=1, duration=1,
+                    duplicate_status="dedup_excluded" if index == 8 else "unique",
+                ))
+            db.commit()
+            response = Response()
+
+            def browse(**kwargs):
+                return media_routes.list_media(response=response, db=db, sort="title",
+                                               media_type="video", **kwargs)
+
+            cards = [row for offset in (0, 2, 4) for row in browse(group_videos=True, limit=2, offset=offset)]
+            self.assertEqual(response.headers["X-Total-Count"], "5")
+            self.assertEqual(response.headers["X-Video-Count"], "7")
+            first, second = [f"{root.id}:Artist_%" for root in roots]
+            self.assertEqual([row.id for row in cards], [first, 2, second, 6, 7])
+            self.assertEqual(cards[0].covers, ["1.jpg", "3.jpg"])
+            self.assertEqual(cards[0].count, 2)
+            self.assertEqual([row.id for row in browse(video_collection=first)], [1, 3])
+            self.assertEqual([row.id for row in browse(video_collection=first, favorite=True)], [1])
+            self.assertEqual([row.id for row in browse(group_videos=True, favorite=True)], [1, second])
+            self.assertEqual([row.id for row in browse()], list(range(1, 8)))
+            self.assertEqual(browse(video_collection="invalid"), [])
+
     def test_pending_and_suspected_duplicates_remain_visible_while_excluded_stays_hidden(self):
         db = self.Session()
         try:

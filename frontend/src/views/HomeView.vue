@@ -11,11 +11,12 @@ import { API_BASE_URL, thumbnailUrl } from '../config'
 import { authHeaders, authIdentity, authState } from '../auth'
 import { desktopBridge } from '../desktop'
 import mediaPlaceholderUrl from '../assets/media-placeholder.svg?no-inline'
-import type { Media, Tag } from '../types'
+import type { Media, Tag, VideoCollection } from '../types'
 import DiscardContentDialog from '../components/DiscardContentDialog.vue'
 import type { DiscardTarget, DiscardRecord } from '../utils/discardApi'
 import MediaCard from '../components/MediaCard.vue'
 import MediaViewCard from '../components/MediaViewCard.vue'
+import VideoCollectionCard from '../components/VideoCollectionCard.vue'
 import { AsyncMediaDetail as MediaDetail } from '../components/asyncComponents'
 import PaginationControl from '../components/PaginationControl.vue'
 import { EmptyState, PageHeader, UiButton, UiIconButton, UiSegmented, UiSkeleton, UiToast, buttonClass, controlClass, iconButtonClass, menuItemClass, popoverClass, type SegmentedOption } from '../components/ui'
@@ -33,7 +34,9 @@ const props = defineProps<{
 
 const route = useRoute()
 const router = useRouter()
-const mediaList = ref<Media[]>([])
+type LibraryItem = Media | VideoCollection
+const isMedia = (item: LibraryItem): item is Media => item.media_type !== 'video_collection'
+const mediaList = ref<LibraryItem[]>([])
 const continueMedia = ref<Media[]>([])
 const tags = ref<Tag[]>([])
 const loading = ref(true)
@@ -396,9 +399,10 @@ const showHeroSpotlight = computed(() =>
 )
 const hoveredAmbientCover = ref<string | null>(null)
 const activeAmbientCoverUrl = computed(() => {
+  const first = mediaList.value[0]
   const path = hoveredAmbientCover.value
     ?? (showHeroSpotlight.value ? featuredContinue.value?.cover_path : null)
-    ?? mediaList.value[0]?.cover_path
+    ?? (first?.media_type === 'video_collection' ? first.covers[0] : first?.cover_path)
     ?? null
   return path ? thumbnailUrl(path) : ''
 })
@@ -467,6 +471,33 @@ const routePage = (value: unknown) => {
 
 const currentPage = ref(routePage(route.query.page))
 const pageCount = computed(() => Math.max(1, Math.ceil(totalItems.value / pageSize.value)))
+const videoCount = ref<number>()
+const collectionKey = computed(() => props.mediaType === 'video' && typeof route.query.collection === 'string'
+  ? route.query.collection : '')
+const collectionTitle = computed(() => collectionKey.value.slice(collectionKey.value.indexOf(':') + 1))
+const videoGroupingOptions: SegmentedOption<'folders' | 'flat'>[] = [
+  { value: 'folders', label: '按文件夹', icon: Layers },
+  { value: 'flat', label: '逐个显示', icon: Play },
+]
+const videoGrouping = computed<'folders' | 'flat'>({
+  get: () => route.query.videos === 'flat' ? 'flat' : 'folders',
+  set: mode => {
+    void router.push({ path: route.path, query: {
+      ...route.query, videos: mode === 'flat' ? 'flat' : undefined, page: undefined,
+    } })
+  },
+})
+const groupVideos = computed(() => props.mediaType === 'video' && !collectionKey.value && videoGrouping.value === 'folders')
+const openCollection = (collection: VideoCollection) => {
+  void router.push({ path: route.path, query: {
+    ...route.query, collection: collection.id, returnPage: route.query.page, page: undefined,
+  } })
+}
+const leaveCollection = () => {
+  void router.push({ path: route.path, query: {
+    ...route.query, collection: undefined, page: route.query.returnPage, returnPage: undefined,
+  } })
+}
 const viewerMediaList = ref<Media[]>([])
 const viewerFirstPage = ref(currentPage.value)
 const viewerLastPage = ref(currentPage.value)
@@ -492,6 +523,8 @@ const syncPageQuery = (page: number, replace = false) => {
 
 const mediaParamsForPage = (page: number): Record<string, string | number | boolean | undefined> => ({
   media_type: props.mediaType,
+  group_videos: groupVideos.value || undefined,
+  video_collection: collectionKey.value || undefined,
   search: searchQuery.value.trim() || undefined,
   tag: includedTags.value.length === 1 ? includedTags.value[0] : undefined,
   tags: includedTags.value.length > 1 ? includedTags.value.join(',') : undefined,
@@ -513,7 +546,7 @@ const mediaParamsForPage = (page: number): Record<string, string | number | bool
 const resetViewerMediaList = (media?: Media) => {
   viewerPageRequestId += 1
   viewerPageLoading.value = false
-  const pageItems = [...mediaList.value]
+  const pageItems = mediaList.value.filter(isMedia)
   viewerMediaList.value = media && !pageItems.some(item => item.id === media.id) ? [media] : pageItems
   viewerFirstPage.value = currentPage.value
   viewerLastPage.value = currentPage.value
@@ -787,12 +820,14 @@ const fetchMedia = async (scrollBehavior: ScrollBehavior = 'auto') => {
   mediaError.value = ''
   try {
     const [res, nextContinue] = await Promise.all([
-      axios.get<Media[]>(`${API_BASE_URL}/media`, { ...scope, params: mediaParamsForPage(currentPage.value) }),
+      axios.get<LibraryItem[]>(`${API_BASE_URL}/media`, { ...scope, params: mediaParamsForPage(currentPage.value) }),
       refreshContinue ? fetchContinueMedia(false) : Promise.resolve(undefined),
     ])
     if (disposed || scope.signal.aborted || identity !== authIdentity() || requestId !== mediaRequestId) return
 
     const headerTotal = Number(res.headers['x-total-count'])
+    const videos = Number(res.headers['x-video-count'])
+    videoCount.value = Number.isSafeInteger(videos) && videos >= 0 ? videos : undefined
     totalItems.value = Number.isSafeInteger(headerTotal) && headerTotal >= 0
       ? headerTotal
       : (currentPage.value - 1) * pageSize.value + res.data.length
@@ -815,6 +850,7 @@ const fetchMedia = async (scrollBehavior: ScrollBehavior = 'auto') => {
     console.error('Failed to fetch media:', err)
     mediaList.value = []
     totalItems.value = 0
+    videoCount.value = undefined
     const status = err?.response?.status
     mediaError.value = status === 401
       ? '登录状态已失效，请重新登录。'
@@ -839,28 +875,29 @@ const hasAdjacentViewerPage = (direction: -1 | 1) => {
 }
 
 const loadAdjacentViewerPage = async (direction: -1 | 1) => {
-  if (disposed) return false
+  if (disposed || viewerPageLoading.value || !hasAdjacentViewerPage(direction)) return false
   const scope = requestScope('adjacent'), identity = authIdentity()
-  if (viewerPageLoading.value || !hasAdjacentViewerPage(direction)) return false
-  const targetPage = direction < 0 ? viewerFirstPage.value - 1 : viewerLastPage.value + 1
   const requestId = ++viewerPageRequestId
   viewerPageLoading.value = true
   try {
-    const res = await axios.get<Media[]>(`${API_BASE_URL}/media`, { ...scope, params: mediaParamsForPage(targetPage) })
-    if (disposed || scope.signal.aborted || identity !== authIdentity() || requestId !== viewerPageRequestId) return false
-    const headerTotal = Number(res.headers['x-total-count'])
-    if (Number.isSafeInteger(headerTotal) && headerTotal >= 0) totalItems.value = headerTotal
-    if (res.data.length === 0) {
+    // A page made entirely of collections has no playable neighbours.
+    while (hasAdjacentViewerPage(direction)) {
+      const targetPage = direction < 0 ? viewerFirstPage.value - 1 : viewerLastPage.value + 1
+      const res = await axios.get<LibraryItem[]>(`${API_BASE_URL}/media`, { ...scope, params: mediaParamsForPage(targetPage) })
+      if (disposed || scope.signal.aborted || identity !== authIdentity() || requestId !== viewerPageRequestId) return false
+      const headerTotal = Number(res.headers['x-total-count'])
+      if (Number.isSafeInteger(headerTotal) && headerTotal >= 0) totalItems.value = headerTotal
       if (direction < 0) viewerFirstPage.value = targetPage
       else viewerLastPage.value = targetPage
-      return false
+      if (!res.data.length) return false
+      const playable = res.data.filter(isMedia)
+      if (!playable.length) continue
+      viewerMediaList.value = direction < 0
+        ? [...playable, ...viewerMediaList.value]
+        : [...viewerMediaList.value, ...playable]
+      return true
     }
-    viewerMediaList.value = direction < 0
-      ? [...res.data, ...viewerMediaList.value]
-      : [...viewerMediaList.value, ...res.data]
-    if (direction < 0) viewerFirstPage.value = targetPage
-    else viewerLastPage.value = targetPage
-    return true
+    return false
   } catch (err) {
     if (requestId === viewerPageRequestId) console.error('Failed to load adjacent media page:', err)
     return false
@@ -907,11 +944,12 @@ const tagsSignature = (media?: Media | null) =>
 
 const updateMediaInList = (media: Media) => {
   const index = mediaList.value.findIndex(item => item.id === media.id)
+  const listed = mediaList.value[index]
   const viewerIndex = viewerMediaList.value.findIndex(item => item.id === media.id)
   const continueIndex = continueMedia.value.findIndex(item => item.id === media.id)
   const previousMedia =
     (selectedMedia.value?.id === media.id ? selectedMedia.value : undefined) ??
-    (index >= 0 ? mediaList.value[index] : undefined) ??
+    (listed && isMedia(listed) ? listed : undefined) ??
     (viewerIndex >= 0 ? viewerMediaList.value[viewerIndex] : undefined) ??
     (continueIndex >= 0 ? continueMedia.value[continueIndex] : undefined)
   if (previousMedia?.viewing && !media.viewing) media = { ...media, viewing: previousMedia.viewing }
@@ -959,7 +997,7 @@ const openMedia = (media: Media, replace = false, page?: number) => {
 
 const closeMedia = () => {
   chapterStart.value = undefined
-  if (worth.value && mediaList.value.some(item => item.favorite)) void fetchMedia()
+  if (worth.value && mediaList.value.some(item => isMedia(item) && item.favorite)) void fetchMedia()
   ++detailRequestId; controllers.get('detail')?.abort(); openingMedia.value = false
   selectedMedia.value = null
   resetViewerMediaList()
@@ -1073,7 +1111,7 @@ watch(searchQuery, () => {
   searchTimer = window.setTimeout(syncFilters, 250)
 })
 watch([includedTags, excludedTags, tagMode, selectedNamespace, sortBy, sourceFilter, viewStatusFilter, minRatingFilter, minViews], syncFilters, { deep: true })
-watch(() => JSON.stringify([props.mediaType, route.query.search, route.query.tag, route.query.tags, route.query.tag_mode, route.query.exclude_tags, route.query.tag_namespace, route.query.sort, route.query.seed, route.query.source, route.query.view_status, route.query.min_rating, route.query.min_views, route.query.worth, route.query.favorite, route.query.page]), () => {
+watch(() => JSON.stringify([props.mediaType, groupVideos.value, collectionKey.value, route.query.search, route.query.tag, route.query.tags, route.query.tag_mode, route.query.exclude_tags, route.query.tag_namespace, route.query.sort, route.query.seed, route.query.source, route.query.view_status, route.query.min_rating, route.query.min_views, route.query.worth, route.query.favorite, route.query.page]), () => {
   window.clearTimeout(searchTimer)
   searchQuery.value = typeof route.query.search === 'string' ? route.query.search : ''
   includedTags.value = readIncludedTagsFromQuery(route.query)
@@ -1119,6 +1157,7 @@ const categoryLinks = computed(() => categories.map(({ label, path }) => ({
   // Include text typed just before the route debounce fires.
   to: { path, query: {
     ...route.query, search: searchQuery.value || undefined, page: undefined, media: undefined,
+    videos: undefined, collection: undefined, returnPage: undefined,
     source: preferXImages.value && path !== '/type/image' ? undefined : route.query.source,
   } },
 })))
@@ -1142,7 +1181,7 @@ const onViewing = (event: Event) => {
   const stats = (event as CustomEvent<NonNullable<Media['viewing']>>).detail
   for (const list of [mediaList.value, viewerMediaList.value, continueMedia.value]) {
     const item = list.find(row => row.id === stats.media_id)
-    if (item) item.viewing = stats
+    if (item && isMedia(item)) item.viewing = stats
   }
 }
 const onGlobalMediaUpdated = (event: Event) => updateMediaInList((event as CustomEvent<Media>).detail)
@@ -1978,6 +2017,21 @@ onMounted(async () => {
 
     <div ref="containerRef" class="page-gutter pb-12" :class="showHeroSpotlight ? 'mt-4 sm:mt-7' : 'mt-3 sm:mt-4'">
       <div class="page-container">
+        <div v-if="mediaType === 'video'" class="mb-4 flex items-center gap-3">
+          <template v-if="collectionKey">
+            <UiButton size="sm" class="shrink-0" @click="leaveCollection">
+              <template #icon><ChevronLeft :size="16" aria-hidden="true" /></template>返回列表
+            </UiButton>
+            <h2 class="truncate text-body font-semibold text-ink" :title="collectionTitle">{{ collectionTitle }}</h2>
+            <span v-if="!loading" class="shrink-0 text-caption tabular-nums text-subtle">{{ totalItems.toLocaleString() }} 个视频</span>
+          </template>
+          <template v-else>
+            <UiSegmented v-model="videoGrouping" label="视频分组" :options="videoGroupingOptions" size="sm" />
+            <span v-if="groupVideos && videoCount !== undefined && !loading" class="ml-auto text-caption tabular-nums text-subtle">
+              共 {{ videoCount.toLocaleString() }} 个视频
+            </span>
+          </template>
+        </div>
         <div v-if="loading && !mediaList.length" data-media-grid :class="viewMode === 'list' ? 'flex flex-col gap-2' : viewMode === 'wide' ? 'grid grid-cols-1 gap-x-5 gap-y-7 md:grid-cols-2 xl:grid-cols-3' : viewMode === 'poster' ? posterGridClass : 'poster-grid'">
           <template v-if="viewMode === 'list'">
             <UiSkeleton v-for="i in 8" :key="i" class="h-24 w-full rounded-2xl" />
@@ -1999,11 +2053,12 @@ onMounted(async () => {
             <div
               v-for="(item, index) in mediaList"
               :key="item.id"
-              v-memo="[item.id, worth, item.viewing?.view_count, item.viewing?.watch_days, item.cover_path, item.title, item.favorite, item.rating, item.view_status, item.progress, item.is_missing, displayedType, authState.user?.is_admin]"
+              v-memo="isMedia(item) ? [item.id, worth, item.viewing?.view_count, item.viewing?.watch_days, item.cover_path, item.title, item.favorite, item.rating, item.view_status, item.progress, item.is_missing, displayedType, authState.user?.is_admin] : [item]"
               class="he-media-actions relative min-w-0"
             >
-              <MediaCard :media="item" :show-watch-days="worth" :index="index" :shape="cardShape" :show-type="!displayedType" @click="openMedia(item)" />
-              <div class="he-card-quick-actions he-glass-capsule absolute right-1.5 top-1.5 z-20 flex items-center gap-0.5 rounded-full p-0.5 sm:right-2 sm:top-2">
+              <VideoCollectionCard v-if="item.media_type === 'video_collection'" :collection="item" @open="openCollection(item)" />
+              <MediaCard v-else :media="item" :show-watch-days="worth" :index="index" :shape="cardShape" :show-type="!displayedType" @click="openMedia(item)" />
+              <div v-if="isMedia(item)" class="he-card-quick-actions he-glass-capsule absolute right-1.5 top-1.5 z-20 flex items-center gap-0.5 rounded-full p-0.5 sm:right-2 sm:top-2">
                 <button
                   type="button"
                   class="grid size-6 place-items-center rounded-full transition-colors focus-ring sm:size-7 sm:pointer-coarse:size-9"
@@ -2029,7 +2084,8 @@ onMounted(async () => {
           </div>
           <div v-else-if="displayedView === 'list'" data-media-grid class="he-stagger-list flex flex-col gap-2.5">
             <div v-for="item in mediaList" :key="item.id" class="min-w-0">
-              <MediaViewCard :media="item" :show-watch-days="worth" mode="list" @open="openMedia(item)">
+              <VideoCollectionCard v-if="item.media_type === 'video_collection'" :collection="item" list @open="openCollection(item)" />
+              <MediaViewCard v-else :media="item" :show-watch-days="worth" mode="list" @open="openMedia(item)">
                 <template #actions>
                   <button
                     type="button"
@@ -2057,8 +2113,9 @@ onMounted(async () => {
           </div>
           <div v-else data-media-grid class="he-wide-grid he-stagger-grid">
             <div v-for="item in mediaList" :key="item.id" class="he-media-actions relative min-w-0">
-              <MediaViewCard :media="item" :show-watch-days="worth" mode="wide" @open="openMedia(item)" />
-              <div class="he-card-quick-actions he-glass-capsule absolute right-1.5 top-1.5 z-20 flex shrink-0 items-center gap-0.5 rounded-full p-0.5 sm:right-2 sm:top-2">
+              <VideoCollectionCard v-if="item.media_type === 'video_collection'" :collection="item" @open="openCollection(item)" />
+              <MediaViewCard v-else :media="item" :show-watch-days="worth" mode="wide" @open="openMedia(item)" />
+              <div v-if="isMedia(item)" class="he-card-quick-actions he-glass-capsule absolute right-1.5 top-1.5 z-20 flex shrink-0 items-center gap-0.5 rounded-full p-0.5 sm:right-2 sm:top-2">
                 <button
                   type="button"
                   class="grid size-7 pointer-coarse:size-9 place-items-center rounded-full transition-colors focus-ring"

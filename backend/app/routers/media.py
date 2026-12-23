@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .. import auth, manga_search, media_cleanup, models, scanner, schemas, tagging, zh_conv
 from ..database import get_db
-from ..services import media_fts, video_covers, viewing, preferences
+from ..services import media_fts, video_collections, video_covers, viewing, preferences
 from ..services.manga_pages import get_manga_image_files, get_manga_page_dimensions
 from ..services.media_access import get_media_or_404
 from ..services.range_response import accel_media_response, get_ranged_file_response
@@ -298,31 +298,31 @@ def _attach_x_dates(db, items):
         item.post_count = row.media_count
 
 
-def _apply_media_sort(query, sort: str, seed: Optional[int] = None):
+def _media_order(query, sort: str, seed: Optional[int] = None):
     if sort == "date":
         timeline = _x_timeline(query.session)
-        return query.outerjoin(timeline, timeline.c.media_id == models.Media.id).order_by(
+        return query.outerjoin(timeline, timeline.c.media_id == models.Media.id), (
             func.coalesce(timeline.c.posted_at, models.Media.created_at).desc(),
             timeline.c.tweet_id.desc(), timeline.c.media_index.asc(), models.Media.id.desc(),
         )
     if sort == "title":
-        return query.order_by(models.Media.title.asc())
+        return query, (models.Media.title.asc(), models.Media.id.asc())
     if sort == "rating":
-        return query.order_by(models.Media.rating.desc(), models.Media.id.desc())
+        return query, (models.Media.rating.desc(), models.Media.id.desc())
     if sort == "opened":
-        return query.order_by(models.Media.last_opened_at.desc(), models.Media.id.desc())
+        return query, (models.Media.last_opened_at.desc(), models.Media.id.desc())
     if sort == "random":
         if seed is not None:
             safe_seed = abs(int(seed))
-            return query.order_by(
+            return query, (
                 ((models.Media.id * ((safe_seed % 9973) + 131) + safe_seed * 37) % 1000003),
                 models.Media.id.asc(),
             )
-        return query.order_by(func.random())
-    return query.order_by(models.Media.id.desc())
+        return query, (func.random(),)
+    return query, (models.Media.id.desc(),)
 
 
-@router.get("/media", response_model=List[schemas.Media])
+@router.get("/media", response_model=List[schemas.Media | schemas.VideoCollection])
 def list_media(
     response: Response,
     media_type: Optional[str] = None,
@@ -346,11 +346,15 @@ def list_media(
     request: Request = None,
     min_views: int = 0,
     worth: bool = False,
+    group_videos: bool = False,
+    video_collection: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
     query = db.query(models.Media).options(selectinload(models.Media.tags))
     if media_type:
         query = query.filter(models.Media.media_type == media_type)
+    if video_collection:
+        query = query.filter(models.Media.media_type == "video", video_collections.folder_key() == video_collection)
     if search:
         query = _apply_media_search_filter(query, search, db=db)
     query = _apply_media_tag_filters(
@@ -399,24 +403,28 @@ def list_media(
                 func.coalesce(models.Media.duplicate_status, "").notin_(("dedup_excluded", "strong_duplicate")),
             )
 
-    # Preserve the array response for existing clients while exposing the
-    # filtered total needed by the web library's server-side pagination.
-    total = query.order_by(None).count()
-    response.headers["X-Total-Count"] = str(total)
-    response.headers["X-Hidden-Duplicates-Count"] = str(hidden_duplicates_count)
-    response.headers["Access-Control-Expose-Headers"] = "X-Total-Count, X-Hidden-Duplicates-Count"
-
+    grouped = group_videos and media_type == "video" and not video_collection
+    if not grouped:
+        total = query.count()
     if watch_sort:
-        query = query.order_by(stats.c[sort].desc(), stats.c.view_count.desc(), models.Media.id.desc())
+        order = (stats.c[sort].desc(), stats.c.view_count.desc(), models.Media.id.desc())
     else:
-        query = _apply_media_sort(query, sort, seed=seed)
+        query, order = _media_order(query, sort, seed=seed)
 
     effective_limit = 200 if limit is None else max(1, min(limit, 200))
-    query = query.limit(effective_limit)
-    if offset is not None:
-        query = query.offset(max(0, offset))
+    start = max(0, offset or 0)
+    exposed = "X-Total-Count, X-Hidden-Duplicates-Count"
+    if grouped:
+        cards, items, total, video_count = video_collections.page(query, order, start, effective_limit)
+        response.headers["X-Video-Count"] = str(video_count)
+        exposed += ", X-Video-Count"
+    else:
+        items = query.order_by(*order).limit(effective_limit).offset(start).all()
+        cards = items
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Hidden-Duplicates-Count"] = str(hidden_duplicates_count)
+    response.headers["Access-Control-Expose-Headers"] = exposed
 
-    items = query.all()
     # Old imports can lack geometry. The reader needs it before laying out the
     # strip, not after each full image finishes downloading and decoding.
     dimensions_changed = False
@@ -447,7 +455,7 @@ def list_media(
         db.commit()
     viewing.attach(db, user_id, items)
     _attach_x_dates(db, items)
-    return items
+    return cards
 
 
 @router.get("/mobile/media", response_model=List[schemas.Media])
@@ -501,7 +509,8 @@ def list_mobile_media(
     response.headers["X-Total-Count"] = str(total)
     response.headers["Access-Control-Expose-Headers"] = "X-Total-Count"
 
-    query = _apply_media_sort(query, sort, seed=seed)
+    query, order = _media_order(query, sort, seed=seed)
+    query = query.order_by(*order)
 
     # Omitted pagination remains a full array for released Android clients.
     # New clients can page with a bounded limit and the total response header.
