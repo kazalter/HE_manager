@@ -1378,7 +1378,7 @@ const lastOpenedText = (item: StatAttentionItem) => {
                       <h3 class="flex items-center gap-2 text-body font-medium text-ink">看过但尚未评分<span class="text-meta font-normal text-subtle tabular-nums">{{ attention.unrated.length }} 部</span></h3>
                       <p class="text-meta text-subtle">点击卡片下方的星星直接打分</p>
                     </div>
-                    <div class="poster-grid">
+                    <div class="poster-grid [--he-grid-cols-sm:2]">
                       <div v-for="item in attention.unrated" :key="item.id" class="group flex min-w-0 flex-col">
                         <RouterLink :to="`/?media=${item.id}`" class="block rounded-2xl focus-ring">
                           <div class="relative aspect-[3/4] overflow-hidden rounded-2xl bg-surface-2">
@@ -1389,23 +1389,21 @@ const lastOpenedText = (item: StatAttentionItem) => {
                           </div>
                           <p class="mt-2.5 line-clamp-2 min-h-[2.75em] px-0.5 text-meta font-medium leading-snug text-ink sm:text-body sm:leading-snug" :title="item.title">{{ item.title }}</p>
                         </RouterLink>
-                        <div class="mt-1 flex items-center justify-between gap-1 px-0.5">
-                          <div class="-ml-1.5 flex items-center" role="group" :aria-label="`为《${item.title}》评分`">
-                            <button
-                              v-for="s in 5"
-                              :key="s"
-                              type="button"
-                              :aria-label="`${s} 星`"
-                              :disabled="ratingLoading === item.id"
-                              class="grid size-7 place-items-center rounded-md transition-colors focus-ring pointer-coarse:size-8"
-                              :class="(hoverStars[item.id] || item.rating) >= s ? 'text-star' : 'text-faint hover:text-star'"
-                              @click="quickRate(item, s, $event)"
-                              @mouseenter="hoverStars[item.id] = s"
-                              @mouseleave="delete hoverStars[item.id]"
-                            >
-                              <Star :size="15" :fill="(hoverStars[item.id] || item.rating) >= s ? 'currentColor' : 'none'" aria-hidden="true" />
-                            </button>
-                          </div>
+                        <div class="mt-1 grid w-full max-w-40 grid-cols-5" role="group" :aria-label="`为《${item.title}》评分`">
+                          <button
+                            v-for="s in 5"
+                            :key="s"
+                            type="button"
+                            :aria-label="`${s} 星`"
+                            :disabled="ratingLoading === item.id"
+                            class="grid h-9 min-w-0 place-items-center rounded-md transition-colors focus-ring-inset pointer-coarse:h-10"
+                            :class="(hoverStars[item.id] || item.rating) >= s ? 'text-star' : 'text-faint hover:text-star'"
+                            @click="quickRate(item, s, $event)"
+                            @mouseenter="hoverStars[item.id] = s"
+                            @mouseleave="delete hoverStars[item.id]"
+                          >
+                            <Star :size="15" :fill="(hoverStars[item.id] || item.rating) >= s ? 'currentColor' : 'none'" aria-hidden="true" />
+                          </button>
                         </div>
                         <p class="px-0.5 text-caption text-subtle">{{ lastOpenedText(item) }}</p>
                       </div>

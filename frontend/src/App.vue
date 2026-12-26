@@ -125,6 +125,12 @@ const handleMainScroll = (event: Event) => {
   scrollRafId = window.requestAnimationFrame(flushMainScroll)
 }
 const scrollToTop = () => {
+  // Explicit resets also override the second restore when the list finishes loading.
+  if (pendingPosition !== null) {
+    pendingPosition = 0
+    restoreScroll()
+    return
+  }
   chromeRetracted.value = false
   mainScrollRef.value?.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
 }

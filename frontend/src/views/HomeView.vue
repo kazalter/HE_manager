@@ -258,7 +258,7 @@ const activeFilterCount = computed(() => {
     Number(Boolean(favoriteOnly.value))
 })
 
-const clearFilters = () => {
+const clearFilters = async () => {
   window.clearTimeout(searchTimer)
   tagSearchQuery.value = ''
   // Update the route once; its watcher restores every filter together.
@@ -278,7 +278,8 @@ const clearFilters = () => {
   delete query.min_rating
   delete query.min_views
   delete query.favorite
-  void router.replace({ path: route.path, query })
+  const failure = await router.replace({ path: route.path, query })
+  if (!failure) window.dispatchEvent(new CustomEvent('he:scroll-top'))
 }
 
 const dismissContinueItem = (id: number, event: MouseEvent) => {
@@ -1042,6 +1043,7 @@ const toggleFavoriteFilter = () => {
     query: {
       ...route.query,
       worth: undefined,
+      page: undefined,
       favorite: nextFavorite ? 'true' : undefined,
     },
   })
@@ -1592,7 +1594,7 @@ onMounted(async () => {
 
             <div v-if="compact">
               <p class="mb-2 text-meta font-medium text-muted">显示方式</p>
-              <UiSegmented v-model="viewModeModel" label="媒体显示视图" :options="viewSegments" block />
+              <UiSegmented v-model="viewModeModel" label="媒体显示视图" :options="viewSegments" block class="[&>button]:flex-col [&>button]:gap-1 [&>button]:px-1" />
             </div>
 
             <div v-if="compact">
@@ -2017,7 +2019,7 @@ onMounted(async () => {
 
     <div ref="containerRef" class="page-gutter pb-12" :class="showHeroSpotlight ? 'mt-4 sm:mt-7' : 'mt-3 sm:mt-4'">
       <div class="page-container">
-        <div v-if="mediaType === 'video'" class="mb-4 flex items-center gap-3">
+        <div v-if="mediaType === 'video'" class="mb-4 flex items-center gap-3" :class="{ 'flex-wrap': !collectionKey }">
           <template v-if="collectionKey">
             <UiButton size="sm" class="shrink-0" @click="leaveCollection">
               <template #icon><ChevronLeft :size="16" aria-hidden="true" /></template>返回列表
@@ -2026,7 +2028,7 @@ onMounted(async () => {
             <span v-if="!loading" class="shrink-0 text-caption tabular-nums text-subtle">{{ totalItems.toLocaleString() }} 个视频</span>
           </template>
           <template v-else>
-            <UiSegmented v-model="videoGrouping" label="视频分组" :options="videoGroupingOptions" size="sm" />
+            <UiSegmented v-model="videoGrouping" label="视频分组" :options="videoGroupingOptions" size="sm" :class="{ 'w-full [&>button]:min-h-10 [&>button]:flex-1': compact }" />
             <span v-if="groupVideos && videoCount !== undefined && !loading" class="ml-auto text-caption tabular-nums text-subtle">
               共 {{ videoCount.toLocaleString() }} 个视频
             </span>
@@ -2048,7 +2050,8 @@ onMounted(async () => {
         </EmptyState>
 
         <div v-else-if="mediaList.length > 0" class="relative flex flex-col gap-10" :aria-busy="loading">
-          <div :inert="loading">
+          <!-- Keep the video card entrance animation from shifting restored scroll positions. -->
+          <div :inert="loading" :class="{ '[overflow-anchor:none]': mediaType === 'video' }">
           <div v-if="displayedView === 'poster'" data-media-grid :class="[posterGridClass, 'he-stagger-grid']">
             <div
               v-for="(item, index) in mediaList"
