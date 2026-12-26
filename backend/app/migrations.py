@@ -106,7 +106,9 @@ def ensure_external_favorite_item_columns():
 
 
 def ensure_media_indexes():
+    from .services.video_collections import install_index
     with engine.begin() as conn:
+        install_index(conn)
         conn.execute(text("UPDATE media SET duplicate_status = 'unique' WHERE duplicate_status IS NULL"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_folder_id ON media (folder_id)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_media_type ON media (media_type)"))

@@ -68,6 +68,7 @@ async def lifespan(app: FastAPI):
     db = database.SessionLocal()
     try:
         auth.cleanup_access_tokens(db)
+        job_lifecycle.recover_folder_scans(db)
     finally:
         db.close()
 

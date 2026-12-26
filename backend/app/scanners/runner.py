@@ -111,6 +111,8 @@ def scan_folder(folder_id: int, reservation: object | None = None) -> bool:
             scanned_paths = set()
             BATCH_SIZE = 200
             processed_count = 0
+            root_stat = os.stat(folder.path)
+            scan_mode = folder.scan_mode
             thumbnail_enabled = bool(folder.thumbnail_enabled)
             thumbnail_interval = max(1, int(folder.thumbnail_interval or 1))
             existing_media = {
@@ -136,13 +138,16 @@ def scan_folder(folder_id: int, reservation: object | None = None) -> bool:
             logger.info(
                 "--- Starting scan for folder: %s [Mode: %s, Thumbnails: %s, Interval: %ss] at %s ---",
                 folder.path,
-                folder.scan_mode,
+                scan_mode,
                 thumbnail_enabled,
                 thumbnail_interval,
                 datetime.now(),
             )
 
-            for root, dirs, files in os.walk(folder.path):
+            def abort_incomplete_walk(error):
+                raise error
+
+            for root, dirs, files in os.walk(folder.path, onerror=abort_incomplete_walk):
                 dirs[:] = [name for name in dirs if name.lower() not in SKIP_FOLDERS]
 
                 if path_is_discarded(root, discard_paths):
@@ -158,7 +163,7 @@ def scan_folder(folder_id: int, reservation: object | None = None) -> bool:
                     continue
 
                 # --- MANGA FOLDER LOGIC ---
-                if folder.scan_mode == "manga":
+                if scan_mode == "manga":
                     if has_image_file(files):
                         scanned_paths.add(root)
                         existing = existing_media.get(root)
@@ -206,7 +211,7 @@ def scan_folder(folder_id: int, reservation: object | None = None) -> bool:
                     continue
 
                 # --- AUDIO WORK FOLDER LOGIC ---
-                if folder.scan_mode == "audio_work":
+                if scan_mode == "audio_work":
                     has_marker = ("tracks.json" in files) or ("source.txt" in files)
                     has_audio_here = any(
                         os.path.splitext(f)[1].lower() in AUDIO_EXTENSIONS for f in files
@@ -285,7 +290,7 @@ def scan_folder(folder_id: int, reservation: object | None = None) -> bool:
                 # --- REGULAR FILE LOGIC ---
                 for file in files:
                     ext = os.path.splitext(file)[1].lower()
-                    target_type = media_type_for_extension(folder.scan_mode, ext)
+                    target_type = media_type_for_extension(scan_mode, ext)
                     if not target_type:
                         continue
 
@@ -417,11 +422,21 @@ def scan_folder(folder_id: int, reservation: object | None = None) -> bool:
                         db.commit()
                 db.commit()
 
+            # Only ENOENT proves absence. I/O and permission failures invalidate the pass.
+            absent = []
             for item in existing_media.values():
-                if item.absolute_path not in scanned_paths and not os.path.exists(item.absolute_path):
-                    if not item.is_missing:
-                        item.is_missing = True
-                        item.missing_since = datetime.now()
+                if item.absolute_path in scanned_paths or item.is_missing:
+                    continue
+                try:
+                    os.stat(item.absolute_path)
+                except FileNotFoundError:
+                    absent.append(item)
+            valid, reason = ensure_folder_scannable(folder.path)
+            if not valid or not os.path.samestat(root_stat, os.stat(folder.path)):
+                raise OSError(reason if not valid else "scan root replaced during scan")
+            for item in absent:
+                item.is_missing = True
+                item.missing_since = datetime.now()
 
             folder.status = "idle"
             folder.last_scanned_at = datetime.now()

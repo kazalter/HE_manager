@@ -125,6 +125,15 @@ def get_job_snapshot(kind: str, job_id: str) -> Optional[dict]:
         db.close()
 
 
+def recover_folder_scans(db):
+    # Called before the single application worker accepts scan reservations.
+    interrupted = db.query(models.Folder).filter_by(status="scanning").update({"status": "error"})
+    db.commit()
+    if interrupted:
+        logger.warning("Interrupted folder scans ready for retry: %d", interrupted)
+    return interrupted
+
+
 def recover_interrupted_jobs(now: datetime | None = None) -> int:
     now = now or datetime.utcnow()
     db = database.SessionLocal()

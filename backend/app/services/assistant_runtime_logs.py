@@ -19,6 +19,28 @@ _FLUSH_EVENT = threading.Event()
 LABELS={"runtime_error":"运行错误", "runtime_warning":"运行提醒", "runtime_info":"运行事件", "file_missing":"文件不存在", "permission_denied":"目录或文件权限不足", "storage_unavailable":"存储不可用", "operation_started":"任务开始", "operation_completed":"任务完成", "operation_failed":"任务失败", "operation_recovery":"文件操作需要恢复", "tool_rejected":"工具调用未成功", "scan_started":"目录扫描开始", "scan_completed":"目录扫描结束", "scan_failed":"目录扫描失败", "auto_sync_success":"自动同步成功", "auto_sync_failed":"自动同步失败", "auto_sync_partial":"自动同步部分完成"}
 SOURCES={"assistant","scan","download","auto_sync","import","runtime"}
 
+_STATUS_LOCK = threading.Lock()
+_counts = {"queue_dropped": 0, "write_failed": 0, "last_write_at": None}
+_next_warning = 0.0
+
+
+def writer_status():
+    with _STATUS_LOCK:
+        return dict(_counts, queued=_WRITE_QUEUE.qsize())
+
+
+def _lost(reason, count):
+    global _next_warning
+    with _STATUS_LOCK:
+        _counts[reason] += count
+        now = time.monotonic()
+        if now < _next_warning:
+            return
+        _next_warning = now + 60
+    # Excluded from SafeEventHandler so a full queue cannot recursively log.
+    logging.getLogger(__name__).warning("Runtime event loss: %s", reason)
+
+
 def log_dir():
     return Path(os.getenv("HE_ASSISTANT_LOG_DIR","/data/assistant-logs" if os.name!="nt" else "data/assistant-logs"))
 
@@ -45,7 +67,7 @@ def emit_event(service,level,code,object_id=None,summary_fields=None):
     try:
         _WRITE_QUEUE.put_nowait((log_dir(), event))
     except queue.Full:
-        pass
+        _lost("queue_dropped", 1)
 
 
 def _write_events_batch_sync(root: Path, events: list[dict]) -> None:
@@ -56,7 +78,7 @@ def _write_events_batch_sync(root: Path, events: list[dict]) -> None:
             root.mkdir(parents=True, exist_ok=True, mode=0o700)
             file = root / 'events.jsonl'
             if file.is_symlink():
-                return
+                raise OSError("Invalid event destination")
             if file.exists() and file.stat().st_size > 5 * 1024 * 1024:
                 for i in (2, 1):
                     src = root / ('events.jsonl' if i == 1 else f'events.jsonl.{i-1}')
@@ -70,8 +92,10 @@ def _write_events_batch_sync(root: Path, events: list[dict]) -> None:
                 file.chmod(0o640)
                 if os.geteuid() == 0:
                     os.chown(file, 0, 1000)
+            with _STATUS_LOCK:
+                _counts["last_write_at"] = datetime.now(timezone.utc).isoformat()
     except OSError:
-        pass
+        _lost("write_failed", len(events))
 
 
 def _writer_loop() -> None:

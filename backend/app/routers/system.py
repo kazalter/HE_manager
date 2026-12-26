@@ -56,6 +56,12 @@ def trigger_backup(keep_count: int = 7) -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Backup failed: {exc}")
 
 
+@router.get("/runtime-logs/status")
+def runtime_log_status():
+    from ..services.assistant_runtime_logs import writer_status
+    return writer_status()
+
+
 @router.get("/storage/status")
 def get_storage_status() -> Dict[str, Any]:
     """Returns storage guard and sentinel configuration diagnostics."""

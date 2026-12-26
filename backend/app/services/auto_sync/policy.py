@@ -33,7 +33,7 @@ def _next_run_after_status(
     finished_at: datetime,
     interval_hours: int,
 ) -> datetime:
-    if status == "success":
+    if status in ("success", "canceled"):
         return finished_at + timedelta(hours=interval_hours)
 
     delays = _retry_delays()
@@ -49,7 +49,7 @@ def _next_run_after_status(
         .all()
     )
     for log in recent_logs:
-        if log.status == "success":
+        if log.status in ("success", "canceled"):
             break
         previous_failures += 1
     delay = delays[min(previous_failures, len(delays) - 1)]

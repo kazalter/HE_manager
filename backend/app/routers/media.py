@@ -34,10 +34,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _queue_folder_scan(folder_id: int, background_tasks: BackgroundTasks) -> None:
+def _reserve_scan(folder_id: int) -> object:
     reservation = scanner.reserve_folder_scan(folder_id)
     if reservation is None:
         raise HTTPException(status_code=409, detail="Folder scan already queued or running")
+    return reservation
+
+
+def _queue_folder_scan(folder_id: int, background_tasks: BackgroundTasks) -> None:
+    reservation = _reserve_scan(folder_id)
     try:
         background_tasks.add_task(scanner.scan_folder, folder_id, reservation)
     except Exception:
@@ -79,27 +84,23 @@ def create_folder(folder: schemas.FolderCreate, background_tasks: BackgroundTask
         raise HTTPException(status_code=400, detail="指定的路径不是一个目录。")
 
     db_folder = db.query(models.Folder).filter(models.Folder.path == folder.path).first()
-    if db_folder:
+    if not db_folder:
+        db_folder = models.Folder(path=folder.path)
+        db.add(db_folder)
+        db.flush()
+    folder_id = db_folder.id
+    reservation = _reserve_scan(folder_id)
+    try:
         db_folder.scan_mode = folder.scan_mode
         db_folder.thumbnail_enabled = folder.thumbnail_enabled
         db_folder.thumbnail_interval = folder.thumbnail_interval
+        background_tasks.add_task(scanner.scan_folder, folder_id, reservation)
         db.commit()
-        db.refresh(db_folder)
-        _queue_folder_scan(db_folder.id, background_tasks)
         return db_folder
-
-    new_folder = models.Folder(
-        path=folder.path,
-        scan_mode=folder.scan_mode,
-        thumbnail_enabled=folder.thumbnail_enabled,
-        thumbnail_interval=folder.thumbnail_interval,
-    )
-    db.add(new_folder)
-    db.commit()
-    db.refresh(new_folder)
-
-    _queue_folder_scan(new_folder.id, background_tasks)
-    return new_folder
+    except Exception:
+        scanner.release_folder_scan(folder_id, reservation)
+        db.rollback()
+        raise
 
 
 @router.post("/folders/scan-all", response_model=schemas.FolderScanAllResponse)
@@ -348,6 +349,7 @@ def list_media(
     worth: bool = False,
     group_videos: bool = False,
     video_collection: Optional[str] = None,
+    background_tasks: BackgroundTasks = None,
     db: Session = Depends(get_db),
 ):
     query = db.query(models.Media).options(selectinload(models.Media.tags))
@@ -408,6 +410,8 @@ def list_media(
         total = query.count()
     if watch_sort:
         order = (stats.c[sort].desc(), stats.c.view_count.desc(), models.Media.id.desc())
+    elif sort == "date" and source_site and source_site != "x":
+        order = (models.Media.created_at.desc(), models.Media.id.desc())
     else:
         query, order = _media_order(query, sort, seed=seed)
 
@@ -434,25 +438,14 @@ def list_media(
             if dimensions['width'] and dimensions['height']:
                 item.width, item.height = dimensions['width'], dimensions['height']
                 dimensions_changed = True
-        elif (
-            item.media_type == 'video'
-            and (not item.width or not item.height or not item.duration)
-            and not item.is_missing
-            and item.absolute_path
-            and os.path.exists(item.absolute_path)
-        ):
-            v_meta = scanner.get_video_metadata(item.absolute_path)
-            if not item.width and v_meta.get('width'):
-                item.width = v_meta['width']
-                dimensions_changed = True
-            if not item.height and v_meta.get('height'):
-                item.height = v_meta['height']
-                dimensions_changed = True
-            if not item.duration and v_meta.get('duration'):
-                item.duration = v_meta['duration']
-                dimensions_changed = True
     if dimensions_changed:
+        ids = [item.id for item in items]
         db.commit()
+        # The commit expired the whole page, including eagerly loaded tags.
+        db.query(models.Media).options(selectinload(models.Media.tags)).filter(models.Media.id.in_(ids)).all()
+    if background_tasks is not None:
+        from ..services.video_metadata import schedule_repairs
+        schedule_repairs(background_tasks, items)
     viewing.attach(db, user_id, items)
     _attach_x_dates(db, items)
     return cards

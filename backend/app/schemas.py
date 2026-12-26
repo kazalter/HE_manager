@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from datetime import datetime
 from typing import List, Literal, Optional
 
@@ -102,6 +102,15 @@ class MediaUpdate(BaseModel):
     progress: Optional[int] = Field(default=None, ge=0)
     source_url: Optional[str] = None
     source_site: Optional[str] = None
+
+    @field_validator("title", "rating", "favorite", "view_status", "progress")
+    @classmethod
+    def reject_null_fields(cls, value):
+        # Omitted PATCH fields keep their defaults; explicit null is not a valid Media response.
+        if value is None:
+            raise ValueError("不能清空此字段")
+        return value
+
 
 class TagCreate(BaseModel):
     name: str

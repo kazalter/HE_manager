@@ -74,6 +74,7 @@ const statusLabel = computed(() => {
     case 'success': return '成功'
     case 'failed': return '失败'
     case 'partial': return '部分成功'
+    case 'canceled': return '已取消'
     case 'running': return '运行中'
     default: return '未运行'
   }

@@ -78,6 +78,10 @@ def _run_x(source_id: int) -> None:
 
         if sync_job.status == "completed":
             synced_count = sync_job.new_posts
+        elif sync_job.status == "canceled":
+            status = "canceled"
+            message = "用户已取消同步"
+            return
         elif sync_job.status == "failed":
             status = "failed"
             message = f"同步失败：{sync_job.message}"
@@ -123,15 +127,21 @@ def _run_x(source_id: int) -> None:
         # Wait for import to complete (poll every 5s, timeout 4h for large backlogs)
         timeout = 14400
         elapsed = 0
-        while import_job.status in (
-            "queued",
-            "preparing",
-            "running",
-        ) and elapsed < timeout:
+        while import_job.status in ("queued", "preparing", "running", "paused"):
+            if import_job.status == "paused":
+                time.sleep(5)
+                continue
+            if elapsed >= timeout:
+                break
             time.sleep(5)
             elapsed += 5
 
-        if import_job.status in ("completed", "canceled"):
+        if import_job.status == "canceled":
+            status = "canceled"
+            downloaded_count = import_job.completed_posts
+            failed_count = import_job.failed_posts
+            message = f"用户已取消下载，完成 {downloaded_count}/{len(post_ids)} 个"
+        elif import_job.status == "completed":
             downloaded_count = import_job.completed_posts
             failed_count = import_job.failed_posts
             if failed_count > 0:
@@ -157,7 +167,7 @@ def _run_x(source_id: int) -> None:
             downloaded_count = import_job.completed_posts
             failed_count = import_job.failed_posts
             message = f"下载超时（{timeout}s），已完成 {downloaded_count} 个"
-            x_importer.request_cancel(job_id)
+            x_importer.request_cancel(import_job.job_id)
 
     except Exception as exc:
         try:
@@ -187,8 +197,8 @@ def _run_x(source_id: int) -> None:
                     )
                 else:
                     source.auto_sync_next_run_at = None
-                source.last_sync_at = datetime.utcnow()
-                db.commit()
+                if status in ("success", "partial"):
+                    source.last_sync_at = finished_at
 
             log = models.AutoSyncLog(
                 source_type="x",
@@ -204,6 +214,7 @@ def _run_x(source_id: int) -> None:
                 duration_seconds=duration,
             )
             db.add(log)
+            db.flush()
             _prune_auto_sync_logs(db)
             db.commit()
         except Exception as exc:

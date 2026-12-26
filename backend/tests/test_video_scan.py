@@ -178,12 +178,19 @@ class VideoScanTest(unittest.TestCase):
         repaired = self.db.get(models.Media, media.id)
         self.assertEqual((repaired.width, repaired.height, repaired.duration), (160, 96, 8))
 
-        # 2. list_media lazily repairs video metadata
+        # 2. The response is ready before any decoding. Repair uses a separate session.
         repaired.width = None
         repaired.height = None
         repaired.duration = None
         self.db.commit()
-        items = media_routes.list_media(Response(), media_type="video", db=self.db)
+        import asyncio
+        from fastapi import BackgroundTasks
+        tasks = BackgroundTasks()
+        with mock.patch.object(media_routes.scanner, "get_video_metadata") as decode:
+            items = media_routes.list_media(Response(), media_type="video", background_tasks=tasks, db=self.db)
+            decode.assert_not_called()
+        asyncio.run(tasks())
+        self.db.expire_all()
         self.assertEqual((items[0].width, items[0].height, items[0].duration), (160, 96, 8))
 
         # 3. system backfill repairs video metadata
