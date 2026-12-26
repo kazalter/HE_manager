@@ -553,3 +553,18 @@ class ViewingCompletion(Base):
     __tablename__ = "viewing_completions"
     session_id = Column(Integer, ForeignKey("viewing_sessions.id", ondelete="CASCADE"), primary_key=True)
     completed_at = Column(DateTime, nullable=False)
+
+
+class WnacgSeries(Base):
+    __tablename__ = "wnacg_series"
+    aid = Column(String, primary_key=True)
+    title = Column(String, nullable=False)
+
+
+class WnacgVolume(Base):
+    __tablename__ = "wnacg_volumes"
+    series_aid = Column(String, ForeignKey("wnacg_series.aid", ondelete="CASCADE"), primary_key=True)
+    aid = Column(String, primary_key=True)
+    position = Column(Integer, nullable=False)
+    title = Column(String, nullable=False)
+    media_id = Column(Integer, ForeignKey("media.id", ondelete="SET NULL"), index=True)

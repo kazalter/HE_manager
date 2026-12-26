@@ -150,7 +150,11 @@ def _run_wnacg(source_id: int) -> None:
         to_download = []
         from ..media_discard import external_discarded_ids
         discarded = external_discarded_ids(all_items, db)
+        # Automatic sync must not expand a single favorite into an unbounded download.
+        directories = {aid for aid, in db.query(models.WnacgSeries.aid)}
         for fav_item in all_items:
+            if fav_item.external_id in directories:
+                continue
             if fav_item.id in discarded:
                 continue
             local_media = external_runtime.find_local_media_for_external_item(fav_item, db)
@@ -177,12 +181,18 @@ def _run_wnacg(source_id: int) -> None:
                     plan = external_runtime.prepare_wnacg_download_plan(
                         fav_item, source, download_root
                     )
-                    result = external_runtime.download_wnacg_item(
-                        fav_item, source, plan, job=None
-                    )
-                    external_runtime.upsert_external_downloaded_media(
-                        fav_item, source, result["path"], download_root, db
-                    )
+                    if "series" in plan:
+                        db.merge(models.WnacgSeries(aid=fav_item.external_id, title=plan["series"][0]))
+                        db.commit()
+                        continue
+                    from ..external.series import book_lock
+                    with book_lock(fav_item.external_id):
+                        if external_runtime.find_local_media_for_external_item(fav_item, db):
+                            continue
+                        result = external_runtime.download_wnacg_item(fav_item, source, plan, job=None)
+                        external_runtime.upsert_external_downloaded_media(
+                            fav_item, source, result["path"], download_root, db
+                        )
                     downloaded_count += 1
                 except Exception as exc:
                     failed_count += 1

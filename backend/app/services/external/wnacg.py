@@ -14,8 +14,10 @@ from ... import database, external_sources, metadata_enrichment, models, scanner
 from .. import job_lifecycle
 from ..media_access import get_source_or_404
 from ..media_operation_guard import guarded_mutation, project_mutation
+from . import series
 from .covers import (
     external_item_download_dir,
+    get_url_base,
     get_image_extension,
     normalize_download_root,
 )
@@ -253,6 +255,23 @@ def prepare_wnacg_download_plan(item: models.ExternalFavoriteItem, source: model
     ensure_external_download_allowed(item)
     item_dir = external_item_download_dir(item, source, download_root_path)
 
+    detail_dict = None
+    try:
+        detail_url = item.url or external_sources.wnacg_detail_url(item.external_id)
+        html = external_sources.fetch_html(detail_url, source.cookie or "")
+    except Exception:
+        logger.warning("WNACG detail unavailable for %s", item.external_id)
+    else:
+        if "sr_pub" in html:
+            directory = series.read_directory(item.external_id, "")
+            if not directory:
+                raise ValueError("合集目录暂时无法读取")
+            return {"series": directory}
+        detail = external_sources.parse_wnacg_work_detail(html, item.external_id)
+        detail_dict = detail.to_sidecar_dict(source_url=detail_url)
+        if item.category_name and not detail_dict.get("category"):
+            detail_dict["category"] = item.category_name
+
     item_api_url = urljoin(item.url, f"/photos-item-aid-{item.external_id}.html")
     item_html = external_sources.fetch_html(item_api_url, source.cookie or "")
     image_urls = external_sources.parse_wnacg_image_urls(item_html)
@@ -268,16 +287,6 @@ def prepare_wnacg_download_plan(item: models.ExternalFavoriteItem, source: model
         archive_urls = external_sources.parse_wnacg_archive_urls(download_html, base_url=download_page_url)
     except Exception as exc:  # noqa: BLE001 - the image downloader below remains the fallback
         logger.warning("Failed to inspect wnacg archive page for %r: %s", item.title, exc)
-
-    detail_dict = None
-    try:
-        detail_url = item.url or external_sources.wnacg_detail_url(item.external_id)
-        detail = external_sources.fetch_wnacg_work_detail(detail_url, cookie=source.cookie or "")
-        detail_dict = detail.to_sidecar_dict(source_url=item.url or detail_url)
-        if item.category_name and not detail_dict.get("category"):
-            detail_dict["category"] = item.category_name
-    except Exception as exc:  # noqa: BLE001 - detail scraping must never block downloads
-        logger.warning("Failed to fetch wnacg detail page for %r: %s", item.title, exc)
 
     return {
         "item_dir": item_dir,
@@ -334,6 +343,55 @@ def download_wnacg_item(item: models.ExternalFavoriteItem, source: models.Extern
         "skipped": skipped,
         "method": "images",
     }
+
+
+def import_directory(db, item, source, root, directory, job):
+    from ..media_discard import has_identity
+    title, books = directory
+    with series.book_lock(item.external_id):
+        series.save_directory(db, item.external_id, title, books)
+    task = find_task(job, item.id)
+    failed = 0
+    for pos, (aid, name) in enumerate(books.items(), 1):
+        if is_cancel_requested(job):
+            raise DownloadCancelled()
+        job["message"] = f"合集第 {pos}/{len(books)} 册"
+        job["current_book_title"] = name
+        try:
+            with series.book_lock(aid):
+                if has_identity(db, f"wnacg:{aid}"):
+                    continue
+                volume = db.get(models.WnacgVolume, (item.external_id, aid))
+                if volume.media_id:
+                    continue
+                child = models.ExternalFavoriteItem(
+                    id=item.id, source_id=source.id, source_type="wnacg", external_id=aid,
+                    title=name, url=external_sources.wnacg_detail_url(aid, get_url_base(source.favorites_url)),
+                )
+                db.enable_relationship_loading(child)
+                existing = find_local_media_for_external_item(child, db)
+                if not existing:
+                    plan = prepare_wnacg_download_plan(child, source, root)
+                    if "series" in plan:
+                        raise ValueError("不支持嵌套合集")
+                    count = len(plan["image_urls"])
+                    job["pages_total"] += count
+                    job["current_book_total_pages"] = count
+                    job["current_book_downloaded_pages"] = 0
+                    if task:
+                        task["total_pages"] += count
+                    result = download_wnacg_item(child, source, plan, job)
+                    existing = upsert_external_downloaded_media(child, source, result["path"], root, db)
+                volume.media_id = existing.id
+                db.commit()
+        except DownloadCancelled:
+            raise
+        except Exception:
+            db.rollback()
+            failed += 1
+            logger.warning("WNACG series %s volume %s failed", item.external_id, pos)
+    if failed:
+        raise ValueError(f"有 {failed} 册未完成，重试将跳过已入库分册")
 
 
 def run_wnacg_download_job(job_id: str, item_ids: List[int], download_root_path: str):
@@ -394,12 +452,28 @@ def run_wnacg_download_job(job_id: str, item_ids: List[int], download_root_path:
                 ensure_external_manga_library(source, download_root_path, db)
                 try:
                     job["message"] = f"正在准备：{item.title}"
-                    plan = prepare_wnacg_download_plan(item, source, download_root_path)
+                    # Honor the confirmed snapshot, including on retries. A new preview refreshes it.
+                    volumes = db.query(models.WnacgVolume).filter_by(
+                        series_aid=item.external_id).order_by(models.WnacgVolume.position).all()
+                    if volumes:
+                        plan = {"series": (item.title, {v.aid: v.title for v in volumes})}
+                    else:
+                        plan = prepare_wnacg_download_plan(item, source, download_root_path)
+                    if "series" in plan:
+                        import_directory(db, item, source, download_root_path, plan["series"], job)
+                        job["completed"] += 1
+                        if task:
+                            task["status"] = "success"
+                        job["results"].append({"item_id": item.id, "status": "completed", "volumes": len(plan["series"][1])})
+                        continue
                     job["pages_total"] += len(plan["image_urls"])
                     if task is not None:
                         task["total_pages"] = len(plan["image_urls"])
                     planned_downloads.append((item, source, plan))
+                except DownloadCancelled:
+                    raise
                 except Exception as exc:
+                    db.rollback()
                     job["failed"] += 1
                     if task is not None:
                         task["status"] = "failed"
@@ -421,8 +495,13 @@ def run_wnacg_download_job(job_id: str, item_ids: List[int], download_root_path:
                     job["current_book_downloaded_pages"] = 0
                     if task is not None:
                         task["status"] = "downloading"
-                    result = download_wnacg_item(item, source, plan, job)
-                    local_media = upsert_external_downloaded_media(item, source, result["path"], download_root_path, db)
+                    with series.book_lock(item.external_id):
+                        local_media = find_local_media_for_external_item(item, db)
+                        if local_media:
+                            result = {"item_id": item.id, "status": "completed", "skipped": True}
+                        else:
+                            result = download_wnacg_item(item, source, plan, job)
+                            local_media = upsert_external_downloaded_media(item, source, result["path"], download_root_path, db)
                     result["local_media_id"] = local_media.id
                     job["completed"] += 1
                     if task is not None:
@@ -451,7 +530,7 @@ def run_wnacg_download_job(job_id: str, item_ids: List[int], download_root_path:
             job["message"] = "下载完成"
     except DownloadCancelled:
         job["status"] = "canceled"
-        job["message"] = "下载已取消，未完成的漫画已删除"
+        job["message"] = "下载已取消，已入库分册保留"
     except Exception as exc:
         job["status"] = "failed"
         job["message"] = str(exc)

@@ -225,6 +225,8 @@ def push_wnacg_to_downloader(payload: schemas.ExternalDownloadRequest, db: Sessi
         if (source.source_type or "wnacg") != "wnacg":
             raise RuntimeError("不是 wnacg 条目")
         plan = prepare_wnacg_download_plan(item, source, root)
+        if "series" in plan:
+            raise RuntimeError("合集请使用 WNACG 面板的导入合集功能")
         item_dir = plan["item_dir"]
         headers = {
             "User-Agent": (
@@ -250,3 +252,45 @@ def push_wnacg_to_downloader(payload: schemas.ExternalDownloadRequest, db: Sessi
         return item_dir, files
 
     return _push_external_items(payload, db, build)
+
+
+@router.post("/external/wnacg/series/{aid}")
+@guarded_mutation
+def inspect_series(aid: str, source_id: int, confirm: list[str] | None = None, db: Session = Depends(get_db)):
+    """Preview without changes. Register only the parent after confirming the exact list."""
+    from ...services.external import series
+    from ...services.media_discard import has_identity
+    if not aid.isascii() or not aid.isdigit() or len(aid) > 16:
+        raise HTTPException(400, "合集编号无效")
+    source = get_source_or_404(source_id, db)
+    if source.source_type != "wnacg" or has_identity(db, f"wnacg:{aid}"):
+        raise HTTPException(409, "来源不匹配或合集已丢弃")
+    db.rollback()
+    try:
+        directory = series.read_directory(aid, "")
+    except Exception:
+        raise HTTPException(502, "无法完整读取合集目录，请稍后重试")
+    if not directory:
+        raise HTTPException(422, "未找到合集目录，请使用合集详情页链接")
+    title, books = directory
+    known = series.existing_books(db, books)
+    discarded = series.discarded_books(db, books)
+    result = dict(title=title, volumes=[
+        dict(aid=child, title=name, local=child in known, discarded=child in discarded)
+        for child, name in books.items()
+    ])
+    if confirm is not None:
+        if confirm != list(books):
+            raise HTTPException(409, "分册已变化，请重新预览")
+        with series.book_lock(aid):
+            item = db.query(models.ExternalFavoriteItem).filter_by(source_id=source_id, external_id=aid).first()
+            if not item:
+                item = models.ExternalFavoriteItem(
+                    source_id=source_id, source_type="wnacg", external_id=aid, title=title,
+                    url=external_sources.wnacg_detail_url(aid, get_url_base(source.favorites_url)),
+                )
+                db.add(item)
+            db.flush()
+            result["item_id"] = item.id
+            series.save_directory(db, aid, title, books)
+    return result

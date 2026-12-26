@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MangaSeries from '../components/MangaSeries.vue'
 import PageTabs from '../components/ui/PageTabs.vue'
 import { themeState } from '../theme'
 import LibrarySearch from '../components/ui/LibrarySearch.vue'
@@ -2019,6 +2020,7 @@ onMounted(async () => {
 
     <div ref="containerRef" class="page-gutter pb-12" :class="showHeroSpotlight ? 'mt-4 sm:mt-7' : 'mt-3 sm:mt-4'">
       <div class="page-container">
+        <MangaSeries v-if="mediaType === 'manga' && !activeFilterCount && currentPage === 1" />
         <div v-if="mediaType === 'video'" class="mb-4 flex items-center gap-3" :class="{ 'flex-wrap': !collectionKey }">
           <template v-if="collectionKey">
             <UiButton size="sm" class="shrink-0" @click="leaveCollection">

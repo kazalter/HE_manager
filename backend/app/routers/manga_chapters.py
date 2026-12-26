@@ -181,3 +181,9 @@ def save_chapters(media_id: int, edit: ChapterEdit, db: Session = Depends(get_db
         db.rollback()
         raise
     return _response(db, media, names, signature)
+
+
+@router.get("/manga/series")
+def manga_series(db: Session = Depends(get_db)):
+    from ..services.external.series import shelf
+    return shelf(db)

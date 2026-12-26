@@ -221,6 +221,41 @@ const startWnacgDownload = async () => {
   }
 }
 
+type Directory = { title: string; item_id: number; volumes: { aid: string; title: string; local: boolean; discarded: boolean }[] }
+const seriesInput = ref('')
+const directory = ref<Directory>()
+const seriesBusy = ref(false)
+const seriesNotice = ref('')
+watch([seriesInput, activeSourceId], () => { directory.value = undefined; seriesNotice.value = '' })
+const inspectSeries = async (confirm: boolean) => {
+  const value = seriesInput.value.trim()
+  const aid = /^[0-9]{1,16}$/.test(value) ? value : value.match(/photos-index-aid-(\d{1,16})(?:-page-\d+)?\.html/)?.[1]
+  const sourceId = activeSource.value?.id
+  if (!aid || !sourceId) { errorMessage.value = '请先配置 WNACG 来源并填写合集详情页链接或编号'; return }
+  if (confirm && (!directory.value || !downloadRootPath.value.trim())) {
+    errorMessage.value = '请先设置下载位置'; downloadPanelOpen.value = true; return
+  }
+  seriesBusy.value = true
+  errorMessage.value = ''
+  seriesNotice.value = ''
+  try {
+    const response = await axios.post<Directory>(API_BASE_URL + '/external/wnacg/series/' + aid,
+      confirm ? directory.value?.volumes.map(v => v.aid) : null, { params: { source_id: sourceId } })
+    if (seriesInput.value.trim() !== value || sourceId !== activeSource.value?.id) return
+    directory.value = response.data
+    if (confirm) {
+      if (response.data.volumes.some(v => !v.local && !v.discarded)) {
+        await externalDownloadStore.startDownload([response.data.item_id], downloadRootPath.value.trim())
+        seriesNotice.value = '已提交下载，完成后可在漫画库查看合集。'
+      } else seriesNotice.value = '已关联本地分册，无需下载。'
+      await fetchItems()
+    }
+  } catch (err: any) {
+    directory.value = undefined
+    errorMessage.value = err.response?.data?.detail || '无法读取合集，请重试'
+  } finally { seriesBusy.value = false }
+}
+
 const retryFailedDownloads = async () => {
   if (downloadInProgress.value) return
   const trimmedDownloadRootPath = downloadRootPath.value.trim()
@@ -419,6 +454,26 @@ watch(favoritesError, message => {
         @update="handleAutoSyncUpdate"
       />
     </template>
+
+    <details class="rounded-xl border border-line bg-surface px-4 py-3">
+      <summary class="cursor-pointer text-body font-medium text-ink">导入 WNACG 合集</summary>
+      <p class="my-3 text-meta text-subtle">按目录顺序关联已入库分册，只下载缺少的分册，跳过已丢弃项。自动同步不会展开合集。</p>
+      <form class="flex items-center gap-2" @submit.prevent="inspectSeries(false)">
+        <UiInput v-model="seriesInput" class="min-w-0 flex-1" aria-label="合集详情页链接或编号" placeholder="合集详情页链接或编号" :disabled="seriesBusy" />
+        <UiButton type="submit" variant="secondary" :disabled="seriesBusy">预览</UiButton>
+      </form>
+      <template v-if="directory">
+        <p class="my-3 text-body font-medium">{{ directory.title }} · {{ directory.volumes.length }} 册</p>
+        <ol class="mb-3 max-h-56 space-y-2 overflow-auto text-meta">
+          <li v-for="(v, i) in directory.volumes" :key="v.aid" class="flex gap-2">
+            <span class="min-w-0 flex-1 break-words">{{ i + 1 }}. {{ v.title }}</span>
+            <span class="shrink-0 text-subtle">{{ v.discarded ? '已丢弃' : v.local ? '已入库' : '待下载' }}</span>
+          </li>
+        </ol>
+        <UiButton variant="primary" :disabled="seriesBusy || downloadInProgress" @click="inspectSeries(true)">确认入库</UiButton>
+      </template>
+      <p v-if="seriesNotice" role="status" class="mt-2 text-meta text-muted">{{ seriesNotice }}</p>
+    </details>
 
     <div class="flex items-center gap-2">
       <p class="hidden shrink-0 pr-2 text-meta text-subtle tabular-nums sm:block">{{ totalItems }} 项</p>
