@@ -106,11 +106,31 @@ def run(p,apply=False,path=MF):
             result.update({"applied":True,"operation_id":oid,"after_group_ids":after_ids,"original_records_preserved":True})
             return result
     finally:engine.dispose()
+def undo(p,path=MF):
+    from app.modules.catalog.operation_history import undo_operation
+    from app.db.models import CatalogOperation
+    if set(p)!={"operation_id","revisions","marker"} or not re.fullmatch("desk:[0-9a-f]{32}",p["marker"]):reject()
+    engine=engine_for(path)
+    try:
+        with Session(engine) as s:
+            lock_catalog_write(s)
+            op=s.get(CatalogOperation,ident(p["operation_id"]))
+            if not op or op.undone_at or p["marker"] not in op.summary or op.kind not in ("merge","split"):reject("stale operation",409)
+            with db(path) as c:
+                if {str(i):group_detail(c,i)["revision"] for i in op.after_group_ids}!=p["revisions"]:reject("changed group",409)
+            before=preserve_rows(s)
+            undo_operation(s,op.id)
+            s.flush()
+            if before!=preserve_rows(s):reject("unsafe undo",409)
+            s.commit()
+            return {"undone":True}
+    finally:engine.dispose()
+
 if __name__=="__main__":
     try:
-        if len(sys.argv)!=2 or sys.argv[1] not in ("preview","apply"):reject()
+        if len(sys.argv)!=2 or sys.argv[1] not in ("preview","apply","undo"):reject()
         payload=json.loads(sys.stdin.buffer.read(16385))
-        print(json.dumps({"ok":True,"result":run(payload,sys.argv[1]=="apply")}))
+        print(json.dumps({"ok":True,"result":undo(payload) if sys.argv[1]=="undo" else run(payload,sys.argv[1]=="apply")}))
     except Reject as e:
         print(json.dumps({"ok":False,"status":e.status,"error":e.msg}))
     except (ValueError,TypeError,LookupError):

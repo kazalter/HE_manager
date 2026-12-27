@@ -1,0 +1,14 @@
+[Unit]
+Description=Private HE Desk audit adapter
+[Service]
+Type=simple
+WorkingDirectory=%h/he-manager-desk-audit/integrations/dot_audit
+EnvironmentFile=%h/.config/he-desk-adapter.env
+ExecStart=/usr/bin/python3 -B desk_adapter.py
+UMask=0077
+NoNewPrivileges=true
+Nice=10
+Restart=on-failure
+RestartSec=10
+[Install]
+WantedBy=default.target

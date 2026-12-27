@@ -71,7 +71,14 @@ def group_detail(c,gid):
         m["tags"]=parsed(m["tags"],[]);m["variant_labels"]=parsed(m["variant_labels"],[])
         m["sources"]=data(c,"SELECT provider,external_id,source_url,detail_fetched_at FROM work_sources WHERE work_id=? ORDER BY provider,external_id LIMIT 30",(m["work_id"],))
         for s in m["sources"]: s["source_url"]=clean_url(s["source_url"])
-    g["members"]=ms;g["revision"]=member_digest({"group_updated_at":g["updated_at"],"members":ms})
+    g["members"]=ms
+    context={"group_updated_at":g["updated_at"],"members":ms}
+    if os.getenv("HE_DESK_PRIVATE_ADAPTER")=="1":
+        # Include human decisions and identities in the optimistic lock.
+        context["manual"]=scalar(c,"SELECT manual_metadata FROM work_groups WHERE id=?",(gid,))
+        context["authors"]=data(c,"SELECT aw.work_id,a.id,a.name FROM author_works aw JOIN authors a ON a.id=aw.author_id JOIN work_group_members m ON m.work_id=aw.work_id WHERE m.group_id=? ORDER BY aw.work_id,a.id",(gid,))
+        context["rejections"]=data(c,"SELECT source_group_id,target_group_id FROM merge_suggestions WHERE status='rejected' AND (source_group_id=? OR target_group_id=?) UNION SELECT source_group_id,target_group_id FROM work_relations WHERE is_manual AND (source_group_id=? OR target_group_id=?) ORDER BY 1,2",(gid,)*4)
+    g["revision"]=member_digest(context)
     return g
 def route(path,q):
     if path=="/v1/status":
