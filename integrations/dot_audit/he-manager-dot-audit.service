@@ -1,0 +1,8 @@
+[Unit]
+Description=HE Manager metadata-only daily inspection
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/share/he-manager-dot-audit/audit.py
+Nice=10
+TimeoutStartSec=5min
+UMask=0077

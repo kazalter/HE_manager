@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Single reversible catalog merge/split. No file or work/source deletion API."""
+import json, re, sys, hashlib
+from pathlib import Path
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.orm import Session
+from app.db.models import Work, WorkSource, WorkGroup, WorkGroupMember
+from app.modules.catalog.aggregation import AggregationService
+from app.modules.catalog.group_repository import WorkGroupRepository
+from app.modules.catalog.operation_history import lock_catalog_write, record_operation
+from gateway import db, group_detail, Reject, MF
+TYPES={"inner_page_match","inner_page_conflict","canonical_work_identity","source_crossref","edition_scope","creator_title","page_count"}
+def reject(msg="invalid action",status=400): raise Reject(status,msg)
+def ident(x):
+    if type(x) is not int or not 1<=x<=2147483647:reject()
+    return x
+def rev(x):
+    if type(x) is not str or not re.fullmatch(r"[0-9a-f]{64}",x):reject("invalid revision")
+    return x
+def validate(p):
+    if type(p) is not dict or p.get("operation") not in ("merge","split"):reject()
+    op=p["operation"]
+    fields={"operation","group_id","group_revision","evidence","confidence"}
+    fields|={"other_group_id","other_group_revision"} if op=="merge" else {"work_id"}
+    if set(p)!=fields:reject("unknown or missing field")
+    ident(p["group_id"]);rev(p["group_revision"])
+    if op=="merge":
+        ident(p["other_group_id"]);rev(p["other_group_revision"])
+        if p["group_id"]==p["other_group_id"]:reject("same group")
+    else:ident(p["work_id"])
+    confidence=p["confidence"]
+    if type(confidence) not in (float,int) or not .95<=confidence<=1:reject("high confidence required")
+    ev=p["evidence"]
+    if type(ev) is not list or not 2<=len(ev)<=5:reject("two independent evidence signals required")
+    kinds=set()
+    for e in ev:
+        if type(e) is not dict or set(e)!={"kind","note","work_ids"} or e["kind"] not in TYPES:reject("invalid evidence")
+        if e["kind"] in kinds:reject("duplicate evidence kind")
+        kinds.add(e["kind"])
+        if type(e["note"]) is not str or not 12<=len(e["note"])<=400 or any(ord(c)<32 for c in e["note"]):reject("invalid evidence note")
+        w=e["work_ids"]
+        if type(w) is not list or not 2<=len(w)<=16 or len(set(w))!=len(w):reject("invalid evidence work IDs")
+        for i in w:ident(i)
+    if op=="merge" and not ("inner_page_match" in kinds or {"canonical_work_identity","source_crossref"}<=kinds):reject("requires inner-page or authoritative cross-source evidence")
+    if op=="split" and not ("inner_page_conflict" in kinds or {"edition_scope","canonical_work_identity"}<=kinds):reject("requires inner-page conflict or confirmed distinct work/scope")
+    return op
+def engine_for(path):
+    e=create_engine("sqlite:///"+str(path),connect_args={"timeout":15})
+    @event.listens_for(e,"connect")
+    def fk(conn,_):
+        conn.execute("PRAGMA foreign_keys=ON");conn.execute("PRAGMA busy_timeout=15000")
+    return e
+def preserve_rows(session):
+    return (set(session.scalars(select(Work.id))),set(session.execute(select(WorkSource.id,WorkSource.work_id,WorkSource.provider,WorkSource.external_id,WorkSource.source_url)).all()))
+def run(p,apply=False,path=MF):
+    op=validate(p); engine=engine_for(path)
+    try:
+        with Session(engine,expire_on_commit=False) as s:
+            lock_catalog_write(s)
+            with db(path) as c:
+                first=group_detail(c,p["group_id"])
+                if first["revision"]!=p["group_revision"]:reject("stale group",409)
+                a={m["work_id"] for m in first["members"]}
+                other=None
+                if op=="merge":
+                    other=group_detail(c,p["other_group_id"])
+                    if other["revision"]!=p["other_group_revision"]:reject("stale source group",409)
+                    b={m["work_id"] for m in other["members"]}
+                    if not a or not b or a&b or len(a|b)>100:reject("unsupported merge size or memberships",409)
+                    eligible=a|b
+                else:
+                    if p["work_id"] not in a or len(a)<2:reject("invalid split member",409)
+                    b={p["work_id"]};eligible=a
+            for e in p["evidence"]:
+                w=set(e["work_ids"])
+                if not w<=eligible:reject("evidence IDs outside affected groups")
+                if op=="merge" and not(w&a and w&b):reject("evidence must compare both groups")
+                if op=="split" and not(w&b and w&(a-b)):reject("evidence must compare split member and retained member")
+            result={"operation":op,"group_id":p["group_id"],"before_group_member_ids":sorted(a),"source_or_split_member_ids":sorted(b),"confidence":p["confidence"],"applied":False}
+            if not apply:return result
+            repo=WorkGroupRepository(s);first_db=repo.get(p["group_id"])
+            if first_db is None:reject("group removed",409)
+            if {m.work_id for m in first_db.members}!=a:reject("membership changed",409)
+            before=preserve_rows(s)
+            note="; ".join(x["kind"]+": "+x["note"] for x in p["evidence"])
+            digest=hashlib.sha256(json.dumps(p,sort_keys=True,ensure_ascii=False).encode()).hexdigest()[:16]
+            summary="Dot AI "+op+" / "+digest+" / "+note
+            if op=="merge":
+                second_db=repo.get(p["other_group_id"])
+                if second_db is None or {m.work_id for m in second_db.members}!=b:reject("source group changed",409)
+                with record_operation(s,"merge",[first_db.id,second_db.id],summary) as j:
+                    final=AggregationService(s).merge_groups(first_db,second_db)
+                    s.flush()
+                    if {m.work_id for m in final.members}!=a|b:reject("membership invariant failed",409)
+                    j.operation.after_group_ids=[final.id]
+                    after_ids=[final.id]
+            else:
+                with record_operation(s,"split",[first_db.id],summary) as j:
+                    new=AggregationService(s).split_member(first_db,p["work_id"]);s.flush()
+                    if {m.work_id for m in first_db.members}!=a-b or {m.work_id for m in new.members}!=b:reject("membership invariant failed",409)
+                    j.operation.group_ids=[first_db.id,new.id];j.operation.after_group_ids=[first_db.id,new.id]
+                    after_ids=[first_db.id,new.id]
+            if preserve_rows(s)!=before:reject("original works or sources changed; rolled back",409)
+            oid=j.operation.id
+            s.commit()
+            result.update({"applied":True,"operation_id":oid,"after_group_ids":after_ids,"original_records_preserved":True})
+            return result
+    finally:engine.dispose()
+if __name__=="__main__":
+    try:
+        if len(sys.argv)!=2 or sys.argv[1] not in ("preview","apply"):reject()
+        payload=json.loads(sys.stdin.buffer.read(16385))
+        print(json.dumps({"ok":True,"result":run(payload,sys.argv[1]=="apply")}))
+    except Reject as e:
+        print(json.dumps({"ok":False,"status":e.status,"error":e.msg}))
+    except (ValueError,TypeError,LookupError):
+        print(json.dumps({"ok":False,"status":409,"error":"validation or catalog conflict"}))
+    except Exception:
+        print(json.dumps({"ok":False,"status":503,"error":"worker operation failed; read back before retry"}))

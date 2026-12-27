@@ -24,6 +24,7 @@ from .routers import auto_sync as auto_sync_routes
 from .routers import bd2 as bd2_routes
 from .routers import creators as creators_routes
 from .routers import dedup as dedup_routes
+from .routers import dot_audit as dot_audit_routes
 from .routers import external as external_routes
 from .routers import discard as discard_routes
 from .routers import l2d as l2d_routes
@@ -130,6 +131,7 @@ def _cors_origins() -> list[str]:
     return ["*"]
 
 app.include_router(assistant_routes.router)
+app.include_router(dot_audit_routes.router)
 app.include_router(stats_routes.router)
 app.include_router(creators_routes.router)
 app.include_router(dedup_routes.router)

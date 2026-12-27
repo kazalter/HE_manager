@@ -1,0 +1,12 @@
+[Unit]
+Description=HE Manager and MangaFinder signed audit gateway
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/share/he-manga-audit-gateway/gateway.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+UMask=0077
+Nice=5
+[Install]
+WantedBy=default.target

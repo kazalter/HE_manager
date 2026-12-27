@@ -1,0 +1,8 @@
+[Unit]
+Description=HE Manager daily inspection at 04:00 Beijing time
+[Timer]
+OnCalendar=*-*-* 04:00:00 Asia/Shanghai
+Persistent=true
+Unit=he-manager-dot-audit.service
+[Install]
+WantedBy=timers.target
