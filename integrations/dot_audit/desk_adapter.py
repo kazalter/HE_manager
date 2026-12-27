@@ -439,8 +439,26 @@ class Handler(g.Handler):
 if __name__ == "__main__":
     os.umask(0o077)
     sock = g.STATE / "desk.sock"
+    # The private state directory survives reboots. Serialize restarts and only
+    # reclaim our own abandoned Unix socket, never a symlink or a regular file.
+    import fcntl
+    import socket
+    import stat
+
+    lock = (g.STATE / "desk.lock").open("a")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     if sock.exists():
-        raise SystemExit("check existing desk.sock before starting")
+        old = sock.lstat()
+        if old.st_uid != os.getuid() or not stat.S_ISSOCK(old.st_mode):
+            raise SystemExit("invalid socket path")
+        with socket.socket(socket.AF_UNIX) as probe:
+            probe.settimeout(2)
+            try:
+                probe.connect(str(sock))
+            except ConnectionRefusedError:
+                sock.unlink()
+            else:
+                raise SystemExit("desk adapter is already active")
     import signal
 
     def shutdown(*_):
