@@ -244,7 +244,7 @@ def context(mid):
         metadata = data(c, """SELECT parsed_title,parsed_artist,parsed_circle,parody,language,
              substr(external_summary,1,1200) derived_summary,confidence,
              updated_at FROM manga_metadata_profiles WHERE media_id=?""", (mid,))
-        profile = data(c, """SELECT substr(content_summary,1,1200) summary,substr(ocr_text,1,1200) ocr_excerpt,
+        profile = data(c, """SELECT substr(content_summary,1,1200) summary,substr(ocr_text,1,1200) ocr_excerpt,substr(recommendation_keywords,1,800) keywords,substr(sampled_pages,1,180) sampled_pages,
              style_tags,story_tags,tone_tags,updated_at FROM manga_ai_profiles WHERE media_id=?""", (mid,))
         for item in profile:
             for key in ("style_tags", "story_tags", "tone_tags"):
@@ -302,6 +302,16 @@ def page_text(mid, page, language):
 
 
 def lookup(path):
+    match = re.fullmatch(r"/v1/desk/image/([a-z_]+)/(\d+)/(\d{1,3})",path)
+    if match:
+        from desk_vision import gate, visual
+        with gate:
+            return visual(match[1],int(match[2]),int(match[3]),manifest,opened,descend,MAX_PAGE)
+    match = re.fullmatch(r"/v1/desk/topics/([a-z_]+)/(\d+)/(\d+)",path)
+    if match:
+        from desk_topics import scan
+        return scan(match[1],int(match[2]),min(50,int(match[3])))
+
     match = re.fullmatch(r"/v1/desk/ocr/(\d+)/(\d{1,3})/([a-z]+)",path)
     if match:
         return page_text(int(match[1]),int(match[2]),match[3])
@@ -484,6 +494,10 @@ class Handler(g.Handler):
             elif self.command == "POST" and not u.query:
                 if u.path.endswith(("/apply", "/undo")) and not WRITE:
                     raise Reject(403)
+                if u.path.startswith("/v1/desk/release/"):
+                    from desk_vision import release
+                    self.reply(200, release(u.path.removeprefix("/v1/desk/release/"),body))
+                    return
                 if u.path == "/v1/desk/undo":
                     self.reply(200, native_undo(body))
                     return
