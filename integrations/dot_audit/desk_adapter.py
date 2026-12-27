@@ -234,7 +234,97 @@ def status():
     return dict(checked_at=int(time.time()), he_manager=he, mangafinder=mf, disk=usage)
 
 
+def context(mid):
+    """Bounded evidence only. No files, local paths or raw source posts."""
+    with db(g.HF) as c:
+        c.execute("BEGIN")
+        if not data(c, """SELECT id FROM media WHERE id=? AND media_type='manga'
+                         AND is_missing=0 AND duplicate_status!='dedup_excluded'""", (mid,)):
+            raise Reject(404)
+        metadata = data(c, """SELECT parsed_title,parsed_artist,parsed_circle,parody,language,
+             substr(external_summary,1,1200) derived_summary,confidence,
+             updated_at FROM manga_metadata_profiles WHERE media_id=?""", (mid,))
+        profile = data(c, """SELECT substr(content_summary,1,1200) summary,substr(ocr_text,1,1200) ocr_excerpt,
+             style_tags,story_tags,tone_tags,updated_at FROM manga_ai_profiles WHERE media_id=?""", (mid,))
+        for item in profile:
+            for key in ("style_tags", "story_tags", "tone_tags"):
+                item[key] = (g.parsed(item[key], []) or [])[:25]
+        pairs = data(c, """SELECT d.id pair_id,m.id media_id,d.level,d.similarity,m.page_count,m.title
+            FROM duplicate_candidates d JOIN media m ON m.id=CASE WHEN d.existing_media_id=?
+            THEN d.candidate_media_id ELSE d.existing_media_id END
+            WHERE (d.existing_media_id=? OR d.candidate_media_id=?) AND d.status='pending'
+            AND m.media_type='manga' AND m.is_missing=0 AND m.duplicate_status!='dedup_excluded'
+            ORDER BY d.similarity DESC,d.id LIMIT 20""", (mid,mid,mid))
+        return {"derived":metadata, "profile":profile, "duplicate_pairs":pairs}
+
+
+def page_text(mid, page, language):
+    """Run one bounded OCR job in a separate process. Only a short excerpt leaves the server."""
+    import subprocess
+    import resource
+    import io
+    from PIL import Image
+
+    home = os.environ.get("DESK_OCR_ROOT")
+    if not home or language not in {"auto", "zh", "ja", "vertical", "en"}:
+        raise Reject(404)
+    languages = {"auto":"chi_sim+chi_tra+jpn+eng", "zh":"chi_sim+chi_tra",
+                 "ja":"jpn", "vertical":"jpn_vert", "en":"eng"}
+    info = manifest("media",mid)
+    if not 1 <= page <= info["count"]:
+        raise Reject(404)
+    raw = manifest("media",mid,page-1,info["revision"])
+    image = io.BytesIO()
+    with Image.open(io.BytesIO(raw),formats=("JPEG","PNG","WEBP")) as im:
+        if im.width*im.height>20000000 or max(im.size)>12000:
+            raise Reject(413)
+        im.thumbnail((1600,2000))
+        im.convert("L").save(image,format="PNG")
+
+    def limit():
+        resource.setrlimit(resource.RLIMIT_AS,(768<<20,768<<20))
+        resource.setrlimit(resource.RLIMIT_CPU,(12,12))
+
+    try:
+        proc = subprocess.run([home+"/usr/bin/tesseract","stdin","stdout","-l",languages[language],
+                               "--psm","5" if language=="vertical" else "11"],
+            input=image.getvalue(),capture_output=True,timeout=18,preexec_fn=limit,
+            env={"OMP_THREAD_LIMIT":"1","LD_LIBRARY_PATH":home+"/usr/lib/x86_64-linux-gnu",
+                 "TESSDATA_PREFIX":home+"/usr/share/tesseract-ocr/5/tessdata","LANG":"C.UTF-8"})
+    except subprocess.TimeoutExpired:
+        raise Reject(503)
+    if proc.returncode:
+        raise Reject(503)
+    excerpt=" ".join(proc.stdout.decode("utf-8","replace").split())[:900]
+    return {"media_id":mid,"page":page,"pages":info["count"],"manifest_revision":info["revision"],
+            "ordered":info["ordered"],"language":language,"ocr_excerpt":excerpt,
+            "availability":"partial" if excerpt else "unavailable"}
+
+
 def lookup(path):
+    match = re.fullmatch(r"/v1/desk/ocr/(\d+)/(\d{1,3})/([a-z]+)",path)
+    if match:
+        return page_text(int(match[1]),int(match[2]),match[3])
+
+    match = re.fullmatch(r"/v1/desk/context/(\d+)", path)
+    if match:
+        return context(int(match[1]))
+    match = re.fullmatch(r"/v1/desk/duplicates/(\d+)/(\d+)", path)
+    if match:
+        with db(g.HF) as c:
+            return {"items": data(c, """SELECT d.id,d.existing_media_id left_id,d.candidate_media_id right_id,
+                d.level,d.similarity FROM duplicate_candidates d JOIN media x ON x.id=d.existing_media_id
+                JOIN media y ON y.id=d.candidate_media_id WHERE d.id>? AND d.status='pending'
+                AND x.media_type='manga' AND y.media_type='manga' AND x.is_missing=0 AND y.is_missing=0
+                AND x.duplicate_status!='dedup_excluded' AND y.duplicate_status!='dedup_excluded'
+                ORDER BY d.id LIMIT ?""", (int(match[1]),min(50,int(match[2]))))}
+    match = re.fullmatch(r"/v1/desk/tags/(\d+)/([0-9a-f]+)", path)
+    if match:
+        query = bytes.fromhex(match[2]).decode("utf8")
+        with db(g.HF) as c:
+            return {"items":data(c, """SELECT id,name,namespace FROM tags
+                WHERE id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT 40""",(int(match[1]),query))}
+
     m = re.fullmatch(
         r"/v1/desk/(media|finder_work)/(\d{1,10})/pages(?:/(\d{1,3})/([a-f0-9]{64}))?",
         path,
@@ -264,6 +354,8 @@ def lookup(path):
                 "SELECT a.id,a.name FROM authors a JOIN author_works w ON a.id=w.author_id WHERE w.work_id=? ORDER BY a.id",
                 (wid,),
             )
+            item["fixed_fields"] = group.get("locked_fields", [])
+            item["manual_members"] = [x["work_id"] for x in group["members"] if x["is_manual"]]
             item["manual"] = bool(
                 g.parsed(
                     c.execute(

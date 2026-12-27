@@ -76,8 +76,18 @@ def group_detail(c,gid):
     if os.getenv("HE_DESK_PRIVATE_ADAPTER")=="1":
         # Include human decisions and identities in the optimistic lock.
         context["manual"]=scalar(c,"SELECT manual_metadata FROM work_groups WHERE id=?",(gid,))
+        aliases=dict(c.execute("SELECT f.work_id,f.title_aliases FROM work_fingerprints f JOIN work_group_members m ON f.work_id=m.work_id WHERE m.group_id=?",(gid,)))
+        for m in ms:
+            m["title_aliases"]=(parsed(aliases.get(m["work_id"]),[]) or [])[:10]
+        g["locked_fields"]=sorted(parsed(context["manual"],{}) or {})
+        g["description"]=scalar(c,"SELECT substr(description,1,1200) FROM work_groups WHERE id=?",(gid,))
+        g["relations"]=data(c,"SELECT source_group_id,target_group_id,relation_type,is_manual FROM work_relations WHERE source_group_id=? OR target_group_id=? ORDER BY id LIMIT 40",(gid,gid))
+        context["relations"]=g["relations"]
+        context["fields"]={k:g[k] for k in ("title","language","year","status","tags","description")}
         context["authors"]=data(c,"SELECT aw.work_id,a.id,a.name FROM author_works aw JOIN authors a ON a.id=aw.author_id JOIN work_group_members m ON m.work_id=aw.work_id WHERE m.group_id=? ORDER BY aw.work_id,a.id",(gid,))
         context["rejections"]=data(c,"SELECT source_group_id,target_group_id FROM merge_suggestions WHERE status='rejected' AND (source_group_id=? OR target_group_id=?) UNION SELECT source_group_id,target_group_id FROM work_relations WHERE is_manual AND (source_group_id=? OR target_group_id=?) ORDER BY 1,2",(gid,)*4)
+        g["authors"]=context["authors"]
+        g["protected"]=context["rejections"]
     g["revision"]=member_digest(context)
     return g
 def route(path,q):
@@ -93,7 +103,7 @@ def route(path,q):
     if path=="/v1/he/untagged":
         after=qint(q,"after",0,0,2**31-1);limit=qint(q,"limit",20,1,50)
         with db(HF) as c:
-            result=data(c,"SELECT id,title,artist,media_type,source_site,source_url,page_count FROM media m WHERE id>? AND coalesce(is_missing,0)=0 AND coalesce(duplicate_status,'unique')!='dedup_excluded' AND NOT EXISTS (SELECT 1 FROM media_tag mt WHERE mt.media_id=m.id) ORDER BY id LIMIT ?",(after,limit))
+            result=data(c,"SELECT id,title,artist,media_type,source_site,source_url,page_count FROM media m WHERE id>? AND (media_type='manga' OR ?=0) AND coalesce(is_missing,0)=0 AND coalesce(duplicate_status,'unique')!='dedup_excluded' AND NOT EXISTS (SELECT 1 FROM media_tag mt WHERE mt.media_id=m.id) ORDER BY id LIMIT ?",(after,int(os.getenv("HE_DESK_PRIVATE_ADAPTER")=="1"),limit))
         for x in result:x["source_url"]=clean_url(x["source_url"])
         return {"items":result,"next_after":result[-1]["id"] if len(result)==limit else None}
     m=re.fullmatch(r"/v1/he/media/([0-9]{1,12})",path)

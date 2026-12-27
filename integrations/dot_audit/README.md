@@ -1,3 +1,9 @@
+## HE Desk 私有适配器补充说明
+
+只在现有私有 Unix socket 服务启用。媒体检测通过 ID 查找，目录映射、页大小、修订号和文件类型检查沿用原逻辑。独立的 DESK_OCR_ROOT 可指向用户私有的 Ubuntu amd64 安装树，包含 usr/bin/tesseract、usr/lib/x86_64-linux-gnu 及 usr/share/tesseract-ocr/5/tessdata 中的 chi_sim、chi_tra、eng、jpn、jpn_vert 模型。使用系统 Pillow 先限制尺寸，OCR 子进程限时、限内存，单次只返回一页的短摘录。未安装时其余审查功能可用。不要向客户端分发服务器私钥。
+
+分组资料使用 Finder 原生 MetadataUpdate、重算和操作日志，固定字段拒绝覆盖，版本及来源身份保持不变。分组合并时检查原生配对拒绝记录。只通过 HE Desk 预览、写入、回读与撤销，保持旧直连服务停用。
+
 # HE Manager / MangaFinder independent AI audit
 
 Opt-in personal maintenance, **no media deletion, moving, or arbitrary filesystem/SQL/HTTP proxy**.
