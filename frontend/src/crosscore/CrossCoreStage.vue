@@ -10,7 +10,8 @@ import { Playback } from './playback'
 import Challenge, { challengeKind } from './Challenge.vue'
 import { measureWindow, prefabWindow, tipActions } from './framing'
 
-const props = defineProps<{ skin: string; voiceReady?: boolean; still?: boolean }>()
+const props = defineProps<{ skin: string; resume?: string; voiceReady?: boolean; still?: boolean }>()
+const emit = defineEmits<{ played: [id: string] }>()
 type Track = { file: string; category: string; text: string }
 type Scene = { model?: string; intro?: Action; tracks?: Track[]; ui?: { pos: number[]; scale: number }; actions: Action[]; voices?: Action['audio']; scenes?: string[]; asmrScene?: string; tipSwitch?: SceneSwitch & { tip: number } }
 const currentId = ref(props.skin)
@@ -463,6 +464,7 @@ function activate(next: Prepared, change?: SceneSwitch) {
   gameKind = challengeKind(next.data.model ?? next.id)
   stage = next.model
   currentId.value = next.id
+  emit("played", next.id)
   scenes.value = next.data.scenes ?? []
   asmrScene.value = next.data.asmrScene
   selectedTrack.value = ''
@@ -579,10 +581,11 @@ async function load() {
       const { data } = await axios.get<Scene>(library + '/' + props.skin + '/scene', { signal })
       tracks.value = data.tracks ?? []
       ready.value = true
+      emit("played", props.skin)
       return
     }
     restoreView()
-    const initial = await prepare(props.skin, signal)
+    const initial = await prepare(props.resume || props.skin, signal)
     signal.throwIfAborted()
     activate(initial)
   } catch (reason) {

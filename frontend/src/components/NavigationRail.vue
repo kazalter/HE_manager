@@ -66,7 +66,7 @@ const structured = computed(() => themeState.design === 'astryx')
 const inLibrary = computed(() => route.path === '/' || route.path.startsWith('/type/'))
 const navSections = computed(() => {
   const isAdmin = Boolean(props.user?.is_admin)
-  const live: RailItem = { to: '/live2d', label: 'Live2D', icon: Palette }
+  const live: RailItem = { to: '/live2d', label: 'HE Viewer', icon: Palette }
   const collection: RailItem = {
     to: { path: '/', query: { favorite: 'true' } }, label: '收藏', icon: Star,
     active: structured.value ? inLibrary.value && route.query.favorite === 'true' && route.query.worth !== '1' : isFavoriteActive.value,

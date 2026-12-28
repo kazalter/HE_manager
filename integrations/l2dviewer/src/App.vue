@@ -7,8 +7,8 @@ import { MODELS, TRIGGER_LABELS, TRIGGER_ORDER } from './utils/models'
 
 const query = new URLSearchParams(location.search)
 const wallpaper = location.protocol === 'he:' && query.get('wallpaper') === '1' && window.parent === window
-const requestedModel = wallpaper ? query.get('model') : ''
-const activeId = ref(wallpaper ? (MODELS.find((model) => model.id === requestedModel)?.id ?? '') : (MODELS[0]?.id ?? ''))
+const requestedModel = query.get('model')
+const activeId = ref(MODELS.find((model) => model.id === requestedModel)?.id ?? (wallpaper ? '' : MODELS[0]?.id ?? ''))
 const activeModel = computed(() => MODELS.find((m) => m.id === activeId.value))
 const wallpaperPaused = ref(false)
 watch(activeId, (id) => {

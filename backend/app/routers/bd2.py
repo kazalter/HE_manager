@@ -95,12 +95,25 @@ def get_bd2_spine_file(asset_id: str, filename: str, db: Session = Depends(get_d
     return _bd2_spine_file_response(asset_id, filename, kind="char", db=db)
 
 
+def texture_name(directory, filename: str) -> str:
+    # Some original atlases use lowercase page names on a case-sensitive volume.
+    # Only accept a single, non-symlink sibling, never a path supplied by an atlas.
+    if (os.path.basename(filename) == filename and filename.lower().endswith(".png")
+            and not os.path.exists(os.path.join(directory, filename))):
+        matches = [entry.name for entry in os.scandir(directory)
+                   if entry.name.casefold() == filename.casefold() and entry.is_file(follow_symlinks=False)]
+        if len(matches) == 1:
+            return matches[0]
+    return filename
+
+
 def _bd2_spine_file_response(asset_id: str, filename: str, *, kind: str, db: Session):
     root = _bd2_asset_root(db)
     asset_dir = _bd2_spine_dir(root, asset_id, kind=kind)
     safe_name = os.path.basename(filename)
     if safe_name != filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
+    safe_name = texture_name(asset_dir, safe_name)
     target = os.path.realpath(os.path.join(asset_dir, safe_name))
     real_asset_dir = os.path.realpath(asset_dir)
     if not (target == real_asset_dir or target.startswith(real_asset_dir + os.sep)):

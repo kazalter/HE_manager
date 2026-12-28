@@ -11,7 +11,7 @@ vi.mock('../views/CrossCoreView.vue', () => ({ __esModule: true, default: { temp
 
 it('switches games with only one mounted player and keeps deep links working', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: appRouter.options.routes })
-  await router.push('/live2d')
+  await router.push('/live2d?game=azur')
   const wrapper = mount(Live2dHub, { global: { plugins: [router] } })
   expect(wrapper.findAll('nav a')).toHaveLength(3)
   expect(wrapper.text()).toContain('azur-stage')
@@ -26,5 +26,19 @@ it('switches games with only one mounted player and keeps deep links working', a
   expect(wrapper.find('nav').exists()).toBe(false)
   expect(wrapper.get('p').text()).toBe('bd2-stage')
   expect(router.resolve('/bd2-spine/embed').name).toBe('bd2-spine-embed')
+  wrapper.unmount()
+})
+
+it('opens the unified library before mounting a game and hides management for members', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: appRouter.options.routes })
+  await router.push('/live2d')
+  const wrapper = mount(Live2dHub, { global: { plugins: [router], stubs: { ViewerGallery:true } } })
+  expect(wrapper.text()).toContain('我的收藏')
+  expect(wrapper.text()).toContain('最近观看')
+  expect(wrapper.text()).not.toContain('资源管理')
+  expect(wrapper.text()).not.toContain('azur-stage')
+  await router.push('/live2d?game=azur&skin=a')
+  await flushPromises()
+  expect(wrapper.text()).toContain('azur-stage')
   wrapper.unmount()
 })

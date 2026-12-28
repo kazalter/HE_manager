@@ -28,6 +28,8 @@ from .routers import dot_audit as dot_audit_routes
 from .routers import external as external_routes
 from .routers import discard as discard_routes
 from .routers import l2d as l2d_routes
+from .routers import viewer as viewer_routes
+from .routers import viewer_assets
 from .routers import crosscore as crosscore_routes
 from .routers import manga_chapters
 from .routers import media as media_routes
@@ -145,6 +147,8 @@ app.include_router(manga_chapters.router)
 app.include_router(opds_routes.router)
 app.include_router(webdav_routes.router)
 app.include_router(crosscore_routes.router)
+app.include_router(viewer_routes.router)
+app.include_router(viewer_assets.router)
 app.include_router(l2d_routes.router)
 app.include_router(discard_routes.router)
 app.include_router(audio_routes.router)
@@ -222,6 +226,14 @@ def _public_path(path: str, method: str = "GET") -> bool:
 
 def _admin_path(method: str, path: str) -> bool:
     norm = _strip_api_prefix(path)
+    # Personal Viewer reads and sync use the authenticated principal only.
+    # Keep all user administration and resource writes under the admin gate.
+    if (method, norm) in {
+        ("POST", "/users/me/viewer/sync"),
+        ("GET", "/users/me/viewer/catalog"),
+        ("GET", "/users/me/viewer/cover"),
+    }:
+        return False
     if norm.startswith(ADMIN_PREFIXES):
         return True
     if norm in ADMIN_EXACT_PATHS or norm.startswith("/bd2/spine/download"):

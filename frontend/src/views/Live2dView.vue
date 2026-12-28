@@ -4,6 +4,9 @@ import { Check, ChevronDown, CircleAlert, Download, LoaderCircle, Monitor, Squar
 import { desktopBridge, desktopSession, desktopState } from '../desktop'
 import type { L2dUpdateState, WallpaperState } from '../desktop-contract'
 
+import { useLibrary } from '../viewer/library'
+const library = useLibrary()
+defineProps<{initial?: string}>()
 const viewer = ref<HTMLIFrameElement | null>(null)
 const immersive = ref(false)
 const selectedModel = ref('')
@@ -56,7 +59,10 @@ function showUpdate() { updateOpen.value = true; sessionStorage.removeItem(dismi
 
 function onViewerMessage(event: MessageEvent) {
   if (event.origin !== window.location.origin || event.source !== viewer.value?.contentWindow) return
-  if (event.data?.type === 'l2d:model' && typeof event.data.id === 'string') selectedModel.value = event.data.id
+  if (event.data?.type === 'l2d:model' && typeof event.data.id === 'string') {
+    selectedModel.value = event.data.id
+    if (event.data.id) library?.view('azur/' + event.data.id)
+  }
   if (event.data?.type === 'l2d:immersive') {
     immersive.value = event.data.active === true
     document.body.classList.toggle('he-l2d-immersive', immersive.value)
@@ -117,7 +123,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="live2d-view" :class="{ immersive }">
-    <iframe :key="desktopSession.generation + ':' + viewerRevision" ref="viewer" src="/l2d/" title="碧蓝航线 Live2D 皮肤查看器" allow="fullscreen" allowfullscreen></iframe>
+    <iframe :key="desktopSession.generation + ':' + viewerRevision" ref="viewer" :src="initial ? '/l2d/?model=' + encodeURIComponent(initial) : '/l2d/'"  title="碧蓝航线 Live2D 皮肤查看器" allow="fullscreen" allowfullscreen></iframe>
     <div v-if="desktopBridge && desktopState.platform === 'win32' && !immersive" class="viewer-actions">
       <div class="action-row">
         <button class="action secondary" :class="{ active: isCurrentWallpaper }" type="button" :disabled="!selectedModel || wallpaperBusy" @click="setWallpaper"><Monitor :size="16" />{{ wallpaperActionLabel }}</button>

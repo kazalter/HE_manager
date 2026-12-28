@@ -11,12 +11,14 @@ import { EmptyState, UiButton, UiSpinner } from '../components/ui'
 import CrossCoreStage from '../crosscore/CrossCoreStage.vue'
 import { library } from '../crosscore/interaction'
 
-defineProps<{ embedded: boolean }>()
-interface Skin { id: string; still?: boolean; character: string; name: string; actions: number; drags?: number; sequences?: number; installed?: boolean; canImportVoice?: boolean; voiceReady?: boolean }
+import { useLibrary } from '../viewer/library'
+const viewer = useLibrary()
+const props = defineProps<{ embedded: boolean; initial?: string; resume?: string }>()
+interface Skin { id: string; still?: boolean; character: string; name: string; actions: number; scenes?: string[]; drags?: number; sequences?: number; installed?: boolean; canImportVoice?: boolean; voiceReady?: boolean }
 interface Status { online: boolean; pending: string | null; job: { id?: string; state?: string } }
 const admin = computed(() => Boolean(authState.user?.is_admin))
 const skins = ref<Skin[]>([])
-const selected = ref(sessionStorage.getItem('he-crosscore-skin') || '')
+const selected = ref(props.initial || sessionStorage.getItem('he-crosscore-skin') || '')
 const query = ref('')
 const available = ref(false)
 const interactive = ref(false)
@@ -165,7 +167,9 @@ onBeforeUnmount(() => { clearTimeout(timer); controller.abort() })
               </button>
             </div>
           </div>
-          <CrossCoreStage v-if="current.installed" :key="current.id" :skin="current.id" :still="current.still" :voice-ready="current.voiceReady" />
+          <CrossCoreStage v-if="current.installed" :key="current.id" :skin="current.id"
+            :resume="current.id === initial && resume && current.scenes?.includes(resume) ? resume : undefined"
+            @played="viewer?.view('crosscore/' + current!.id, $event)" :still="current.still" :voice-ready="current.voiceReady" />
           <div v-else class="preview">
             <Focus :size="42" :stroke-width="1.3" class="text-accent" aria-hidden="true" />
             <h3 class="text-heading font-semibold">{{ current.character }} · {{ current.name }}</h3>

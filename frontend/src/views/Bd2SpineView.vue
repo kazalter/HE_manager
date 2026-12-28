@@ -10,7 +10,9 @@ import { authState } from '../auth'
 import Bd2ViewerStage from '../bd2/Bd2ViewerStage.vue'
 import type { Bd2Character, Bd2Costume, Bd2Mode } from '../bd2/catalog'
 
-defineProps<{ embedded: boolean }>()
+import { useLibrary } from '../viewer/library'
+const viewer = useLibrary()
+const props = defineProps<{ embedded: boolean; initial?: string; initialMode?: string }>()
 const characters = ref<Bd2Character[]>([])
 const characterId = ref('')
 const costumeId = ref('')
@@ -69,6 +71,10 @@ let poll: ReturnType<typeof setTimeout> | undefined
 let downloadGeneration = 0
 let stopped = false
 
+watch([mode, costume, guest], () => {
+  if (mode.value === 'guest' && guest.value) viewer?.view('bd2/' + guest.value.id)
+  else if (costume.value && model.value) viewer?.view('bd2-costume/' + costume.value.id, mode.value)
+})
 function reconcileMode() {
   if (modes.value.some(item => item.value === mode.value && item.available)) return
   mode.value = modes.value.find(item => item.available)?.value ?? 'standing'
@@ -104,6 +110,21 @@ async function loadCatalog() {
     characters.value = data.characters
     root.value = data.root
     if (!targetDir.value) targetDir.value = data.root
+    if (!characterId.value && props.initial) {
+      const match = characters.value.find(c => [...c.guests, ...c.costumes].some(r => r.id === props.initial))
+      if (match) {
+        chooseCharacter(match)
+        if (match.guests.some(g => g.id === props.initial)) {
+          guestId.value = props.initial
+          mode.value = 'guest'
+        } else {
+          costumeId.value = props.initial
+          mode.value = props.initialMode === 'cutscene' ? 'cutscene' : 'standing'
+          reconcileMode()
+        }
+        return
+      }
+    }
     const selected = characters.value.find(entry => entry.id === characterId.value) ?? characters.value[0]
     if (selected) chooseCharacter(selected)
   } catch (reason) {

@@ -568,3 +568,21 @@ class WnacgVolume(Base):
     position = Column(Integer, nullable=False)
     title = Column(String, nullable=False)
     media_id = Column(Integer, ForeignKey("media.id", ondelete="SET NULL"), index=True)
+
+
+class ViewerProfile(Base):
+    __tablename__ = "viewer_profiles"
+
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    state = Column(Text, nullable=False, default="{}")
+
+
+class ViewerResource(Base):
+    __tablename__ = "viewer_resources"
+
+    key = Column(String, primary_key=True)
+    name = Column(String, nullable=False, default="")
+    tags = Column(String, nullable=False, default="")
+    hidden = Column(Boolean, nullable=False, default=False)
+    archived = Column(Boolean, nullable=False, default=False)
+    cover = Column(LargeBinary)

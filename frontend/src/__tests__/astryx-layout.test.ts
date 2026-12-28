@@ -49,7 +49,7 @@ describe('Astryx navigation and content panels', () => {
       await wrapper.setProps({ user: { ...admin, is_admin: false }, collapsed: true })
       expect(wrapper.find('.he-rail-settings').exists()).toBe(false)
       expect(wrapper.find('a[href="/users"]').exists()).toBe(false)
-      expect(wrapper.get('a[href="/live2d"]').attributes('title')).toBe('Live2D')
+      expect(wrapper.get('a[href="/live2d"]').attributes('title')).toBe('HE Viewer')
     } finally { wrapper.unmount() }
   })
 

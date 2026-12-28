@@ -100,7 +100,7 @@ const router = createRouter({
       meta: { title: 'BD2 动态嵌入' },
       component: () => import('../views/EmbedSpineView.vue'),
     },
-    { path: '/live2d', name: 'live2d', meta: { title: 'Live2D' }, component: () => import('../views/Live2dHub.vue') },
+    { path: '/live2d', name: 'live2d', meta: { title: 'HE Viewer' }, component: () => import('../views/Live2dHub.vue') },
     {
       path: '/:pathMatch(.*)*',
       redirect: '/',

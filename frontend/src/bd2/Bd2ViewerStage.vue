@@ -5,6 +5,7 @@ import { UiButton, controlClass } from '../components/ui'
 import '@esotericsoftware/spine-player/dist/spine-player.css'
 import type { Bd2Mode, GuestSource, SpineSource } from './catalog'
 import { guestInteractions, readGuestScene, startGuestPose, type GuestGroup, type GuestScene } from './guestScene'
+import { useLibrary } from '../viewer/library'
 import { guestAudio, type VoiceLanguage } from './guestAudio'
 import { sampleSkill, skillTimeline, type SkillTimeline } from './skillTimeline'
 import { bd2Url, mountSpine, originalGuestAnimation, type Point, type Stage } from './spineStage'
@@ -41,7 +42,12 @@ const timeline = shallowRef<SkillTimeline | null>(null)
 const scene = shallowRef<GuestScene | null>(null)
 const guestController = shallowRef<ReturnType<typeof guestInteractions> | null>(null)
 const ready = ref(false)
+const viewer = useLibrary()
 const language = ref<VoiceLanguage>(localStorage.getItem('bd2-guest-language') === 'ko-KR' ? 'ko-KR' : 'ja-JP')
+watch(() => viewer?.profile.language, value => { if (value) language.value = value }, { immediate: true })
+function saveLanguage() {
+  void viewer?.sync({language: language.value, language_at: Date.now()})
+}
 const soundEnabled = ref(localStorage.getItem('bd2-guest-sound') !== 'off')
 const captionsEnabled = ref(localStorage.getItem('bd2-guest-captions') === 'on')
 const captions = shallowRef<Record<string, string>>({})
@@ -747,7 +753,7 @@ function chooseGroup(id: number) {
             <summary class="focus-ring">声音与字幕</summary>
             <div class="bd2-options-body">
               <label><input v-model="soundEnabled" type="checkbox" /> 播放互动声音</label>
-              <label class="bd2-select"><span>首选配音</span><select v-model="language" :class="controlClass('sm')">
+              <label class="bd2-select"><span>首选配音</span><select v-model="language" @change="saveLanguage" :class="controlClass('sm')">
                 <option value="ja-JP">日语（PC 版优先）</option><option value="ko-KR">韩语</option>
               </select></label>
               <label><input v-model="captionsEnabled" type="checkbox" /> 中文字幕</label>

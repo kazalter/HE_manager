@@ -94,7 +94,7 @@ const organizeSections = computed(() => ([
     items: [
       { to: '/downloads', label: '下载任务', hint: '服务器队列', icon: Download },
       { to: '/stats', label: '统计看板', hint: '库概览数据', icon: BarChart3 },
-      { to: '/live2d', label: 'Live2D', hint: '碧蓝航线、棕色尘埃 2、交错战线', icon: Palette },
+      { to: '/live2d', label: 'HE Viewer', hint: '碧蓝航线、棕色尘埃 2、交错战线', icon: Palette },
       { to: '/discarded', label: '丢弃记录', hint: '清理与拦截', icon: ArchiveX, admin: true },
       { to: '/dedup', label: '重复管理', hint: '相似媒体清理', icon: CopyMinus, admin: true },
     ],
