@@ -1,6 +1,7 @@
 """Private Unix socket only. Run separately from the legacy gateway."""
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -16,9 +17,10 @@ import gateway as g
 from gateway import Reject, data, db, group_detail, member_digest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
-from app.media_files import SKIP_FOLDERS, is_manga_page
+from app.media_files import SKIP_FOLDERS, archive_image_files, is_manga_page
 
 os.environ["HE_DESK_PRIVATE_ADAPTER"] = "1"
+MAX_PAGES = 2048
 MAX_PAGE = 16 * 1024 * 1024
 MAX_BOOK = 512 * 1024 * 1024
 ROOTS = json.loads(os.getenv("DESK_MEDIA_ROOTS", "{}"))
@@ -89,12 +91,49 @@ def identity(s):
     return (s.st_dev, s.st_ino, s.st_mtime_ns, s.st_ctime_ns, s.st_size)
 
 
+def verified_download(mid, stream, ident, entries):
+    # Both supported downloaders enumerate the provider gallery from 1, then
+    # persist a verification receipt for the final CBZ (including ComicInfo).
+    # An archive sorted by name or insertion order alone is not proof.
+    if any(not re.fullmatch(rf"{i:04d}\.[a-zA-Z0-9]+", row[0])
+           for i, row in enumerate(entries, 1)):
+        return False
+    with db(g.MF) as c:
+        rows = c.execute(
+            """SELECT DISTINCT json_extract(j.payload,'$.verification.sha256')
+               FROM jobs j JOIN work_sources s
+                 ON s.work_id=json_extract(j.payload,'$.work_id')
+                AND s.provider=json_extract(j.payload,'$.provider')
+                AND s.external_id=CAST(json_extract(j.payload,'$.chapter_id') AS TEXT)
+               WHERE j.kind='download_chapter' AND j.status='SUCCEEDED'
+                 AND s.work_id=? AND s.provider IN ('nhentai','wnacg')
+                 AND json_extract(j.payload,'$.verification.page_count')=?
+                 AND json_extract(j.payload,'$.verification.byte_size')=?
+                 AND json_extract(j.payload,'$.verification.path')=json_extract(j.payload,'$.output_path')
+               ORDER BY 1 LIMIT 2""", (mid, len(entries), ident[-1])
+        ).fetchall()
+    if len(rows) != 1 or not rows[0][0]:
+        return False
+    stream.seek(0)
+    digest = hashlib.sha256()
+    remaining = ident[-1]
+    while remaining:
+        chunk = stream.read(min(remaining, 1024 * 1024))
+        if not chunk:
+            raise Reject(409, "stale")
+        digest.update(chunk)
+        remaining -= len(chunk)
+    if identity(os.fstat(stream.fileno())) != ident:
+        raise Reject(409, "stale")
+    return digest.hexdigest() == rows[0][0]
+
+
 def manifest(kind, mid, index=None, expected=None):
     root, relative, ext, count = locate(kind, mid)
     entries = []
 
     def include(name, size, key):
-        if len(entries) >= 512 or not 0 < size <= MAX_PAGE:
+        if len(entries) >= MAX_PAGES or not 0 < size <= MAX_PAGE:
             raise Reject(413, "limit")
         entries.append((name, size, key))
 
@@ -157,22 +196,37 @@ def manifest(kind, mid, index=None, expected=None):
             raise Reject(404, "unavailable")
         if len(entries) < 2 or sum(e[1] for e in entries) > MAX_BOOK:
             raise Reject(413)
-        entries.sort(key=lambda e: natural(e[0]))
+        # For directories use the same relative ordering as media_files.py,
+        # without a second path walk outside the bounded descriptor tree.
+        if kind == "media":
+            entries.sort(key=lambda row: row[0])
+        elif ext == ".dir":
+            raise Reject(404, "unavailable")
+        # Finder sequences stay in emitted order. Verify the publisher-specific
+        # numbering AND the successful download receipt before trusting them.
         if len({natural(e[0]) for e in entries}) != len(entries):
             raise Reject(409, "ambiguous page order")
-        digest = member_digest([kind, mid, entries, count])
+        digest = member_digest(["reader-v1", kind, mid, entries, count])
         numbers = [re.findall(r"\d+", Path(e[0]).stem) for e in entries]
-        seq = [int(x[-1]) for x in numbers[1:] if x]
+        seq = [int(x[-1]) for x in numbers[1:] if x and len(x[-1]) <= 9]
         reliable = (
             count == len(entries)
             and len(seq) == len(entries) - 1
             and all(y == x + 1 for x, y in zip(seq, seq[1:]))
         )
         if index is None:
+            if kind == "media":
+                reader_ok = ext == ".dir" or archive_image_files(z) == [e[0] for e in entries]
+                method = "he-reader-v1"
+            else:
+                reader_ok = verified_download(mid, f, ident, entries)
+                method = "finder-download-v1"
             return dict(
                 revision=digest,
+                reader_order_verified=reader_ok,
+                reader_order_version=method,
                 count=len(entries),
-                ordered=reliable,
+                ordered=reliable and reader_ok,
                 total_bytes=sum(e[1] for e in entries),
             )
         if expected != digest or index >= len(entries):
@@ -302,7 +356,7 @@ def page_text(mid, page, language):
 
 
 def lookup(path):
-    match = re.fullmatch(r"/v1/desk/image/([a-z_]+)/(\d+)/(\d{1,3})",path)
+    match = re.fullmatch(r"/v1/desk/image/([a-z_]+)/(\d+)/(\d{1,4})",path)
     if match:
         from desk_vision import gate, visual
         with gate:
@@ -312,7 +366,7 @@ def lookup(path):
         from desk_topics import scan
         return scan(match[1],int(match[2]),min(50,int(match[3])))
 
-    match = re.fullmatch(r"/v1/desk/ocr/(\d+)/(\d{1,3})/([a-z]+)",path)
+    match = re.fullmatch(r"/v1/desk/ocr/(\d+)/(\d{1,4})/([a-z]+)",path)
     if match:
         return page_text(int(match[1]),int(match[2]),match[3])
 
@@ -336,7 +390,7 @@ def lookup(path):
                 WHERE id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT 40""",(int(match[1]),query))}
 
     m = re.fullmatch(
-        r"/v1/desk/(media|finder_work)/(\d{1,10})/pages(?:/(\d{1,3})/([a-f0-9]{64}))?",
+        r"/v1/desk/(media|finder_work)/(\d{1,10})/pages(?:/(\d{1,4})/([a-f0-9]{64}))?",
         path,
     )
     if m:

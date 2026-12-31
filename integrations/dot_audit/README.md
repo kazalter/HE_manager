@@ -113,3 +113,9 @@ Stop gateway with `systemctl --user stop he-manga-audit-gateway.service`.
 Stop and disable Funnel/ingress separately. Revoke client public key from
 gateway and HE backend data to deny access. Disable local report timer
 independently; do not remove existing audit receipts or library records.
+
+### Reader evidence v3
+
+HE directory order follows the reader's sorted, filtered inventory. Archive names are cross-checked against the shared reader helper. A numeric discontinuity or a count mismatch blocks write eligibility even if the reading order itself is known. For Finder downloads the adapter checks a matching successful provider job, source and chapter, output path, final CBZ digest, byte and page counts, and the provider's emitted sequence. No filename alone is authoritative.
+
+Manifests expose reader_order_verified and reader_order_version. Up to 2048 pages are addressable, subject to the existing member count and byte limits. Page indexes on the private fingerprint route are zero-based. Image previews are one-based. A changed receipt or file requires fresh evidence.
